@@ -37,6 +37,17 @@ ATALHOS
   REMOVER-INICIO-AUTOMATICO.bat  tira o início com o Windows e o vigia
   node main.js calibrar <códigos> acompanha processos de outras empresas (dados públicos)
 
+VÁRIAS EMPRESAS NO MESMO COMPUTADOR (versão 6)
+  Cada empresa é uma conta do LicitaPro com a sua chave do robô (gerada no painel Auraxis).
+  No config.env, a 1ª empresa fica em CHAVE= e as outras em CHAVE_2=, CHAVE_3=… (até 9).
+  Opcional: NOME_2=Nome da empresa (só para o registro). Exemplo:
+      CHAVE=chave-da-empresa-1
+      CHAVE_2=chave-da-empresa-2
+      NOME_2=Empresa Dois
+  Depois use PARAR.bat e LIGAR.bat. O robô abre uma cópia para cada empresa, cada uma com o
+  seu navegador e o seu login no portal (não misture logins). No registro, cada linha diz a
+  empresa. Testar o login da 2ª empresa: node main.js login 2
+
 PREENCHER PROPOSTA
   Abra, no Chrome do robô, a tela de cadastro da proposta do processo. No app, clique em
   "Preencher proposta no portal". O robô digita preço, marca e Anvisa da cotação.

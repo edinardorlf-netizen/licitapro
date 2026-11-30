@@ -18,7 +18,11 @@ import { decidir, CONFIG_PADRAO } from "./cerebro.js";
 import * as portal from "./portal.js";
 import { preencherProposta } from "./proposta.js";
 
-export const VERSAO = 5;
+export const VERSAO = 6;
+// v6 (30/11/2026, pedido do dono): várias empresas no mesmo computador. Cada empresa é uma conta do LicitaPro
+// com a sua chave (CHAVE, CHAVE_2, CHAVE_3… no config.env). Com mais de uma chave, este programa vira o
+// "chefe": abre uma cópia do robô para cada empresa (cada uma com o seu navegador/perfil, o seu login no
+// portal e o seu robo-N.pid) e, se uma cair ou atualizar, desliga todas para o INICIAR.bat religar juntas.
 // v4 (14/11): o sinal ao LicitaPro sai sozinho a cada 5 s (antes saía entre rodadas de leitura; rodadas longas
 // atrasavam o sinal > 30 s e a trava "sem contato" disparava à toa) e as leituras rodam em segundo plano:
 // processos fora de sessão ocupam no máximo LEITURAS_JUNTAS vagas e sessão em andamento nunca espera na fila.
@@ -34,13 +38,25 @@ const cfg = Object.fromEntries(
     .map((l) => [l.slice(0, l.indexOf("=")).trim(), l.slice(l.indexOf("=") + 1).trim()]),
 );
 const modo = process.argv[2] || "ligado";
+// ---------- Várias empresas ----------
+// Chaves: CHAVE (empresa 1), CHAVE_2, CHAVE_3… (até 9). NOME_2… só para o registro.
+const CHAVES = [cfg.CHAVE, ...Array.from({ length: 8 }, (_, i) => cfg[`CHAVE_${i + 2}`])].map((c, i) => ({ n: i + 1, chave: c })).filter((x) => x.chave);
+// Empresa desta cópia: ROBO_EMPRESA (cópia aberta pelo chefe) ou "node main.js login 2"
+const EMPRESA = Number(process.env.ROBO_EMPRESA || (modo === "login" ? process.argv[3] : 0) || 0);
+if (EMPRESA > 1) {
+  if (!cfg[`CHAVE_${EMPRESA}`]) { console.log(`Não há CHAVE_${EMPRESA} no config.env.`); process.exit(2); }
+  cfg.CHAVE = cfg[`CHAVE_${EMPRESA}`];
+}
+const SUF = EMPRESA > 1 ? `-${EMPRESA}` : ""; // pasta de perfil do navegador de cada empresa
+const PIDARQ = path.join(AQUI, process.env.ROBO_EMPRESA ? `robo-${EMPRESA}.pid` : "robo.pid");
+const ROTULO = process.env.ROBO_EMPRESA ? `[${cfg[`NOME_${EMPRESA}`] || (EMPRESA === 1 ? cfg.NOME || "empresa 1" : `empresa ${EMPRESA}`)}] ` : "";
 const dorme = (ms) => new Promise((r) => setTimeout(r, ms));
 const rs = (v) => (v == null ? "—" : Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
 
 // ---------- Log (tela + arquivo do dia) ----------
 fs.mkdirSync(path.join(AQUI, "logs"), { recursive: true });
 function log(...a) {
-  const linha = `${new Date().toLocaleString("pt-BR")} · ${a.join(" ")}`;
+  const linha = `${new Date().toLocaleString("pt-BR")} · ${ROTULO}${a.join(" ")}`;
   console.log(linha);
   try { fs.appendFileSync(path.join(AQUI, "logs", `${new Date().toISOString().slice(0, 10)}.txt`), linha + os.EOL); } catch { /* disco cheio? segue */ }
 }
@@ -231,7 +247,7 @@ async function navegador() {
   const { chromium } = await import("playwright-core");
   // v5 (25/11/2026, pedido do dono): usa o Google Chrome. Se o Chrome não estiver instalado, avisa e usa o Edge.
   // Cada navegador tem a sua pasta de perfil (o Chrome não abre o perfil do Edge).
-  const abrir = (canal) => chromium.launchPersistentContext(path.join(AQUI, canal === "msedge" ? "perfil" : `perfil-${canal}`), { headless: false, channel: canal, viewport: null, args: ["--start-maximized"] });
+  const abrir = (canal) => chromium.launchPersistentContext(path.join(AQUI, (canal === "msedge" ? "perfil" : `perfil-${canal}`) + SUF), { headless: false, channel: canal, viewport: null, args: ["--start-maximized"] });
   const canal = cfg.NAVEGADOR || "chrome";
   try { ctxNav = await abrir(canal); }
   catch (e) {
@@ -325,6 +341,7 @@ async function atenderPedidos(pedidos) {
 // ---------- Atualização automática ----------
 async function atualizarSePrecisar(versaoPublicada) {
   if (!versaoPublicada || versaoPublicada <= VERSAO) return;
+  if (EMPRESA > 1) return; // com várias empresas, só a cópia da empresa 1 atualiza (o chefe religa todas)
   log(`Versão nova publicada (${versaoPublicada}). Atualizando…`);
   try {
     const { arquivos } = await api("arquivos");
@@ -361,14 +378,14 @@ async function sair(codigo) {
   try { await api("pulso", { versao: VERSAO, status: "desligado", maquina: cfg.MAQUINA || os.hostname(), mensagem: "Robô desligado." }); } catch { /* sem internet */ }
   await enviarEventos().catch(() => {});
   try { if (ctxNav) await ctxNav.close(); } catch { /* já fechado */ }
-  try { fs.unlinkSync(path.join(AQUI, "robo.pid")); } catch { /* tanto faz */ }
+  try { fs.unlinkSync(PIDARQ); } catch { /* tanto faz */ }
   process.exit(codigo);
 }
 
 function jaRodando() {
   // O robô ligado regrava robo.pid a cada 10 s; arquivo velho = sobra de um desligamento.
   try {
-    const arq = path.join(AQUI, "robo.pid");
+    const arq = PIDARQ;
     const pid = Number(fs.readFileSync(arq, "utf8"));
     if (!pid || pid === process.pid || Date.now() - fs.statSync(arq).mtimeMs > 30000) return false;
     process.kill(pid, 0); // e o processo ainda existe
@@ -378,7 +395,7 @@ function jaRodando() {
 
 async function ligado() {
   if (jaRodando()) { log("O robô já está rodando neste computador. Nada a fazer."); process.exit(2); }
-  fs.writeFileSync(path.join(AQUI, "robo.pid"), String(process.pid));
+  fs.writeFileSync(PIDARQ, String(process.pid));
   log(`Robô de lances v${VERSAO} ligado (SÓ OBSERVAR: não dá lance). Para desligar use PARAR.bat.`);
   statusTxt = "observando";
   evento({ tipo: "status", motivo: `Robô ligado (v${VERSAO}, só observar) em ${cfg.MAQUINA || os.hostname()}.` });
@@ -391,7 +408,7 @@ async function ligado() {
   let n = 0;
   while (true) {
     if (fs.existsSync(FLAG)) { log("PARAR.bat acionado. Desligando…"); await sair(2); }
-    if (n % 10 === 0) try { fs.writeFileSync(path.join(AQUI, "robo.pid"), String(process.pid)); } catch { /* */ }
+    if (n % 10 === 0) try { fs.writeFileSync(PIDARQ, String(process.pid)); } catch { /* */ }
     const disputas = ultimoPulso?.disputas || [];
     // Disputas desligadas no app saem da memória
     for (const pid of [...salas.keys()]) if (!disputas.some((d) => d.processo_id === pid)) {
@@ -479,9 +496,43 @@ async function calibrar(codigos) {
   }
 }
 
-process.on("SIGINT", () => (modo === "ligado" ? sair(2) : process.exit(0)));
+if (!(modo === "ligado" && CHAVES.length > 1 && !process.env.ROBO_EMPRESA)) process.on("SIGINT", () => (modo === "ligado" ? sair(2) : process.exit(0)));
 process.on("unhandledRejection", (e) => log("Erro inesperado:", e?.message || e));
-if (modo === "ligado") await ligado();
+// ---------- Chefe: uma cópia do robô por empresa ----------
+async function chefe() {
+  if (jaRodando()) { log("O robô já está rodando neste computador. Nada a fazer."); process.exit(2); }
+  fs.writeFileSync(PIDARQ, String(process.pid));
+  const { spawn } = await import("node:child_process");
+  log(`Robô de lances v${VERSAO}: ${CHAVES.length} empresas neste computador. Abrindo uma cópia para cada.`);
+  const filhos = new Map();
+  let fim = null;
+  const encerrar = (codigo) => {
+    if (fim != null) return; fim = codigo;
+    for (const f of filhos.values()) try { f.kill(); } catch { /* já saiu */ }
+    setTimeout(() => { try { fs.unlinkSync(PIDARQ); } catch { /* */ } process.exit(codigo); }, 4000);
+  };
+  for (const { n } of CHAVES) {
+    const f = spawn(process.execPath, [path.join(AQUI, "main.js")], { cwd: AQUI, env: { ...process.env, ROBO_EMPRESA: String(n) }, stdio: "inherit" });
+    filhos.set(n, f);
+    f.on("exit", (codigo) => {
+      filhos.delete(n);
+      if (fim != null) return;
+      if (fs.existsSync(FLAG) || codigo === 2) { if (!filhos.size) encerrar(2); return; }
+      log(`A cópia da empresa ${n} parou (código ${codigo}). Religando todas.`);
+      encerrar(codigo === 3 ? 3 : 1);
+    });
+    await dorme(3000); // não abre os navegadores todos no mesmo segundo
+  }
+  process.on("SIGINT", () => encerrar(2));
+  while (true) {
+    try { fs.writeFileSync(PIDARQ, String(process.pid)); } catch { /* */ }
+    if (fs.existsSync(FLAG) && !filhos.size) encerrar(2);
+    await dorme(10000);
+  }
+}
+
+if (modo === "ligado" && CHAVES.length > 1 && !process.env.ROBO_EMPRESA) await chefe();
+else if (modo === "ligado") await ligado();
 else if (modo === "login") await testeLogin();
 else if (modo === "teste") await testePublico(Number(process.argv[3]));
 else if (modo === "calibrar") await calibrar(process.argv.slice(3).map(Number).filter(Boolean));
