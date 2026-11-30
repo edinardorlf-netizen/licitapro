@@ -644,9 +644,12 @@ async function verificarProcesso(p: any, opts: { inicial?: boolean } = {}) {
   if (licId && !licBloqueado) {
     const r = await licitarGet(`partner/process?id=${licId}`);
     const d = r?.data && !Array.isArray(r.data) ? r.data : null;
+    // Primeira leitura pela API (processo antigo, ou chaves de produção recém-ligadas): tudo o que já
+    // existia entra como histórico, sem alarme (30/11/2026: sem isso entraram ~1.900 "novidades" antigas).
+    const licIni = inicial || !p.licitar_extra_em;
     if (d) {
       const sit = situacaoLicitar(d);
-      if (!inicial && p.situacao_portal && sit !== p.situacao_portal) {
+      if (!licIni && p.situacao_portal && sit !== p.situacao_portal) {
         add({ fonte: "portal", tipo: "situacao", titulo: `Situação no Licitar: ${sit}`, ocorrido_em: new Date().toISOString(), importante: true, chave: `lic-sit-${hash(sit)}-${Date.now()}` });
       }
       upd.situacao_portal = sit;
@@ -660,7 +663,7 @@ async function verificarProcesso(p: any, opts: { inicial?: boolean } = {}) {
         const nosso = disputa.has(Number(l.lotNumber)) || nums.some((n: number) => disputa.has(n));
         const st = l.isItDeserted ? "Deserto" : l.isItFrustrated ? "Fracassado" : LOTE_SIT[String(l.lotStatus || "")] || String(l.lotStatus || "");
         if (!st || !nosso) continue;
-        add({ fonte: "portal", tipo: "item", titulo: `Lote ${l.lotNumber} no Licitar: ${st}`, detalhe: (l.lotDescription || "").slice(0, 160) || null, ocorrido_em: new Date().toISOString(), importante: !inicial, historico: inicial, chave: `lic-lote-${l.lotNumber}-${hash(st)}` });
+        add({ fonte: "portal", tipo: "item", titulo: `Lote ${l.lotNumber} no Licitar: ${st}`, detalhe: (l.lotDescription || "").slice(0, 160) || null, ocorrido_em: new Date().toISOString(), importante: !licIni, historico: licIni, chave: `lic-lote-${l.lotNumber}-${hash(st)}` });
       }
     }
 
@@ -681,7 +684,7 @@ async function verificarProcesso(p: any, opts: { inicial?: boolean } = {}) {
         const autor = String(m.senderType || "Licitar");
         const quando = brt(String(m.createdAt || "").replace(" ", "T").replace(/\.\d+$/, "")) || new Date().toISOString();
         const nossa = !!m.docSupplier && empresa.includes(String(m.docSupplier).replace(/\D/g, ""));
-        const antiga = inicial || primeira;
+        const antiga = licIni || primeira;
         add({ fonte: "portal", tipo: "chat", titulo: /sistema/i.test(autor) ? "Mensagem do sistema" : nossa ? "Mensagem da empresa" : `Mensagem de ${autor}`, detalhe: texto, autor, ocorrido_em: quando, importante: !antiga && !nossa && importanteChat(texto, empresa), historico: antiga, chave: `lic-c-${m.id ?? hash(quando + texto)}` });
       }
       n += lote.length;
@@ -694,7 +697,7 @@ async function verificarProcesso(p: any, opts: { inicial?: boolean } = {}) {
       const link = `https://app2.licitardigital.com.br/pesquisa/${licId}`;
       const av = await licitarGet(`partner/process-notice?id=${licId}`);
       for (const a of (av && Array.isArray(av.data)) ? av.data : []) {
-        add({ fonte: "portal", tipo: "aviso", titulo: "Aviso do processo no Licitar", detalhe: semHtml(a.description).slice(0, 1500), autor: a.user || null, link, ocorrido_em: brt(String(a.dateTime || "").replace(" ", "T")) || new Date().toISOString(), importante: !inicial, chave: `lic-a-${a.id}` });
+        add({ fonte: "portal", tipo: "aviso", titulo: "Aviso do processo no Licitar", detalhe: semHtml(a.description).slice(0, 1500), autor: a.user || null, link, ocorrido_em: brt(String(a.dateTime || "").replace(" ", "T")) || new Date().toISOString(), importante: !licIni, historico: licIni, chave: `lic-a-${a.id}` });
       }
       const rq = await licitarGet(`partner/process-requests?id=${licId}`);
       const grupos = rq?.data ? [rq.data.clarificationsAndObjections, rq.data.appealsAndcounterReasons] : [];
@@ -702,14 +705,14 @@ async function verificarProcesso(p: any, opts: { inicial?: boolean } = {}) {
         const tipo = String(x.type || "Pedido");
         const daEmpresa = ehNosso(String(x.provider || ""), empresa);
         const det = `${x.provider ? `${x.provider}: ` : ""}${String(x.message || "").trim()}`.slice(0, 1200);
-        add({ fonte: "portal", tipo: /recurso|contrarraz/i.test(tipo) ? "recurso" : "pedido", titulo: `${tipo}${daEmpresa ? " da empresa" : ""} no Licitar`, detalhe: det, link, ocorrido_em: new Date().toISOString(), importante: !inicial && (daEmpresa || /recurso|contrarraz|impugna/i.test(tipo)), chave: `lic-p-${x.id}` });
-        if (x.answer) add({ fonte: "portal", tipo: "pedido", titulo: `Resposta: ${tipo.toLowerCase()}${daEmpresa ? " da empresa" : ""}`, detalhe: `${x.answerName ? `${x.answerName}: ` : ""}${String(x.answer).trim()}`.slice(0, 1500), link, ocorrido_em: new Date().toISOString(), importante: !inicial, chave: `lic-pr-${x.id}-${hash(String(x.answer))}` });
+        add({ fonte: "portal", tipo: /recurso|contrarraz/i.test(tipo) ? "recurso" : "pedido", titulo: `${tipo}${daEmpresa ? " da empresa" : ""} no Licitar`, detalhe: det, link, ocorrido_em: new Date().toISOString(), historico: licIni, importante: !licIni && (daEmpresa || /recurso|contrarraz|impugna/i.test(tipo)), chave: `lic-p-${x.id}` });
+        if (x.answer) add({ fonte: "portal", tipo: "pedido", titulo: `Resposta: ${tipo.toLowerCase()}${daEmpresa ? " da empresa" : ""}`, detalhe: `${x.answerName ? `${x.answerName}: ` : ""}${String(x.answer).trim()}`.slice(0, 1500), link, ocorrido_em: new Date().toISOString(), importante: !licIni, historico: licIni, chave: `lic-pr-${x.id}-${hash(String(x.answer))}` });
       }
       const docs = await licitarGet(`partner/processDocuments?processId=${licId}`);
       for (const x of (docs && Array.isArray(docs.data)) ? docs.data : []) {
         // Formato real (homologação, 26/11): description, file.url, file.originalName (a documentação fala em name/documentType).
         const nomeDoc = x.name || x.description || x.file?.originalName || x.documentType || "arquivo";
-        add({ fonte: "portal", tipo: "documento", titulo: `Documento no Licitar: ${nomeDoc}`, detalhe: x.file?.originalName && x.file.originalName !== nomeDoc ? x.file.originalName : (x.documentType || null), link: x.file?.url || link, ocorrido_em: new Date().toISOString(), importante: !inicial, chave: `lic-d-${x.documentId}` });
+        add({ fonte: "portal", tipo: "documento", titulo: `Documento no Licitar: ${nomeDoc}`, detalhe: x.file?.originalName && x.file.originalName !== nomeDoc ? x.file.originalName : (x.documentType || null), link: x.file?.url || link, ocorrido_em: new Date().toISOString(), importante: !licIni, historico: licIni, chave: `lic-d-${x.documentId}` });
       }
       if (!licBloqueado) upd.licitar_extra_em = new Date().toISOString();
     }

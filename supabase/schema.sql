@@ -2015,3 +2015,14 @@ create index if not exists produtos_estoque_id_idx on public.produtos(estoque_id
 -- (LICITAR_CLIENT_ID, LICITAR_CLIENT_SECRET, LICITAR_API_BASE). O Licitar não permite robô de lances.
 alter table public.processos add column if not exists licitar_chat_n int;
 alter table public.processos add column if not exists licitar_extra_em timestamptz;
+
+-- ---------------------------------------------------------------------
+-- Varredura no Licitar Digital (30/11/2026, migração licitar_varredura)
+-- Processos em que o CNPJ da empresa mandou proposta (a API só mostra depois que a sessão abre).
+-- Uso interno da função licita-licitar (?auto=1, chamada pelo cron "licitar-varredura"); sem acesso pelo app.
+create table if not exists public.licitar_varredura (
+  org text primary key, nome text, de date not null, ate date not null, cnpj text not null,
+  proximo int not null default 0, total int, feito boolean not null default false,
+  achados jsonb not null default '[]'::jsonb, atualizado_em timestamptz default now()
+);
+alter table public.licitar_varredura enable row level security;

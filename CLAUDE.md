@@ -143,4 +143,6 @@ Menu na ordem do trabalho. **Feito (fase 1):** Busca (= Radar, sem mudança) →
     - sem as chaves, nada muda.
   - **Função `licita-licitar`:** só testa as chaves e o formato das respostas (cabeçalho `x-cron-key`).
   - **Testado em 26/11 com as chaves de homologação:** em processo de teste, gravou situação, data da disputa (horário certo), etapa e documento com link do PDF. O formato real dos documentos (`description`, `file.url`) difere da documentação.
-  - **Falta:** chaves de produção (pedir ao Licitar) e trocar `LICITAR_API_BASE` para produção; webhook de chat em tempo real (opcional).
+  - **Produção ligada (30/11/2026):** chaves de produção nos Secrets e `LICITAR_API_BASE` = produção; os 27 processos do Licitar lidos sem erro. A 1ª leitura pela API marcou ~1.900 movimentações antigas como importantes (corrigido no banco; na `licita` a 1ª leitura de cada processo — `licitar_extra_em` vazio — agora vira histórico). **Essa correção da `licita` está no repositório mas ainda não foi publicada** (publicar junto com a próxima mudança da função).
+  - **Propostas:** `partner/process?id=&include=proposals` traz `docNumber` (CNPJ), `providerRanking`, `statusFinalClassification` e itens com marca/valor, só depois que a sessão abre. A `licita-licitar` tem `?prop=<id>`, `?varrer=1` e `?auto=1` (varredura por órgão guardada em `licitar_varredura`, cron `licitar-varredura` a cada 2 min; desligar quando terminar).
+  - **Falta:** webhook de chat em tempo real (opcional).
