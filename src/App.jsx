@@ -26,7 +26,9 @@ import ContratosLancados from "./ContratosLancados.jsx";
 import Demandas from "./Demandas.jsx";
 import LeituraEdital from "./LeituraEdital.jsx";
 import CustoEstoque from "./CustoEstoque.jsx";
-import { Entrar, VincularAparelho, TrocarSenha, CampoSenha, LinkConta, prenderAparelho, aparelhoLido, ehInterno } from "./Acesso.jsx";
+import { Entrar, VincularAparelho, TrocarSenha, CampoSenha, LinkConta, prenderAparelho, aparelhoLido, ehInterno, empresasLidas } from "./Acesso.jsx";
+/* Sai e volta para a entrada, onde a pessoa escolhe outra empresa deste aparelho */
+const trocarEmpresa = () => sb.auth.signOut();
 import PainelAuraxis from "./PainelAuraxis.jsx";
 import Orcamentos from "./Orcamentos.jsx";
 import {
@@ -298,6 +300,7 @@ const Icon = ({ name, size = 20 }) => {
     x: <path d="M6 6l12 12M18 6 6 18" />,
     ext: <><path d="M14 4h6v6" /><path d="M20 4 10 14" /><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" /></>,
     refresh: <><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></>,
+    trocar: <><path d="M4 8h13l-3-3M20 16H7l3 3" /></>,
     logout: <><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3" /><path d="M10 17l5-5-5-5M15 12H4" /></>,
     search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
     bot: <><rect x="4" y="8" width="16" height="11" rx="3" /><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16.5h5" /></>,
@@ -605,6 +608,7 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
           <span className="brand-mark" style={{ background: "var(--ink-2)", fontSize: 12, fontWeight: 700 }}>{iniciais(eu ? eu.nome : email)}</span>
           <div style={{ minWidth: 0, flex: 1 }}><b style={{ fontSize: 13 }}>{eu ? eu.nome : email}</b><small>{PAPEIS[papel]}</small></div>
           {abrirAuraxis && <button className="iconbtn" onClick={abrirAuraxis} aria-label="Administrador Auraxis (empresas clientes)" title="Administrador Auraxis (empresas clientes)"><Icon name="users" size={16} /></button>}
+          {empresasLidas().length > 1 && <button className="iconbtn" onClick={trocarEmpresa} aria-label="Trocar de empresa" title="Trocar de empresa"><Icon name="trocar" size={16} /></button>}
           <button className="iconbtn" onClick={() => sb.auth.signOut()} aria-label="Sair" title="Sair"><Icon name="logout" size={16} /></button>
         </div>
       </aside>
@@ -2091,7 +2095,11 @@ function Ajustes({ ctx }) {
       <div className="card-h" style={{ marginBottom: 0 }}><h2>Sua conta</h2></div>
       <p className="hint">{ehInterno(email) ? `Entra com o nome ${(equipe.find((p) => p.email === email) || {}).nome || ""}` : email}{ctx.conta ? ` · ${ctx.conta.nome}` : ""} · {PAPEIS[papel]}</p>
       <TrocarMinhaSenha notify={notify} />
-      <button className="btn ghost" style={{ alignSelf: "flex-start" }} onClick={() => sb.auth.signOut()}><Icon name="logout" size={16} />Sair</button>
+      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
+        {empresasLidas().length > 1 && <button className="btn ghost" onClick={trocarEmpresa}><Icon name="trocar" size={16} />Trocar de empresa</button>}
+        <button className="btn ghost" onClick={() => sb.auth.signOut()}><Icon name="logout" size={16} />Sair</button>
+      </div>
+      {ehInterno(email) && <p className="hint" style={{ margin: 0 }}>Usa mais de uma empresa neste computador? Saia e, na entrada, escolha a empresa ou toque em "Entrar em outra empresa". Cada empresa tem o seu login.</p>}
     </div>
   );
   if (ctx.celular) {

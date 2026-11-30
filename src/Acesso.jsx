@@ -18,18 +18,54 @@ export const emailInterno = (codigo, nome) => `${slug(nome)}.${codigo}@${DOMINIO
 export const ehInterno = (email) => String(email || "").endsWith("@" + DOMINIO);
 export const linkDaConta = (codigo) => `${appUrl()}#entrar/${codigo}`;
 
-// ---------- aparelho preso a uma conta (só neste navegador) ----------
+// ---------- empresas lembradas neste navegador ----------
+// O aparelho lembra VÁRIAS empresas (quem tem mais de uma empresa usa o mesmo computador);
+// "licitapro.aparelho" é a escolhida agora (abre na tela de entrada).
 const CHAVE = "licitapro.aparelho";
+const LISTA = "licitapro.empresas";
+const avisar = () => window.dispatchEvent(new Event("licitapro-aparelho"));
 export function aparelhoLido() {
   try { return JSON.parse(localStorage.getItem(CHAVE)) || null; } catch (e) { return null; }
 }
-export function prenderAparelho({ codigo, nome, logo }) {
-  try { localStorage.setItem(CHAVE, JSON.stringify({ codigo, nome, logo: logo || null })); } catch (e) { /* navegador sem armazenamento: só não lembra */ }
-  window.dispatchEvent(new Event("licitapro-aparelho"));
+export function empresasLidas() {
+  let l = [];
+  try { l = JSON.parse(localStorage.getItem(LISTA)) || []; } catch (e) { l = []; }
+  if (!Array.isArray(l)) l = [];
+  const a = aparelhoLido();
+  if (a && !l.some((x) => x.codigo === a.codigo)) l = [...l, a];
+  return l;
 }
+function gravarLista(l) {
+  try { localStorage.setItem(LISTA, JSON.stringify(l)); } catch (e) { /* ignora */ }
+}
+export function prenderAparelho({ codigo, nome, logo }) {
+  const ficha = { codigo, nome, logo: logo || null };
+  const l = empresasLidas(); // antes de trocar a escolhida, para não perder a anterior
+  try { localStorage.setItem(CHAVE, JSON.stringify(ficha)); } catch (e) { /* navegador sem armazenamento: só não lembra */ }
+  const i = l.findIndex((x) => x.codigo === codigo);
+  gravarLista(i >= 0 ? l.map((x, j) => (j === i ? ficha : x)) : [...l, ficha]);
+  avisar();
+}
+/* Deixa sem empresa escolhida (para digitar o código de outra); as lembradas continuam */
 export function soltarAparelho() {
   try { localStorage.removeItem(CHAVE); } catch (e) { /* ignora */ }
-  window.dispatchEvent(new Event("licitapro-aparelho"));
+  avisar();
+}
+/* Tira uma empresa da lista deste aparelho */
+export function esquecerEmpresa(codigo) {
+  gravarLista(empresasLidas().filter((x) => x.codigo !== codigo));
+  const a = aparelhoLido();
+  if (a && a.codigo === codigo) { try { localStorage.removeItem(CHAVE); } catch (e) { /* ignora */ } }
+  avisar();
+}
+export function useEmpresas() {
+  const [l, setL] = useState(empresasLidas);
+  useEffect(() => {
+    const f = () => setL(empresasLidas());
+    window.addEventListener("licitapro-aparelho", f);
+    return () => window.removeEventListener("licitapro-aparelho", f);
+  }, []);
+  return l;
 }
 export function useAparelho() {
   const [a, setA] = useState(aparelhoLido);
@@ -88,6 +124,7 @@ const ERROS = (e) => {
 /* Tela de entrada: código da empresa (só na 1ª vez no aparelho) + nome + senha */
 export function Entrar() {
   const aparelho = useAparelho();
+  const empresas = useEmpresas();
   const [modo, setModo] = useState("nome"); // nome | email | esqueci
   const [f, setF] = useState({ codigo: "", nome: "", email: "", senha: "" });
   const [busy, setBusy] = useState(false);
@@ -105,7 +142,7 @@ export function Entrar() {
       if (!ficha) throw new Error("Código da empresa não encontrado. Confira com quem instalou o sistema.");
       const { error } = await sb.auth.signInWithPassword({ email: emailInterno(ficha.codigo, f.nome), password: f.senha });
       if (error) throw error;
-      if (!aparelho) prenderAparelho(ficha);
+      if (!aparelho) prenderAparelho(ficha); // fica lembrada junto com as outras
     } catch (e2) { setErr(ERROS(e2)); }
     setBusy(false);
   };
@@ -151,9 +188,29 @@ export function Entrar() {
       <Marca aparelho={aparelho} />
       <form className="card form" onSubmit={porNome} noValidate>
         <b>Entrar</b>
+        {aparelho && empresas.length > 1 && (
+          <div className="field">
+            <label htmlFor="a-emp">Empresa</label>
+            <select id="a-emp" className="input" value={aparelho.codigo} onChange={(e) => { const x = empresas.find((y) => y.codigo === e.target.value); if (x) prenderAparelho(x); }}>
+              {empresas.map((x) => <option key={x.codigo} value={x.codigo}>{x.nome}</option>)}
+            </select>
+          </div>
+        )}
         {!aparelho && (
           <>
-            <p className="hint" style={{ margin: 0 }}>Primeira vez neste aparelho: informe o código da empresa (só é pedido uma vez).</p>
+            {empresas.length > 0 && (
+              <div className="stack" style={{ gap: 6 }}>
+                <span className="hint">Empresas já usadas neste aparelho:</span>
+                {empresas.map((x) => (
+                  <div key={x.codigo} className="row-inline" style={{ gap: 6 }}>
+                    <button type="button" className="btn ghost sm" style={{ flex: 1, justifyContent: "flex-start" }} onClick={() => prenderAparelho(x)}>{x.nome}</button>
+                    <button type="button" className="iconbtn" aria-label={`Tirar ${x.nome} deste aparelho`} title="Tirar deste aparelho" onClick={() => { if (confirm(`Tirar "${x.nome}" da lista deste aparelho? Para voltar, basta digitar o código de novo.`)) esquecerEmpresa(x.codigo); }}>×</button>
+                  </div>
+                ))}
+                <span className="hint">Ou entre em outra empresa:</span>
+              </div>
+            )}
+            {!empresas.length && <p className="hint" style={{ margin: 0 }}>Primeira vez neste aparelho: informe o código da empresa (só é pedido uma vez).</p>}
             <div className="field"><label htmlFor="a-cod">Código da empresa</label><input id="a-cod" className="input" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={f.codigo} onChange={muda("codigo")} /></div>
           </>
         )}
@@ -162,7 +219,7 @@ export function Entrar() {
         {err && <p className="err">{err}</p>}
         <button className="btn block" disabled={busy}>{busy ? "Aguarde…" : "Entrar"}</button>
         <p className="hint" style={{ margin: 0, textAlign: "center" }}>Esqueceu a senha? Peça uma senha provisória nova ao administrador da empresa.</p>
-        {aparelho && <button type="button" className="linkbtn" onClick={() => { if (confirm(`Este aparelho está configurado para "${aparelho.nome}". Usar com outra empresa?`)) soltarAparelho(); }}>Não é da {aparelho.nome}?</button>}
+        {aparelho && <button type="button" className="linkbtn" onClick={() => { soltarAparelho(); setErr(""); }}>{empresas.length > 1 ? "Entrar em outra empresa (novo código)" : `Não é da ${aparelho.nome}? Entrar em outra empresa`}</button>}
       </form>
       <button type="button" className="linkbtn" style={{ alignSelf: "center", fontSize: 12, color: "var(--muted)" }} onClick={() => { setModo("email"); setErr(""); }}>Entrar com e-mail (administrador)</button>
     </div>
@@ -173,12 +230,14 @@ export function Entrar() {
 export function VincularAparelho({ codigo }) {
   const aparelho = useAparelho();
   const [ficha, setFicha] = useState(undefined);
+  const [antes] = useState(aparelhoLido);
   const [feito, setFeito] = useState(false);
   useEffect(() => { contaPublica(codigo).then(setFicha, () => setFicha(null)); }, [codigo]);
   const prender = () => { prenderAparelho(ficha); setFeito(true); };
-  useEffect(() => { if (ficha && !feito && (!aparelho || aparelho.codigo === ficha.codigo)) prender(); }, [ficha]); // eslint-disable-line
+  // A empresa do link entra na lista do aparelho (as outras continuam lembradas)
+  useEffect(() => { if (ficha && !feito) prender(); }, [ficha]); // eslint-disable-line
   const continuar = () => { location.hash = ""; location.reload(); };
-  const outra = ficha && aparelho && aparelho.codigo !== ficha.codigo && !feito;
+  const outra = false;
   if (ficha === undefined || (ficha && !feito && !outra)) return <div className="auth"><div className="empty">Carregando…</div></div>;
   return (
     <div className="auth" style={{ paddingInline: 16 }}>
@@ -198,8 +257,8 @@ export function VincularAparelho({ codigo }) {
         ) : (
           <>
             <Marca aparelho={ficha} />
-            <p style={{ margin: 0, color: "var(--green)", fontWeight: 600 }}>Este aparelho agora é da {ficha.nome}.</p>
-            <p className="hint" style={{ margin: 0 }}>A equipe entra só com o nome e a senha.</p>
+            <p style={{ margin: 0, color: "var(--green)", fontWeight: 600 }}>Este aparelho agora entra na {ficha.nome}.</p>
+            <p className="hint" style={{ margin: 0 }}>A equipe entra só com o nome e a senha.{antes && antes.codigo !== ficha.codigo ? " As outras empresas deste aparelho continuam na lista da entrada." : ""}</p>
             <button className="btn block" onClick={continuar}>Ir para a entrada</button>
           </>
         )}
