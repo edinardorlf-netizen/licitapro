@@ -46,6 +46,21 @@ Deno.serve(async (req) => {
     }
     return json(out);
   }
+  // ?ganhos=<id>,<id>…&cnpj=…: itens das propostas vencedoras (status "winner") do CNPJ, com valor final e marca
+  if (u.searchParams.get("ganhos")) {
+    const cnpj = (u.searchParams.get("cnpj") || "").replace(/\D/g, "");
+    const out: any[] = [];
+    for (const id of u.searchParams.get("ganhos")!.split(",").map((x) => x.replace(/\D/g, "")).filter(Boolean).slice(0, 10)) {
+      const r = await get(`partner/process?id=${id}&include=proposals`);
+      const props = (r.corpo?.data?.proposals || []).filter((p: any) => String(p.docNumber || "").replace(/\D/g, "") === cnpj);
+      const resumo: Record<string, number> = {};
+      for (const p of props) resumo[p.statusFinalClassification || "?"] = (resumo[p.statusFinalClassification || "?"] || 0) + 1;
+      out.push({ id, status: r.status, resumo, itens: props.filter((p: any) => p.statusFinalClassification === "winner").flatMap((p: any) => (p.proposalItems || []).map((i: any) => ({
+        lote: p.lotNumber, item: i.itemNumber, qtd: i.quantity, inicial: i.initialValue, final: i.finalValue, marca: String(i.mark || i.manufacturer || "").trim() || null, modelo: String(i.modelVersion || "").trim() || null,
+      }))) });
+    }
+    return json(out);
+  }
   // ?auto=1: continua a varredura guardada em licitar_varredura (um pedaço por chamada; o cron chama a cada 2 min).
   if (u.searchParams.get("auto")) {
     const { data: v } = await db.from("licitar_varredura").select("*").eq("feito", false).order("org").limit(1).maybeSingle();
