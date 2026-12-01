@@ -36,6 +36,16 @@ Deno.serve(async (req) => {
     const props = d.proposals || d.lotsItems?.flatMap((l: any) => l.proposals || []) || [];
     return json({ status: r.status, orgao: d.organization || null, chaves_processo: Object.keys(d), qtd: props.length, chaves_proposta: props[0] ? Object.keys(props[0]) : [], amostra: props.slice(0, 2) });
   }
+  // ?pncp=<id>,<id>…: link do PNCP de cada processo (para cadastrar no LicitaPro)
+  if (u.searchParams.get("pncp")) {
+    const out: any[] = [];
+    for (const id of u.searchParams.get("pncp")!.split(",").map((x) => x.replace(/\D/g, "")).filter(Boolean).slice(0, 20)) {
+      const r = await get(`partner/process?id=${id}`);
+      const d = r.corpo?.data || {};
+      out.push({ id, status: r.status, numero: d.processNumber, orgao: d.organization?.name, publicado: d.publishedDate, pncp: d.pncpLink || null });
+    }
+    return json(out);
+  }
   // ?auto=1: continua a varredura guardada em licitar_varredura (um pedaço por chamada; o cron chama a cada 2 min).
   if (u.searchParams.get("auto")) {
     const { data: v } = await db.from("licitar_varredura").select("*").eq("feito", false).order("org").limit(1).maybeSingle();
