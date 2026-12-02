@@ -2309,3 +2309,48 @@ begin
 end $$;
 revoke execute on function public.gravar_ultimas_compras(jsonb) from public, anon;
 grant execute on function public.gravar_ultimas_compras(jsonb) to authenticated;
+
+-- =====================================================================
+-- Última compra (02/12/2026, correção do dono): referência para ver se estamos comprando acima do de costume.
+--  • Base: "custo da última compra" do PDF "Relação de Custo dos Itens" (Orçamentos → Estoque), por unidade,
+--    SEM data e SEM fornecedor. Reenviar o relatório só mexe nos itens que ainda não foram comprados pelo sistema.
+--  • Pedido de compra aprovado: grava valor (por unidade), data e fornecedor — passa a mandar.
+--  • O custo das linhas de compra NÃO é preenchido com isso (o relatório de pendentes traz o preço de venda).
+-- =====================================================================
+alter table public.produtos add column if not exists custo_ultima_fornecedor text;
+
+create or replace function public.gravar_ultimas_compras(itens jsonb)
+returns integer language plpgsql security definer set search_path = public as $$
+declare c uuid := public.minha_conta(); k integer;
+begin
+  if c is null or not (public.pode_alterar('orcamentos') or public.pode_alterar('demandas')) then
+    raise exception 'Seu perfil não pode gravar custos.';
+  end if;
+  update produtos p set custo_ultima = (x->>'valor')::numeric, custo_ultima_em = null
+  from jsonb_array_elements(coalesce(itens, '[]'::jsonb)) x
+  where p.conta_id = c and p.origem in ('pdv', 'planilha') and p.codigo = x->>'codigo'
+    and p.custo_ultima_fornecedor is null
+    and nullif(x->>'valor', '')::numeric > 0;
+  get diagnostics k = row_count;
+  return k;
+end $$;
+revoke execute on function public.gravar_ultimas_compras(jsonb) from public, anon;
+grant execute on function public.gravar_ultimas_compras(jsonb) to authenticated;
+
+-- itens: [{produto_id?, codigo?, valor (por unidade), fornecedor}]
+create or replace function public.registrar_ultima_compra(itens jsonb)
+returns integer language plpgsql security definer set search_path = public as $$
+declare c uuid := public.minha_conta(); k integer;
+begin
+  if c is null or not public.pode_alterar('demandas') then raise exception 'Sem permissão para alterar Compras.'; end if;
+  update produtos p set custo_ultima = (x->>'valor')::numeric, custo_ultima_em = now(),
+    custo_ultima_fornecedor = nullif(upper(trim(x->>'fornecedor')), '')
+  from jsonb_array_elements(coalesce(itens, '[]'::jsonb)) x
+  where p.conta_id = c and p.origem in ('pdv', 'planilha')
+    and (p.id = nullif(x->>'produto_id', '')::uuid or (nullif(x->>'produto_id', '') is null and p.codigo = x->>'codigo'))
+    and nullif(x->>'valor', '')::numeric > 0;
+  get diagnostics k = row_count;
+  return k;
+end $$;
+revoke execute on function public.registrar_ultima_compra(jsonb) from public, anon;
+grant execute on function public.registrar_ultima_compra(jsonb) to authenticated;

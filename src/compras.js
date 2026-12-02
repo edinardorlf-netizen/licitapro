@@ -185,27 +185,31 @@ export function comprasDoItem(hist, x) {
 }
 
 // ---------------------------------------------------------------------
-// Custo do cadastro (pedido do dono, 02/12/2026): base = custo da ÚLTIMA COMPRA do PDF "Relação de Custo dos Itens"
-// enviado em Orçamentos → Estoque (produtos.custo_ultima); sem ele, o custo médio (custo_atual). É por unidade. A linha pede numa UN com fator nas "Unidades do Item" (ex.: CX1 - 100): custo × fator.
-// UN fora da lista: não converte (pode estar errado) e não preenche.
-// Trava: convertido e acima de 2× o valor de venda = o cadastro deve estar por embalagem → "suspeito" (não preenche).
+// Última compra (pedido do dono, 02/12/2026): REFERÊNCIA para ver se estamos comprando acima do de costume.
+// Não preenche o custo da linha. Fica no cadastro do produto, por unidade (produtos.custo_ultima):
+//  • base = "custo da última compra" do PDF "Relação de Custo dos Itens" (Orçamentos → Estoque), sem data nem fornecedor;
+//  • pedido de compra aprovado no sistema grava valor, data e fornecedor (passa a mandar).
+// Na tela o valor é convertido para a UN pedida pelas "Unidades do Item" (CX1 - 100 → × 100).
 // ---------------------------------------------------------------------
 const fmt4 = (v) => Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-/** { custo, origem } ou null (sem custo no cadastro ou unidade que não dá para converter) */
-export function custoDoCadastro(prod, linha, unidadesDoItem) {
-  const ult = n(prod?.custo_ultima) > 0;
-  const c = ult ? n(prod.custo_ultima) : n(prod?.custo_atual);
-  if (!(c > 0)) return null;
-  const rot = ult ? "última compra" : "custo médio";
-  const und = String(linha.und || "").toUpperCase().trim();
-  const uni = unidadesDoItem(linha.unidades_item);
-  const temLista = Object.keys(uni).length > 0;
-  let fator = 1;
-  if (temLista) {
-    if (!(und in uni)) return null;
-    fator = uni[und] > 0 ? uni[und] : 1;
-  }
-  const custo = Math.round(c * fator * 10000) / 10000;
-  const suspeito = fator !== 1 && n(linha.venda) > 0 && custo > 2 * n(linha.venda);
-  return { suspeito, custo, fator, origem: fator !== 1 ? `${rot} R$ ${fmt4(c)} × ${fmt4(fator)} (${und})` : `${rot} R$ ${fmt4(c)}${und ? ` (${und})` : ""}` };
+/** fator da UN da linha nas "Unidades do Item" (1 sem lista); null = UN fora da lista (não dá para converter) */
+export function fatorDaUnidade(linha, unidadesDoItem) {
+  const uni = unidadesDoItem(linha?.unidades_item);
+  if (!Object.keys(uni).length) return 1;
+  const u = String(linha?.und || "").toUpperCase().trim();
+  return u in uni ? (uni[u] > 0 ? uni[u] : 1) : null;
+}
+/** { valor (na UN pedida), unitario, fator, fornecedor, data, base (true = do relatório, sem data/fornecedor), conferir, conta } ou null */
+export function ultimaCompraDe(prod, linha, unidadesDoItem) {
+  const u = n(prod?.custo_ultima);
+  if (!(u > 0)) return null;
+  const fator = fatorDaUnidade(linha, unidadesDoItem);
+  const base = !prod.custo_ultima_fornecedor;
+  const und = String(linha?.und || "").toUpperCase().trim();
+  if (fator == null) return { valor: null, unitario: u, fator: null, fornecedor: prod.custo_ultima_fornecedor || "", data: prod.custo_ultima_em || null, base, conferir: true, conta: `R$ ${fmt4(u)} por unidade (UN ${und} fora das "Unidades do Item")` };
+  const valor = Math.round(u * fator * 10000) / 10000;
+  // base do relatório convertida e acima de 2× a venda: o cadastro deve estar por embalagem → só avisa
+  const conferir = base && fator !== 1 && n(linha?.venda) > 0 && valor > 2 * n(linha.venda);
+  return { valor: conferir ? null : valor, unitario: u, fator, fornecedor: prod.custo_ultima_fornecedor || "", data: prod.custo_ultima_em || null, base, conferir,
+    conta: fator !== 1 ? `R$ ${fmt4(u)} × ${fmt4(fator)} (${und})` : `R$ ${fmt4(u)}${und ? ` (${und})` : ""}` };
 }
