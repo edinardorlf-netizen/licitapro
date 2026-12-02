@@ -31,6 +31,7 @@ import { Entrar, VincularAparelho, TrocarSenha, CampoSenha, LinkConta, prenderAp
 const trocarEmpresa = () => sb.auth.signOut();
 import PainelAuraxis from "./PainelAuraxis.jsx";
 import Orcamentos from "./Orcamentos.jsx";
+import Financeiro from "./Financeiro.jsx";
 import {
   sb, appUrl, portal, PORTAIS, ETAPAS, etapa, ATIVAS, A_LANCAR, ACOMPANHANDO, CATEGORIAS, RESULTADOS, resultado, ganhou, PAPEIS, PERMISSOES, temPerm, podeAlterar, algumaAlteracao, fmtData, fmtDataCurta, fmtHora, fmtDH, diaChave, hojeChave,
   diaLongo, falta, brl, num, parseNum, fmtIn, errMsg, chamarRobo, iniciais,
@@ -326,6 +327,7 @@ const Icon = ({ name, size = 20 }) => {
     cart: <><path d="M3 4h2l2.4 11h10.2L20 8H6.2" /><circle cx="9" cy="19" r="1.5" /><circle cx="17" cy="19" r="1.5" /></>,
     truck: <><path d="M3 6h11v10H3zM14 10h4l3 3v3h-7" /><circle cx="7" cy="17.5" r="1.5" /><circle cx="17" cy="17.5" r="1.5" /></>,
     users: <><circle cx="9" cy="8" r="3.2" /><path d="M3 19c.8-3.2 3.2-5 6-5s5.2 1.8 6 5" /><circle cx="17" cy="9" r="2.5" /><path d="M16 14.2c2.4.2 4.2 1.8 5 4.8" /></>,
+    money: <><rect x="2.5" y="6" width="19" height="12" rx="2" /><circle cx="12" cy="12" r="2.6" /><path d="M6 9.5v5M18 9.5v5" /></>,
     scale: <><path d="M12 3v18M7 21h10M5 7h14" /><path d="m5 7-3 6a3 3 0 0 0 6 0L5 7ZM19 7l-3 6a3 3 0 0 0 6 0l-3-6Z" /></>,
   }[name];
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{p}</svg>;
@@ -355,12 +357,13 @@ const TABS = [
   { id: "agenda", nome: "Agenda", icon: "cal" },
   { id: "catalogo", nome: "Produtos", icon: "box", pc: true },
   { id: "orcamentos", nome: "Orçamentos", icon: "cart" },
+  { id: "financeiro", nome: "Financeiro", icon: "money" },
   { id: "ajustes", nome: "Ajustes", icon: "cog" },
 ];
 // Celular: a barra de baixo mostra só estas (as outras ficam em "Mais")
 const BNAV_FIXAS = ["inicio", "processos", "radar", "orcamentos"];
 // Permissão que libera cada aba (Ajustes sempre aparece: conta e alertas)
-const PERM_ABA = { inicio: "processos", radar: "radar", processos: "processos", proposta: "proposta", contratos: "contratos", demandas: "demandas", catalogo: "catalogo", reequilibrio: "reequilibrio", agenda: "agenda", robo: "robo", orcamentos: "orcamentos" };
+const PERM_ABA = { inicio: "processos", radar: "radar", processos: "processos", proposta: "proposta", contratos: "contratos", demandas: "demandas", catalogo: "catalogo", reequilibrio: "reequilibrio", agenda: "agenda", robo: "robo", orcamentos: "orcamentos", financeiro: "financeiro" };
 
 /* ============================================================
    Sessão
@@ -612,6 +615,7 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   else if (tab === "agenda") tela = <Agenda ctx={ctx} />;
   else if (tab === "robo") tela = <RoboTela ctx={ctxDe("robo")} />;
   else if (tab === "orcamentos") tela = <Orcamentos ctx={ctxDe("orcamentos")} />;
+  else if (tab === "financeiro") tela = <Financeiro ctx={ctxDe("financeiro")} />;
   else tela = <Ajustes ctx={ctx} />;
 
   return (

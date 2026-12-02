@@ -80,6 +80,7 @@ export const PERMISSOES = [
   { id: "catalogo", nome: "Produtos (preço médio de venda)" },
   { id: "custos", nome: "Ver e lançar custos e markup" },
   { id: "orcamentos", nome: "Orçamentos de venda e estoque" },
+  { id: "financeiro", nome: "Financeiro (contas a receber do privado)" },
 ];
 export function temPerm(permissoes, k) {
   const p = permissoes || {};

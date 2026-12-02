@@ -2490,3 +2490,54 @@ begin
   return jsonb_build_object('relatorio', rid, 'novas', n_novas, 'atualizadas', n_atual, 'sairam', n_saiu);
 end $$;
 grant execute on function public.importar_compras(jsonb, jsonb) to authenticated;
+
+-- =====================================================================
+-- Financeiro (02/12/2026, pedido do dono): contas a receber das vendas PRIVADAS (fora das licitações).
+-- Entram à mão, de orçamento aprovado (parcelas pela condição) ou pela leitura do PDF do boleto.
+-- Área de permissão "financeiro" (Ver / Altera).
+-- =====================================================================
+create table if not exists public.fin_receber (
+  id uuid primary key default gen_random_uuid(),
+  conta_id uuid not null default public.minha_conta() references public.contas(id) on delete cascade,
+  criado_em timestamptz not null default now(),
+  criado_por text,
+  cliente_id uuid references public.clientes(id) on delete set null,
+  cliente_nome text not null check (char_length(trim(cliente_nome)) between 1 and 200),
+  cliente_doc text,
+  orcamento_id uuid references public.orcamentos(id) on delete set null,
+  descricao text,
+  parcela integer not null default 1 check (parcela >= 1),
+  parcelas integer not null default 1 check (parcelas >= 1),
+  valor numeric(14,2) not null check (valor > 0),
+  emissao date not null default (now() at time zone 'America/Sao_Paulo')::date,
+  vencimento date not null,
+  forma text not null default 'Boleto' check (forma in ('Boleto','Pix','Cartão','Dinheiro','Transferência','Cheque','Outro')),
+  linha_digitavel text,
+  nosso_numero text,
+  banco text,
+  status text not null default 'aberto' check (status in ('aberto','pago','cancelado')),
+  pago_em date,
+  valor_pago numeric(14,2),
+  obs text,
+  alterado_em timestamptz,
+  alterado_por text
+);
+create index if not exists fin_receber_conta_venc_idx on public.fin_receber (conta_id, vencimento);
+create index if not exists fin_receber_orc_idx on public.fin_receber (orcamento_id);
+-- mesmo boleto não entra duas vezes
+create unique index if not exists fin_receber_linha_idx on public.fin_receber (conta_id, linha_digitavel) where linha_digitavel is not null and status <> 'cancelado';
+
+alter table public.fin_receber enable row level security;
+drop policy if exists "so a minha conta" on public.fin_receber;
+create policy "so a minha conta" on public.fin_receber as restrictive for all to authenticated
+  using (conta_id = (select public.minha_conta())) with check (conta_id = (select public.minha_conta()));
+drop policy if exists "ver" on public.fin_receber;
+create policy "ver" on public.fin_receber for select to authenticated using ((select public.is_equipe()) and (select public.tem_perm('financeiro')));
+drop policy if exists "alterar" on public.fin_receber;
+create policy "alterar" on public.fin_receber for all to authenticated using ((select public.pode_alterar('financeiro'))) with check ((select public.pode_alterar('financeiro')));
+
+-- quem vê o Financeiro precisa ler clientes e orçamentos aprovados (para lançar as contas), mesmo sem a área Orçamentos
+drop policy if exists "ver financeiro" on public.clientes;
+create policy "ver financeiro" on public.clientes for select to authenticated using ((select public.is_equipe()) and (select public.tem_perm('financeiro')));
+drop policy if exists "ver financeiro" on public.orcamentos;
+create policy "ver financeiro" on public.orcamentos for select to authenticated using ((select public.is_equipe()) and (select public.tem_perm('financeiro')));
