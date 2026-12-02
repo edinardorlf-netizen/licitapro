@@ -66,10 +66,10 @@ async function planilhaFornecedor(cot) {
   const ExcelJS = await carregarExcel();
   const wb = new ExcelJS.Workbook();
   wb.creator = "LicitaPro"; wb.created = new Date(); wb.calcProperties = { fullCalcOnLoad: true };
-  const LC = 11, L1 = LC + 1, itens = cot.itens || [], ult = L1 + itens.length - 1;
+  const LC = 6, L1 = LC + 1, itens = cot.itens || [], ult = L1 + itens.length - 1;
   const ws = wb.addWorksheet("Cotação", { views: [{ state: "frozen", ySplit: LC }] });
   ws.columns = [{ width: 7 }, { width: 70 }, { width: 10 }, { width: 10 }, { width: 20 }, { width: 17 }, { width: 18 }, { width: 30 }];
-  // cabeçalho em forma de ficha: título e data na largura toda; rótulo (cinza) à esquerda e campo (amarelo) à direita, tudo com borda
+  // cabeçalho simples: título, data e instrução (os dados do fornecedor vêm no papel timbrado dele; o nome é perguntado ao enviar a planilha)
   ws.mergeCells("A1:H1");
   ws.getCell("A1").value = `COTAÇÃO DE PREÇOS${cot.nome ? ` · ${cot.nome}` : ""}`;
   ws.getCell("A1").font = { bold: true, size: 14, color: { argb: AZUL } };
@@ -78,22 +78,11 @@ async function planilhaFornecedor(cot) {
   ws.mergeCells("A2:H2");
   ws.getCell("A2").value = `Data: ${dataBR(String(cot.criado_em || hojeISO()).slice(0, 10))}   ·   Ref.: ${String(cot.id || "").slice(0, 8)}`;
   ws.getCell("A2").font = { color: { argb: "FF595959" } };
-  ["Fornecedor:", "CNPJ:", "Contato / telefone:", "Prazo de entrega:", "Validade da proposta:", "Condição de pagamento:"].forEach((t, i) => {
-    const r = 3 + i;
-    ws.mergeCells(`A${r}:B${r}`);
-    const rot = ws.getCell(`A${r}`);
-    rot.value = t; rot.font = { bold: true }; rot.fill = fill("FFF2F2F2"); rot.border = borda;
-    rot.alignment = { horizontal: "left", vertical: "middle", indent: 1 };
-    ws.mergeCells(`C${r}:H${r}`);
-    const campo = ws.getCell(`C${r}`);
-    campo.fill = fill(AMARELO); campo.border = borda; campo.alignment = { horizontal: "left", vertical: "middle", indent: 1 };
-    ws.getRow(r).height = 20;
-  });
-  ws.mergeCells("A10:H10");
-  ws.getCell("A10").value = "Preencha as células em amarelo (marca, valor unitário e observações). Não altere o item, a descrição nem a quantidade.";
-  ws.getCell("A10").font = { italic: true, color: { argb: "FF595959" } };
-  ws.getCell("A10").alignment = { vertical: "middle", wrapText: true };
-  ws.getRow(10).height = 20;
+  ws.mergeCells("A4:H4");
+  ws.getCell("A4").value = "Preencha as células em amarelo (marca, valor unitário e observações). Não altere o item, a descrição nem a quantidade.";
+  ws.getCell("A4").font = { italic: true, color: { argb: "FF595959" } };
+  ws.getCell("A4").alignment = { vertical: "middle", wrapText: true };
+  ws.getRow(4).height = 20;
   cabecalho(ws, LC, ["Item", "Descrição", "Qtd", "Unid.", "Marca", "Valor unit. (R$)", "Valor total (R$)", "Observações"]);
   itens.forEach((x, i) => {
     const r = ws.getRow(L1 + i);
