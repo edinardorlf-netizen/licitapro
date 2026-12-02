@@ -458,7 +458,7 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
         <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
           <input className="input" style={{ flex: "1 1 240px", minWidth: 0 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar item, código, município, OF, pedido, fornecedor…" aria-label="Buscar" />
           <select className="input" style={{ width: "auto" }} value={fStatus} onChange={(e) => setFStatus(e.target.value)} aria-label="Status">
-            <option value="pend">Pendentes (falta pedir)</option><option value="pedido">Já pedidos</option><option value="saiu">Saíram do relatório</option><option value="cancelado">Cancelados</option><option value="">Todos</option>
+            <option value="pend">Pendentes</option><option value="pedido">Já pedidos</option><option value="saiu">Saíram do relatório</option><option value="cancelado">Cancelados</option><option value="">Todos</option>
           </select>
           <select className="input" style={{ width: "auto" }} value={fCat} onChange={(e) => setFCat(e.target.value)} aria-label="Categoria"><option value="">Todas as categorias</option>{categorias.map((c) => <option key={c}>{c}</option>)}</select>
           <select className="input" style={{ width: "auto" }} value={fCid} onChange={(e) => setFCid(e.target.value)} aria-label="Município"><option value="">Todos os municípios</option>{cidades.map((c) => <option key={c}>{c}</option>)}</select>
