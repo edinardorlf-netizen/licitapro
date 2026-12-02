@@ -743,6 +743,22 @@ function Comparativo({ ctx, hist = new Map(), ultDe = () => null, cot, voltar, l
   const [novoF, setNovoF] = useState("");
   const [extras, setExtras] = useState(cot.fornecedores_extras || []);
   useEffect(() => { setExtras(cot.fornecedores_extras || []); }, [cot.id]);
+  // apaga a coluna do fornecedor nesta cotação (com os preços dele, se houver)
+  const apagarColuna = async (f) => {
+    const nPrecos = (precos || []).filter((p) => p.fornecedor === f && (n(p.preco) > 0 || p.marca)).length;
+    if (!window.confirm(nPrecos ? `Apagar a coluna ${f}? Os ${nPrecos} preço(s) dele nesta cotação também serão apagados.` : `Apagar a coluna ${f}?`)) return;
+    const del = await sb.from("compras_precos").delete().eq("cotacao_id", cot.id).eq("fornecedor", f);
+    if (del.error) return notify(errMsg(del.error));
+    const novos = extras.filter((x) => x !== f);
+    if (novos.length !== extras.length) {
+      const { error } = await sb.from("compras_cotacoes").update({ fornecedores_extras: novos }).eq("id", cot.id);
+      if (error) return notify(errMsg(error));
+      setExtras(novos);
+      if (setCotacoes) setCotacoes((cs) => cs.map((c) => (c.id === cot.id ? { ...c, fornecedores_extras: novos } : c)));
+    }
+    setPrecos((ps) => (ps || []).filter((p) => p.fornecedor !== f));
+    notify(`Coluna ${f} apagada.`);
+  };
   // coluna de fornecedor (preço por telefone) fica gravada na cotação, mesmo sem preço
   const addColuna = async () => {
     const f = novoF.trim().toUpperCase();
@@ -838,7 +854,7 @@ function Comparativo({ ctx, hist = new Map(), ultDe = () => null, cot, voltar, l
         {precos === null ? <div className="empty">Carregando…</div> : (
           <table className="itab" style={{ fontSize: 12.5 }}>
             <thead><tr><th className="n">#</th><th>Descritivo</th><th>Und</th><th className="n">Qtd</th><th className="n">Venda</th><th>Última compra</th>
-              {forn.map((f) => <th key={f} className="n" style={{ minWidth: 110 }}>{f}</th>)}
+              {forn.map((f) => <th key={f} className="n" style={{ minWidth: 110 }}>{f}{pode && <button type="button" className="iconbtn" style={{ marginLeft: 4, width: 22, height: 22, fontSize: 12, display: "inline-flex", verticalAlign: "middle" }} title={`Apagar a coluna ${f}`} aria-label={`Apagar a coluna ${f}`} onClick={() => apagarColuna(f)}>✕</button>}</th>)}
               <th className="n">Melhor</th><th>Markup</th><th>Na tabela</th></tr></thead>
             <tbody>{itens.map((it) => {
               const ps = ordenados(it);
