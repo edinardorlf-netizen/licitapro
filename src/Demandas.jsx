@@ -17,7 +17,7 @@ import { paginasPdf } from "./estoque.js";
 import { lerRelatorioPendentes, unidadesDoItem } from "./comprasRelatorio.js";
 import {
   CATEGORIAS_COMPRA, CONDICOES, markup, faixa, COR, TINTA, ARGB, reequilibrio, observacaoReeq, municipioCurto,
-  semAcento, pendente, totalVenda, totalCusto, agruparParaCotar, resumo, gastos, chaveItem,
+  semAcento, pendente, totalVenda, totalCusto, agruparParaCotar, resumo, gastos, chaveItem, historicoCompras, comprasDoItem,
 } from "./compras.js";
 
 const n = (v) => (v == null || v === "" ? null : Number(v));
@@ -213,6 +213,20 @@ function Campo({ valor, numero, onSalvar, largura = 90, placeholder, lista }) {
     onFocus={() => (foco.current = true)} onChange={(e) => setT(e.target.value)} onBlur={sair} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />;
 }
 
+/** Última compra do item (histórico de preços comprados); passe o mouse para ver as anteriores */
+function UltimaCompra({ compras, atual }) {
+  if (!compras?.length) return null;
+  const u = compras[0];
+  const dif = n(atual) > 0 ? n(atual) / u.preco - 1 : null;
+  const titulo = compras.slice(0, 8).map((c) => `${dataBR(c.data)} · ${brl(c.preco)} · ${c.fornecedor || "—"}${c.marca ? ` · ${c.marca}` : ""}${c.pc ? ` · PC ${String(c.pc).padStart(4, "0")}` : ""}`).join("\n");
+  return (
+    <div className="hint" style={{ whiteSpace: "nowrap" }} title={`Compras anteriores:\n${titulo}`}>
+      últ. compra {brl(u.preco)} · {u.fornecedor || "—"} · {dataBR(u.data).slice(0, 5)}
+      {dif != null && Math.abs(dif) >= 0.005 && <b style={{ color: dif > 0 ? TINTA.vermelho : TINTA.verde }}> {dif > 0 ? "↑" : "↓"}{pct(Math.abs(dif))}</b>}
+    </div>
+  );
+}
+
 function Quadro({ titulo, children, acao }) {
   return <div className="card stack" style={{ gap: 8 }}><div className="card-h" style={{ marginBottom: 0 }}><h2>{titulo}</h2>{acao || null}</div>{children}</div>;
 }
@@ -257,7 +271,7 @@ export default function Demandas({ ctx }) {
         todas(() => sb.from("compras_linhas").select("*").order("data", { ascending: false, nullsFirst: false }).order("descritivo").order("id")),
         sb.from("compras_cotacoes").select("*").order("criado_em", { ascending: false }).limit(60),
         sb.from("compras_relatorios").select("*").order("em", { ascending: false }).limit(30),
-        sb.from("compras_pedidos").select("*").order("criado_em", { ascending: false }).limit(200),
+        todas(() => sb.from("compras_pedidos").select("*").order("criado_em", { ascending: false }).order("id")).then((data) => ({ data })),
       ]);
       if (cs.error) throw cs.error;
       setLinhas(ls); setCotacoes(cs.data || []); setRelatorios(rs.data || []); setPedidosC(ps.data || []);
@@ -278,6 +292,7 @@ export default function Demandas({ ctx }) {
     return m;
   }, [prods]);
   const porId = useMemo(() => new Map((prods || []).map((p) => [p.id, p])), [prods]);
+  const hist = useMemo(() => historicoCompras(pedidosC, linhas || []), [pedidosC, linhas]);
 
   const salvar = async (id, patch) => {
     setLinhas((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
@@ -319,10 +334,10 @@ export default function Demandas({ ctx }) {
       <div className="seg cats" role="tablist">
         {SUBS.map(([id, nome, c]) => <button key={id} type="button" role="tab" aria-selected={sub === id} className={sub === id ? "on" : ""} onClick={() => setSub(id)}>{nome}{c ? <span className="cnt">{c}</span> : null}</button>)}
       </div>
-      {sub === "pedidos" && <Pedidos ctx={ctx} linhas={linhas} salvar={salvar} salvarVarias={salvarVarias} porId={porId} porCodigo={porCodigo} novaCotacao={novaCotacao} recarregar={carregar} setLinhas={setLinhas} pedidosC={pedidosC} abrirPc={(id) => { setPcAberto(id); setSub("pc"); }} />}
+      {sub === "pedidos" && <Pedidos ctx={ctx} linhas={linhas} salvar={salvar} salvarVarias={salvarVarias} porId={porId} porCodigo={porCodigo} novaCotacao={novaCotacao} recarregar={carregar} setLinhas={setLinhas} pedidosC={pedidosC} hist={hist} abrirPc={(id) => { setPcAberto(id); setSub("pc"); }} />}
       {sub === "relatorio" && <EnviarRelatorio ctx={ctx} porCodigo={porCodigo} prodsOk={prods !== null} relatorios={relatorios} depois={async () => { await carregar(); setSub("pedidos"); }} />}
-      {sub === "cotacao" && <Cotacoes ctx={ctx} cotacoes={cotacoes} setCotacoes={setCotacoes} aberta={cotAberta} setAberta={setCotAberta} linhas={linhas} salvarVarias={salvarVarias} />}
-      {sub === "pc" && <PedidosCompra ctx={ctx} linhas={linhas} pedidos={pedidosC} setPedidos={setPedidosC} salvarVarias={salvarVarias} aberto={pcAberto} setAberto={setPcAberto} />}
+      {sub === "cotacao" && <Cotacoes ctx={ctx} hist={hist} cotacoes={cotacoes} setCotacoes={setCotacoes} aberta={cotAberta} setAberta={setCotAberta} linhas={linhas} salvarVarias={salvarVarias} />}
+      {sub === "pc" && <PedidosCompra ctx={ctx} hist={hist} linhas={linhas} pedidos={pedidosC} setPedidos={setPedidosC} salvarVarias={salvarVarias} aberto={pcAberto} setAberto={setPcAberto} />}
       {sub === "resumo" && <Resumo linhas={linhas} />}
       {sub === "gastos" && <Gastos linhas={linhas} />}
       {!pode && <p className="hint">Seu perfil (ou este aparelho) só consulta as compras. As alterações são feitas no computador, por quem tem “Altera” em Compras.</p>}
@@ -333,7 +348,7 @@ export default function Demandas({ ctx }) {
 // ---------------------------------------------------------------------
 // 📋 Pedidos (aba "Mirafarma" da planilha)
 // ---------------------------------------------------------------------
-function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCotacao, recarregar, setLinhas, pedidosC = [], abrirPc }) {
+function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCotacao, recarregar, setLinhas, pedidosC = [], hist = new Map(), abrirPc }) {
   const pcPorId = useMemo(() => new Map(pedidosC.map((p) => [p.id, p])), [pedidosC]);
   const { notify, pode } = ctx;
   const [q, setQ] = useState("");
@@ -405,6 +420,12 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
     if (!window.confirm(`Preencher o custo de ${alvo.length} linha(s) com o custo do cadastro (relatório de custos do sistema)? Confira se a unidade do custo é a mesma do pedido (ex.: CX1 = 100 UN).`)) return;
     alvo.forEach((l) => salvar(l.id, { custo: Number(porId.get(l.produto_id).custo_atual) }));
   };
+  const usarUltimaCompra = () => {
+    const alvo = selL.filter((l) => n(l.custo) == null && comprasDoItem(hist, l).length);
+    if (!alvo.length) return notify("Nenhuma linha marcada sem custo tem compra anterior registrada.");
+    if (!window.confirm(`Preencher ${alvo.length} linha(s) com o preço, o fornecedor e a marca da última compra?`)) return;
+    alvo.forEach((l) => { const u = comprasDoItem(hist, l)[0]; salvar(l.id, { custo: u.preco, ...(l.fornecedor ? {} : { fornecedor: u.fornecedor || null }), ...(l.marca || !u.marca ? {} : { marca: u.marca }) }); });
+  };
   const baixarLista = async () => { try { baixar(await planilhaCompras(vis), nomeArq("Compras", hojeISO())); } catch (e) { notify(errMsg(e)); } };
 
   return (
@@ -434,6 +455,7 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
             <button type="button" className="btn sm" onClick={() => acao("cotar")}>💬 Criar cotação com fornecedores</button>
             <button type="button" className="btn ghost sm" onClick={() => acao("pedidoxlsx")}>📥 Pedido por fornecedor</button>
             <button type="button" className="btn ghost sm" onClick={() => acao("pedido")}>✅ Marcar como PEDIDO</button>
+            <button type="button" className="btn ghost sm" onClick={usarUltimaCompra}>Usar preço da última compra</button>
             <button type="button" className="btn ghost sm" onClick={usarCustoCadastro}>Usar custo do cadastro</button>
             <button type="button" className="btn ghost sm" onClick={() => acao("pendente")}>Voltar a pendente</button>
             <button type="button" className="btn ghost sm" onClick={() => acao("cancelar")}>Cancelar</button>
@@ -472,7 +494,7 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
                     <td style={{ whiteSpace: "nowrap" }} title={l.unidades_item ? `Unidades do item: ${l.unidades_item}` : ""}>{l.und || "—"}{l.und_aviso && <span title={l.und_aviso} style={{ color: TINTA.amarelo }}> ⚠</span>}{fator && <div className="hint">c/ {num(fator)}</div>}</td>
                     <td className="n">{num(l.qtde)}</td>
                     <td className="n">{brl(l.venda)}</td>
-                    <td className="n">{pode ? <Campo valor={l.custo} numero largura={80} placeholder={p && n(p.custo_atual) > 0 ? `cad. ${fmtIn(Number(p.custo_atual).toFixed(2))}` : "custo"} onSalvar={(v) => salvar(l.id, { custo: v })} /> : brl(l.custo)}</td>
+                    <td className="n">{pode ? <Campo valor={l.custo} numero largura={80} placeholder={p && n(p.custo_atual) > 0 ? `cad. ${fmtIn(Number(p.custo_atual).toFixed(2))}` : "custo"} onSalvar={(v) => salvar(l.id, { custo: v })} /> : brl(l.custo)}<UltimaCompra compras={comprasDoItem(hist, l).filter((c) => (l.compra_pedido_id ? c.pc !== pcPorId.get(l.compra_pedido_id)?.numero : !(l.status === "PEDIDO" && c.pc == null && c.preco === n(l.custo) && c.data === String(l.pedido_em || ""))))} atual={l.custo} /></td>
                     <td><Markup mk={mk} /></td>
                     <td>{pode ? <select className="input mini" style={{ width: 130 }} value={l.categoria || ""} onChange={(e) => salvar(l.id, { categoria: e.target.value || null })} aria-label="Categoria"><option value="">—</option>{categorias.map((c) => <option key={c}>{c}</option>)}</select> : l.categoria || "—"}</td>
                     <td style={{ minWidth: 120, color: f ? TINTA[f] : undefined, fontWeight: f === "vermelho" ? 700 : 400 }}>{reequilibrio(mk) || "—"}{obs && <div style={{ fontSize: 11.5 }}>{obs}</div>}</td>
@@ -674,9 +696,9 @@ function EnviarRelatorio({ ctx, porCodigo, prodsOk, relatorios, depois }) {
 // ---------------------------------------------------------------------
 // 💬 Cotação com fornecedores + comparativo
 // ---------------------------------------------------------------------
-function Cotacoes({ ctx, cotacoes, setCotacoes, aberta, setAberta, linhas, salvarVarias }) {
+function Cotacoes({ ctx, hist, cotacoes, setCotacoes, aberta, setAberta, linhas, salvarVarias }) {
   const cot = cotacoes.find((c) => c.id === aberta);
-  if (cot) return <Comparativo ctx={ctx} cot={cot} voltar={() => setAberta(null)} linhas={linhas} salvarVarias={salvarVarias} setCotacoes={setCotacoes} />;
+  if (cot) return <Comparativo ctx={ctx} hist={hist} cot={cot} voltar={() => setAberta(null)} linhas={linhas} salvarVarias={salvarVarias} setCotacoes={setCotacoes} />;
   return (
     <Quadro titulo="💬 Cotações com fornecedores">
       <p className="hint" style={{ margin: 0 }}>Para criar: em 📋 Pedidos, marque os itens pendentes e clique em “Criar cotação com fornecedores”. Itens iguais de cidades diferentes viram uma linha só, com a quantidade somada.</p>
@@ -687,7 +709,7 @@ function Cotacoes({ ctx, cotacoes, setCotacoes, aberta, setAberta, linhas, salva
   );
 }
 
-function Comparativo({ ctx, cot, voltar, linhas, salvarVarias, setCotacoes }) {
+function Comparativo({ ctx, hist = new Map(), cot, voltar, linhas, salvarVarias, setCotacoes }) {
   const { notify, pode } = ctx;
   const [precos, setPrecos] = useState(null);
   const [novoF, setNovoF] = useState("");
@@ -775,7 +797,7 @@ function Comparativo({ ctx, cot, voltar, linhas, salvarVarias, setCotacoes }) {
       <div className="card" style={{ padding: 0, overflowX: "auto" }}>
         {precos === null ? <div className="empty">Carregando…</div> : (
           <table className="itab" style={{ fontSize: 12.5 }}>
-            <thead><tr><th className="n">#</th><th>Descritivo</th><th>Und</th><th className="n">Qtd</th><th className="n">Venda</th>
+            <thead><tr><th className="n">#</th><th>Descritivo</th><th>Und</th><th className="n">Qtd</th><th className="n">Venda</th><th>Última compra</th>
               {forn.map((f) => <th key={f} className="n" style={{ minWidth: 110 }}>{f}</th>)}
               <th className="n">Melhor</th><th>Markup</th><th>Na tabela</th></tr></thead>
             <tbody>{itens.map((it) => {
@@ -788,7 +810,7 @@ function Comparativo({ ctx, cot, voltar, linhas, salvarVarias, setCotacoes }) {
                 <tr key={it.n}>
                   <td className="n">{it.n}</td>
                   <td style={{ minWidth: 220 }}><div className="clamp2">{it.codigo && <span className="hint">{it.codigo} · </span>}{it.descritivo}</div></td>
-                  <td>{it.und || "—"}</td><td className="n">{num(it.qtd)}</td><td className="n">{brl(venda)}</td>
+                  <td>{it.und || "—"}</td><td className="n">{num(it.qtd)}</td><td className="n">{brl(venda)}</td><td><UltimaCompra compras={comprasDoItem(hist, it)} atual={b?.preco} /></td>
                   {forn.map((f) => {
                     const p = preco(f, it.n);
                     const eMelhor = b && p && p.id === b.id;
@@ -959,13 +981,13 @@ async function planilhaPedidoCompra(p, emp) {
   return blobDe(wb);
 }
 
-function PedidosCompra({ ctx, linhas, pedidos, setPedidos, salvarVarias, aberto, setAberto }) {
+function PedidosCompra({ ctx, hist, linhas, pedidos, setPedidos, salvarVarias, aberto, setAberto }) {
   const { notify, pode } = ctx;
   const [novo, setNovo] = useState(false);
   const [fStatus, setFStatus] = useState("");
   const ver = pedidos.find((p) => p.id === aberto);
   if (ver) return <VerPedidoCompra ctx={ctx} p={ver} linhas={linhas} setPedidos={setPedidos} salvarVarias={salvarVarias} voltar={() => setAberto(null)} />;
-  if (novo && pode) return <NovoPedidoCompra ctx={ctx} linhas={linhas} setPedidos={setPedidos} salvarVarias={salvarVarias} voltar={() => setNovo(false)} abrir={(id) => { setNovo(false); setAberto(id); }} />;
+  if (novo && pode) return <NovoPedidoCompra ctx={ctx} hist={hist} linhas={linhas} setPedidos={setPedidos} salvarVarias={salvarVarias} voltar={() => setNovo(false)} abrir={(id) => { setNovo(false); setAberto(id); }} />;
   const vis = pedidos.filter((p) => !fStatus || p.status === fStatus);
   return (
     <div className="stack">
@@ -987,7 +1009,7 @@ function PedidosCompra({ ctx, linhas, pedidos, setPedidos, salvarVarias, aberto,
   );
 }
 
-function NovoPedidoCompra({ ctx, linhas, setPedidos, salvarVarias, voltar, abrir }) {
+function NovoPedidoCompra({ ctx, hist = new Map(), linhas, setPedidos, salvarVarias, voltar, abrir }) {
   const { notify } = ctx;
   // candidatas: pendentes, ainda fora de pedido de compra, com fornecedor escolhido (o vencedor da cotação)
   const cand = useMemo(() => linhas.filter((l) => pendente(l) && !l.compra_pedido_id && (l.fornecedor || "").trim()), [linhas]);
@@ -1001,6 +1023,12 @@ function NovoPedidoCompra({ ctx, linhas, setPedidos, salvarVarias, voltar, abrir
   const [dados, setDados] = useState({ contato: "", condicao: "", prazo_entrega: "", local_entrega: "", obs: "" });
   const [salvando, setSalvando] = useState(false);
 
+  // sem preço na linha: usa o da última compra deste mesmo fornecedor
+  const ultimoDoForn = (x, f) => {
+    const ant = comprasDoItem(hist, x);
+    const u = ant.find((c) => c.fornecedor === f);
+    return { anteriores: ant, ...(x.preco == null && u ? { preco: u.preco, doHist: true } : {}), ...(!x.marca && u?.marca ? { marca: u.marca } : {}) };
+  };
   const escolher = (f) => {
     setForn(f);
     const m = new Map();
@@ -1014,6 +1042,7 @@ function NovoPedidoCompra({ ctx, linhas, setPedidos, salvarVarias, voltar, abrir
       m.set(k, x);
     });
     const its = [...m.values()].sort((a, b) => a.descritivo.localeCompare(b.descritivo, "pt-BR"))
+      .map((x) => ({ ...x, ...ultimoDoForn(x, f) }))
       .map((x) => ({ ...x, on: true, qtdT: fmtIn(x.qtd), precoT: x.preco != null ? fmtIn(x.preco) : "", cidades: [...x.cidades].join(", "), ofs: [...x.ofs].join(", "), conds: [...x.conds] }));
     setItens(its);
     const conds = [...new Set(its.flatMap((x) => x.conds))];
@@ -1070,7 +1099,7 @@ function NovoPedidoCompra({ ctx, linhas, setPedidos, salvarVarias, voltar, abrir
             <table className="itab" style={{ fontSize: 12.5 }}>
               <thead><tr>
                 <th><input type="checkbox" checked={itens.length > 0 && itens.every((x) => x.on)} onChange={(e) => setItens((its) => its.map((x) => ({ ...x, on: e.target.checked })))} aria-label="Marcar todos" /></th>
-                <th>Descrição</th><th>Und</th><th className="n">Qtd</th><th>Marca</th><th className="n">Valor unit.</th><th className="n">Total</th><th>Para (município · OF)</th>
+                <th>Descrição</th><th>Und</th><th className="n">Qtd</th><th>Marca</th><th className="n">Valor unit.</th><th className="n">Total</th><th>Última compra</th><th>Para (município · OF)</th>
               </tr></thead>
               <tbody>
                 {itens.map((x) => (
@@ -1080,8 +1109,9 @@ function NovoPedidoCompra({ ctx, linhas, setPedidos, salvarVarias, voltar, abrir
                     <td>{x.und || "—"}</td>
                     <td className="n"><input className="input mini" style={{ width: 70 }} inputMode="decimal" value={x.qtdT} onChange={(e) => mudar(x.k, { qtdT: e.target.value })} aria-label="Quantidade" /></td>
                     <td><input className="input mini" style={{ width: 110 }} value={x.marca} onChange={(e) => mudar(x.k, { marca: e.target.value })} aria-label="Marca" /></td>
-                    <td className="n"><input className="input mini" style={{ width: 85 }} inputMode="decimal" value={x.precoT} placeholder="valor" onChange={(e) => mudar(x.k, { precoT: e.target.value })} aria-label="Valor unitário" /></td>
+                    <td className="n"><input className="input mini" style={{ width: 85 }} inputMode="decimal" value={x.precoT} placeholder="valor" onChange={(e) => mudar(x.k, { precoT: e.target.value })} aria-label="Valor unitário" />{x.doHist && <div className="hint">da última compra</div>}</td>
                     <td className="n">{brl((parseNum(x.qtdT) || 0) * (parseNum(x.precoT) || 0))}</td>
+                    <td><UltimaCompra compras={x.anteriores} atual={parseNum(x.precoT)} />{!x.anteriores?.length && <span className="hint">primeira compra</span>}</td>
                     <td className="hint" style={{ minWidth: 140 }}>{[x.cidades, x.ofs].filter(Boolean).join(" · ") || "—"}</td>
                   </tr>
                 ))}

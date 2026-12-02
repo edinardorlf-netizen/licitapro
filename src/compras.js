@@ -154,3 +154,32 @@ export function gastos(linhas) {
   }).filter((x) => x.max > x.min).sort((a, b) => b.var - a.var);
   return { meses: [...mes.values()].sort((a, b) => b.mes.localeCompare(a.mes)), fornecedores: [...forn.values()].sort((a, b) => b.custo - a.custo), variacao, total: P.reduce((a, l) => a + (totalCusto(l) || 0), 0) };
 }
+
+// ---------------------------------------------------------------------
+// Histórico de preços comprados (pedido do dono, 02/12/2026): o que já foi comprado aparece na próxima vez.
+// Fontes: pedidos de compra aprovados (itens com preço) e linhas marcadas PEDIDO à mão com custo.
+// Chave: código do PDV + unidade; sem código, o descritivo + unidade.
+// ---------------------------------------------------------------------
+const chavesHist = (x) => [x.codigo ? `c:${String(x.codigo).trim()}|${semAcento(x.und)}` : null, `d:${semAcento(x.descritivo)}|${semAcento(x.und)}`].filter(Boolean);
+
+/** Map chave → compras [{ data, preco, fornecedor, marca, qtd, pc }] da mais nova para a mais velha */
+export function historicoCompras(pedidos, linhas) {
+  const m = new Map();
+  const por = (x, reg) => chavesHist(x).forEach((k) => m.set(k, [...(m.get(k) || []), reg]));
+  for (const p of pedidos || []) {
+    if (p.status !== "aprovado") continue;
+    const data = String(p.aprovado_em || p.criado_em || "").slice(0, 10);
+    for (const x of p.itens || []) if (n(x.preco) > 0) por(x, { data, preco: n(x.preco), fornecedor: p.fornecedor, marca: x.marca || "", qtd: n(x.qtd), pc: p.numero });
+  }
+  for (const l of linhas || []) {
+    if (l.status !== "PEDIDO" || l.compra_pedido_id || !(n(l.custo) > 0)) continue;
+    por(l, { data: String(l.pedido_em || l.atualizado_em || "").slice(0, 10), preco: n(l.custo), fornecedor: (l.fornecedor || "").toUpperCase(), marca: l.marca || "", qtd: n(l.qtde), pc: null });
+  }
+  for (const [k, v] of m) m.set(k, v.sort((a, b) => b.data.localeCompare(a.data)));
+  return m;
+}
+/** Compras anteriores do item (pelo código; sem código, pelo descritivo), mais nova primeiro */
+export function comprasDoItem(hist, x) {
+  for (const k of chavesHist(x)) { const v = hist.get(k); if (v?.length) return v; }
+  return [];
+}
