@@ -741,7 +741,19 @@ function Comparativo({ ctx, hist = new Map(), ultDe = () => null, cot, voltar, l
   const { notify, pode } = ctx;
   const [precos, setPrecos] = useState(null);
   const [novoF, setNovoF] = useState("");
-  const [extras, setExtras] = useState([]);
+  const [extras, setExtras] = useState(cot.fornecedores_extras || []);
+  useEffect(() => { setExtras(cot.fornecedores_extras || []); }, [cot.id]);
+  // coluna de fornecedor (preço por telefone) fica gravada na cotação, mesmo sem preço
+  const addColuna = async () => {
+    const f = novoF.trim().toUpperCase();
+    setNovoF("");
+    if (!f || forn.includes(f)) return;
+    const novos = [...extras, f];
+    const { error } = await sb.from("compras_cotacoes").update({ fornecedores_extras: novos }).eq("id", cot.id);
+    if (error) return notify(errMsg(error));
+    setExtras(novos);
+    if (setCotacoes) setCotacoes((cs) => cs.map((c) => (c.id === cot.id ? { ...c, fornecedores_extras: novos } : c)));
+  };
   const [busy, setBusy] = useState("");
   const inp = useRef(null);
   const carregar = async () => {
@@ -814,7 +826,7 @@ function Comparativo({ ctx, hist = new Map(), ultDe = () => null, cot, voltar, l
             <input ref={inp} type="file" accept=".xlsx" style={{ display: "none" }} onChange={(e) => lerPlanilha(e.target.files[0])} />
             <button type="button" className="btn ghost sm" disabled={!!busy} onClick={() => inp.current && inp.current.click()}>{busy === "ler" ? <span className="spin" /> : null}📤 Enviar planilha preenchida</button>
             <input className="input mini" style={{ width: 160 }} value={novoF} onChange={(e) => setNovoF(e.target.value)} placeholder="Fornecedor (preço por telefone)" aria-label="Novo fornecedor" />
-            <button type="button" className="btn ghost sm" onClick={() => { const f = novoF.trim().toUpperCase(); if (f && !forn.includes(f)) setExtras((x) => [...x, f]); setNovoF(""); }}>➕ Coluna</button>
+            <button type="button" className="btn ghost sm" onClick={addColuna}>➕ Coluna</button>
             <button type="button" className="btn ghost sm" disabled={!forn.length} onClick={usarMaisBaratos}>✅ Usar o mais barato em todos</button>
             <button type="button" className="btn ghost sm" onClick={fechar}>{cot.fechada ? "Reabrir" : "Fechar cotação"}</button>
             <button type="button" className="btn ghost sm" onClick={apagar}>Apagar</button>

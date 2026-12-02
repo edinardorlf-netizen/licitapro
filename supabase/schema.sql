@@ -2431,3 +2431,6 @@ begin
   return jsonb_build_object('relatorio', rid, 'novas', n_novas, 'atualizadas', n_atual, 'sairam', n_saiu);
 end $$;
 grant execute on function public.importar_compras(jsonb, jsonb) to authenticated;
+
+-- Compras: coluna de fornecedor da cotação (preço por telefone) gravada mesmo sem preço (02/12/2026)
+alter table public.compras_cotacoes add column if not exists fornecedores_extras text[] not null default '{}';
