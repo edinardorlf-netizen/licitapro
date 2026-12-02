@@ -582,11 +582,11 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   const totalNV = Object.values(naoVistas).reduce((a, r) => a + Number(r.importantes || 0), 0);
   // celular: só monitoramento (robô, produtos e reequilíbrio ficam no computador)
   const abas = TABS.filter((t) => (!celular || !t.pc) && (!PERM_ABA[t.id] || perm(PERM_ABA[t.id])));
-  // Celular: o administrador (vê todas as seções) tem a barra só com ícones; os demais, ícone + nome curto.
-  // Cabem até 9; o que passar disso vai para "Mais".
-  const soIcones = admin;
-  const fixas = abas.length <= 9 ? abas : abas.filter((t) => BNAV_FIXAS.includes(t.id));
-  const outras = abas.length <= 9 ? [] : abas.filter((t) => !BNAV_FIXAS.includes(t.id));
+  // Celular (aprovado pelo dono em 02/12/2026, para todos os perfis): ícone + nome curto.
+  // Até 5 seções cabem todas; com mais, ficam 4 atalhos e o resto vai para "Mais".
+  const soIcones = false;
+  const fixas = abas.length <= 5 ? abas : abas.filter((t) => BNAV_FIXAS.includes(t.id)).slice(0, 4);
+  const outras = abas.filter((t) => !fixas.includes(t));
   const ctx = { session, email, papel, admin, perm, alt, pode, podeEquipe, celular, equipe, config, empresas, procs, naoVistas, carregar, notify, abrir, ir, setConfig, conta, abrirAuraxis };
   // Aba sem permissão (ex.: link antigo): vai para a primeira liberada
   useEffect(() => {
