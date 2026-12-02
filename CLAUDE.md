@@ -9,6 +9,7 @@ Leia isto primeiro. É a passagem de bastão da conversa no claude.ai para o Cla
 - Já usou robô comercial de lances (Effecti, só no PCP). Acesso aos portais é por usuário e senha.
 - Objetivo agora: terminar e **testar o robô de lances** em licitação real, mantendo tudo no Claude Code. Depois, vender o LicitaPro (cada empresa cadastrada pelo CNPJ com o login de cada portal).
 - Idioma: português do Brasil. App completo no computador; no celular só monitoramento e busca de editais.
+- **Barra do celular (aprovada pelo dono em 02/12/2026, todos os perfis):** ícone + nome curto; até 5 seções aparecem todas; com mais, 4 atalhos (Início, Processos, Editais, Orçamentos — `BNAV_FIXAS` em `App.jsx`) + "Mais" (janela com as outras, Trocar de empresa e Sair). Sub-abas (`.seg`) numa linha só, rolando para o lado.
 
 ## O que já existe (e funciona)
 - App React (`src/`, build `npm run build` → `app.js`), publicado no GitHub Pages: https://edinardorlf-netizen.github.io/licitapro/
