@@ -362,7 +362,7 @@ export default function Demandas({ ctx }) {
   if (linhas === null) return <div className="stack">{cab}<div className="card empty">Carregando…</div></div>;
 
   const nPend = linhas.filter(pendente).length;
-  const SUBS = [["pedidos", "📋 Pedidos", nPend], ["relatorio", "📤 Enviar relatório"], ["cotacao", "💬 Cotação", cotacoes.filter((c) => !c.fechada).length], ["pc", "🧾 Pedido de compra", pedidosC.filter((p) => p.status === "rascunho").length], ["resumo", "📊 Resumo"], ["gastos", "💰 Compras feitas"]];
+  const SUBS = [["resumo", "📊 Resumo"], ["pedidos", "📋 Pedidos", nPend], ["cotacao", "💬 Cotação", cotacoes.filter((c) => !c.fechada).length], ["pc", "🧾 Pedido de compra", pedidosC.filter((p) => p.status === "rascunho").length], ["gastos", "💰 Compras feitas"], ["relatorio", "📤 Enviar relatório"]];
   return (
     <div className="stack">
       {cab}
