@@ -74,7 +74,7 @@ export default function Orcamentos({ ctx }) {
   return (
     <div className="stack">
       <div className="top"><div><h1>Orçamentos</h1><p>Vendas para clientes particulares, com preço pelo custo e saldo do estoque</p></div></div>
-      <div className="seg cats" role="tablist" style={{ alignSelf: "flex-start", flexWrap: "wrap" }}>
+      <div className="seg cats" role="tablist" style={{ alignSelf: "flex-start" }}>
         {SUBS.filter(([k]) => pode || !["novo", "ajustes"].includes(k)).map(([k, nome]) => (
           <button key={k} role="tab" aria-selected={sub === k} className={sub === k ? "on" : ""} onClick={() => setSub(k)}>{nome}</button>
         ))}

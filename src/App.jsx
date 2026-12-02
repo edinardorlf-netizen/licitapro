@@ -84,6 +84,18 @@ button{cursor:pointer}
   .bnav button{flex:1;min-width:0;border:0;background:transparent;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 2px;border-radius:10px;font-size:10.5px;color:var(--muted);font-weight:500;position:relative}
   .bnav button.on{color:var(--accent-ink);background:var(--accent-soft);font-weight:600}
   .bnav .dot-badge{position:absolute;top:3px;right:calc(50% - 18px)}
+  .bnav button{font-size:11.5px;padding:7px 2px}
+  .bnav-txt{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mais-grade{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .mais-grade button{border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:14px 6px;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--ink-2);text-align:center}
+  .mais-grade button.on{background:var(--accent-soft);color:var(--accent-ink);border-color:transparent}
+  /* sub-abas: uma linha só, rolando para o lado (em vez de empilhar) */
+  .seg,.seg.cats{display:flex;flex-wrap:nowrap !important;overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch;scrollbar-width:none;align-self:stretch !important}
+  .seg::-webkit-scrollbar{display:none}
+  .seg button{flex:0 0 auto;white-space:nowrap;padding:9px 13px;font-size:13.5px}
+  .top{margin-bottom:12px}
+  .top h1{font-size:21px}
+  .card{padding:14px}
 }
 
 .top{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:20px}
@@ -290,6 +302,7 @@ code{background:var(--line-2);border-radius:6px;padding:1px 6px;font-size:12.5px
 const Icon = ({ name, size = 20 }) => {
   const p = {
     home: <><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9.5V20h14V9.5" /></>,
+    mais: <><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" /></>,
     radar: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><path d="M12 12 18 6" /></>,
     folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />,
     cal: <><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /></>,
@@ -329,8 +342,8 @@ const ResultadoTag = ({ id }) => { const r = resultado(id); return r ? <span cla
 // (os ids antigos "radar", "processos" e "robo" ficam, para não quebrar links e permissões já dadas)
 const TABS = [
   { id: "inicio", nome: "Início", icon: "home" },
-  { id: "radar", nome: "Busca de Editais", icon: "radar" },
-  { id: "processos", nome: "Acompanhamento", icon: "folder" },
+  { id: "radar", nome: "Busca de Editais", curto: "Editais", icon: "radar" },
+  { id: "processos", nome: "Acompanhamento", curto: "Processos", icon: "folder" },
   { id: "robo", nome: "Lances", icon: "bot" },
   { id: "contratos", nome: "Contratos", icon: "file" },
   { id: "demandas", nome: "Compras", icon: "truck" },
@@ -340,6 +353,8 @@ const TABS = [
   { id: "orcamentos", nome: "Orçamentos", icon: "cart" },
   { id: "ajustes", nome: "Ajustes", icon: "cog" },
 ];
+// Celular: a barra de baixo mostra só estas (as outras ficam em "Mais")
+const BNAV_FIXAS = ["inicio", "processos", "radar", "orcamentos"];
 // Permissão que libera cada aba (Ajustes sempre aparece: conta e alertas)
 const PERM_ABA = { inicio: "processos", radar: "radar", processos: "processos", proposta: "proposta", contratos: "contratos", demandas: "demandas", catalogo: "catalogo", reequilibrio: "reequilibrio", agenda: "agenda", robo: "robo", orcamentos: "orcamentos" };
 
@@ -500,6 +515,7 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   const conta = (acesso && acesso.conta) || null;
   const inicial = lerHash();
   const [tab, setTab] = useState(inicial.tab);
+  const [mais, setMais] = useState(false);
   const [procId, setProcId] = useState(inicial.proc);
   const [abaIni, setAbaIni] = useState(null); // aba em que o processo abre (ex.: "itens" a partir da etapa Proposta)
   const [procs, setProcs] = useState(null);
@@ -565,6 +581,8 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   const totalNV = Object.values(naoVistas).reduce((a, r) => a + Number(r.importantes || 0), 0);
   // celular: só monitoramento (robô, produtos e reequilíbrio ficam no computador)
   const abas = TABS.filter((t) => (!celular || !t.pc) && (!PERM_ABA[t.id] || perm(PERM_ABA[t.id])));
+  const fixas = abas.filter((t) => BNAV_FIXAS.includes(t.id));
+  const outras = abas.filter((t) => !BNAV_FIXAS.includes(t.id));
   const ctx = { session, email, papel, admin, perm, alt, pode, podeEquipe, celular, equipe, config, empresas, procs, naoVistas, carregar, notify, abrir, ir, setConfig, conta, abrirAuraxis };
   // Aba sem permissão (ex.: link antigo): vai para a primeira liberada
   useEffect(() => {
@@ -614,13 +632,36 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
       </aside>
       <main className="main">{tela}</main>
       <nav className="bnav" aria-label="Seções">
-        {abas.map((t) => (
-          <button key={t.id} className={tab === t.id ? "on" : ""} onClick={() => ir(t.id)}>
-            <Icon name={t.icon} size={21} />{t.nome}
+        {fixas.map((t) => (
+          <button key={t.id} className={tab === t.id && !procId ? "on" : ""} onClick={() => { setMais(false); ir(t.id); }}>
+            <Icon name={t.icon} size={22} /><span className="bnav-txt">{t.curto || t.nome}</span>
             {t.id === "processos" && totalNV > 0 && <span className="badge dot-badge">{totalNV}</span>}
           </button>
         ))}
+        {outras.length > 0 && (
+          <button className={mais || outras.some((t) => t.id === tab) ? "on" : ""} onClick={() => setMais(!mais)} aria-expanded={mais}>
+            <Icon name="mais" size={22} /><span className="bnav-txt">Mais</span>
+          </button>
+        )}
       </nav>
+      {mais && (
+        <div className="sheet-bg bnav-mais" onClick={() => setMais(false)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Mais seções">
+            <div className="row-inline" style={{ justifyContent: "space-between" }}><b style={{ fontSize: 16 }}>Mais seções</b><button className="btn ghost sm" onClick={() => setMais(false)}>Fechar</button></div>
+            <div className="mais-grade">
+              {outras.map((t) => (
+                <button key={t.id} className={tab === t.id ? "on" : ""} onClick={() => { setMais(false); ir(t.id); }}>
+                  <Icon name={t.icon} size={24} /><span>{t.nome}</span>
+                </button>
+              ))}
+            </div>
+            <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
+              {empresasLidas().length > 1 && <button className="btn ghost sm" onClick={trocarEmpresa}><Icon name="trocar" size={16} />Trocar de empresa</button>}
+              <button className="btn ghost sm" onClick={() => sb.auth.signOut()}><Icon name="logout" size={16} />Sair</button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }
