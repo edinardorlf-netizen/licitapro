@@ -6,6 +6,7 @@
 //  • 📋 Pedidos: a tabela da aba "Mirafarma" (custo digitado → markup colorido → reequilíbrio), mais itens
 //    adicionados de um contrato (órgão → contrato → item).
 //  • 💬 Cotação: planilha para os fornecedores, leitura das planilhas devolvidas e comparativo de preços.
+//  • 🧾 Pedido de compra: fornecedor vencedor → itens → rascunho/aprovado → PDF/Excel (compras_pedidos).
 //  • 📊 Resumo: os quadros da aba "Resumo Dinâmico".  • 💰 Compras feitas: gastos por mês e fornecedor.
 // Tabelas: compras_relatorios, compras_linhas, compras_cotacoes, compras_precos (área de permissão "demandas").
 // =====================================================================
@@ -247,16 +248,19 @@ export default function Demandas({ ctx }) {
   const [prods, setProds] = useState(null);
   const [erro, setErro] = useState("");
   const [cotAberta, setCotAberta] = useState(null);
+  const [pedidosC, setPedidosC] = useState([]);
+  const [pcAberto, setPcAberto] = useState(null);
 
   const carregar = async () => {
     try {
-      const [ls, cs, rs] = await Promise.all([
+      const [ls, cs, rs, ps] = await Promise.all([
         todas(() => sb.from("compras_linhas").select("*").order("data", { ascending: false, nullsFirst: false }).order("descritivo").order("id")),
         sb.from("compras_cotacoes").select("*").order("criado_em", { ascending: false }).limit(60),
         sb.from("compras_relatorios").select("*").order("em", { ascending: false }).limit(30),
+        sb.from("compras_pedidos").select("*").order("criado_em", { ascending: false }).limit(200),
       ]);
       if (cs.error) throw cs.error;
-      setLinhas(ls); setCotacoes(cs.data || []); setRelatorios(rs.data || []);
+      setLinhas(ls); setCotacoes(cs.data || []); setRelatorios(rs.data || []); setPedidosC(ps.data || []);
     } catch (e) { setErro(errMsg(e)); setLinhas((x) => x || []); }
   };
   useEffect(() => { carregar(); }, []);
@@ -307,7 +311,7 @@ export default function Demandas({ ctx }) {
   if (linhas === null) return <div className="stack">{cab}<div className="card empty">Carregando…</div></div>;
 
   const nPend = linhas.filter(pendente).length;
-  const SUBS = [["pedidos", "📋 Pedidos", nPend], ["relatorio", "📤 Enviar relatório"], ["cotacao", "💬 Cotação", cotacoes.filter((c) => !c.fechada).length], ["resumo", "📊 Resumo"], ["gastos", "💰 Compras feitas"]];
+  const SUBS = [["pedidos", "📋 Pedidos", nPend], ["relatorio", "📤 Enviar relatório"], ["cotacao", "💬 Cotação", cotacoes.filter((c) => !c.fechada).length], ["pc", "🧾 Pedido de compra", pedidosC.filter((p) => p.status === "rascunho").length], ["resumo", "📊 Resumo"], ["gastos", "💰 Compras feitas"]];
   return (
     <div className="stack">
       {cab}
@@ -315,9 +319,10 @@ export default function Demandas({ ctx }) {
       <div className="seg cats" role="tablist">
         {SUBS.map(([id, nome, c]) => <button key={id} type="button" role="tab" aria-selected={sub === id} className={sub === id ? "on" : ""} onClick={() => setSub(id)}>{nome}{c ? <span className="cnt">{c}</span> : null}</button>)}
       </div>
-      {sub === "pedidos" && <Pedidos ctx={ctx} linhas={linhas} salvar={salvar} salvarVarias={salvarVarias} porId={porId} porCodigo={porCodigo} novaCotacao={novaCotacao} recarregar={carregar} setLinhas={setLinhas} />}
+      {sub === "pedidos" && <Pedidos ctx={ctx} linhas={linhas} salvar={salvar} salvarVarias={salvarVarias} porId={porId} porCodigo={porCodigo} novaCotacao={novaCotacao} recarregar={carregar} setLinhas={setLinhas} pedidosC={pedidosC} abrirPc={(id) => { setPcAberto(id); setSub("pc"); }} />}
       {sub === "relatorio" && <EnviarRelatorio ctx={ctx} porCodigo={porCodigo} prodsOk={prods !== null} relatorios={relatorios} depois={async () => { await carregar(); setSub("pedidos"); }} />}
       {sub === "cotacao" && <Cotacoes ctx={ctx} cotacoes={cotacoes} setCotacoes={setCotacoes} aberta={cotAberta} setAberta={setCotAberta} linhas={linhas} salvarVarias={salvarVarias} />}
+      {sub === "pc" && <PedidosCompra ctx={ctx} linhas={linhas} pedidos={pedidosC} setPedidos={setPedidosC} salvarVarias={salvarVarias} aberto={pcAberto} setAberto={setPcAberto} />}
       {sub === "resumo" && <Resumo linhas={linhas} />}
       {sub === "gastos" && <Gastos linhas={linhas} />}
       {!pode && <p className="hint">Seu perfil (ou este aparelho) só consulta as compras. As alterações são feitas no computador, por quem tem “Altera” em Compras.</p>}
@@ -328,7 +333,8 @@ export default function Demandas({ ctx }) {
 // ---------------------------------------------------------------------
 // 📋 Pedidos (aba "Mirafarma" da planilha)
 // ---------------------------------------------------------------------
-function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCotacao, recarregar, setLinhas }) {
+function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCotacao, recarregar, setLinhas, pedidosC = [], abrirPc }) {
+  const pcPorId = useMemo(() => new Map(pedidosC.map((p) => [p.id, p])), [pedidosC]);
   const { notify, pode } = ctx;
   const [q, setQ] = useState("");
   const [fStatus, setFStatus] = useState("pend");
@@ -472,7 +478,8 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
                     <td style={{ minWidth: 120, color: f ? TINTA[f] : undefined, fontWeight: f === "vermelho" ? 700 : 400 }}>{reequilibrio(mk) || "—"}{obs && <div style={{ fontSize: 11.5 }}>{obs}</div>}</td>
                     <td>{pode ? <Campo valor={l.fornecedor} largura={120} lista="lp-fornecedores" placeholder="fornecedor" onSalvar={(v) => salvar(l.id, { fornecedor: v ? v.toUpperCase() : null })} /> : l.fornecedor || "—"}</td>
                     <td>{pode ? <select className="input mini" style={{ width: 92 }} value={l.observacao || ""} onChange={(e) => salvar(l.id, { observacao: e.target.value || null })} aria-label="Condição de pagamento">{[...new Set([...CONDICOES, l.observacao || ""])].map((c) => <option key={c} value={c}>{c || "—"}</option>)}</select> : l.observacao || "—"}</td>
-                    <td style={{ whiteSpace: "nowrap" }}>{l.status === "PEDIDO" ? <span className="tag ok" title={l.pedido_em ? `em ${dataBR(l.pedido_em)}` : ""}>PEDIDO</span> : l.status === "CANCELADO" ? <span className="tag">cancelado</span> : <span className="tag warn">pendente</span>}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>{l.status === "PEDIDO" ? <span className="tag ok" title={l.pedido_em ? `em ${dataBR(l.pedido_em)}` : ""}>PEDIDO</span> : l.status === "CANCELADO" ? <span className="tag">cancelado</span> : <span className="tag warn">pendente</span>}
+                      {l.compra_pedido_id && pcPorId.get(l.compra_pedido_id) && <div><button type="button" className="linklike hint" style={{ background: "none", border: 0, padding: 0, cursor: "pointer", textDecoration: "underline" }} onClick={() => abrirPc(l.compra_pedido_id)}>{numPC(pcPorId.get(l.compra_pedido_id))}{pcPorId.get(l.compra_pedido_id).status === "rascunho" ? " (rascunho)" : ""}</button></div>}</td>
                     <td className="n">{brl(totalVenda(l))}</td>
                   </tr>
                 );
@@ -893,6 +900,304 @@ function Gastos({ linhas }) {
             <span style={{ color: x.var > 0 ? TINTA.vermelho : TINTA.verde, fontWeight: 700 }}>{x.var > 0 ? "▲" : "▼"} {pct(Math.abs(x.var))}</span>] }))}
           vazio="Ainda não há o mesmo produto com custos diferentes." />
       </Quadro>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------
+// 🧾 Pedido de compra (pedido do dono, 02/12/2026): escolhe o fornecedor vencedor, marca os itens,
+// salva (rascunho) ou salva e aprova; o aprovado sai para imprimir/PDF ou Excel e enviar ao fornecedor.
+// Tabela compras_pedidos (número PC 0001 por conta); as linhas guardam compra_pedido_id.
+// ---------------------------------------------------------------------
+const numPC = (p) => `PC ${String(p?.numero || 0).padStart(4, "0")}`;
+const STATUS_PC = { rascunho: ["warn", "rascunho"], aprovado: ["ok", "aprovado"], cancelado: ["", "cancelado"] };
+
+/** Dados da empresa para o cabeçalho: só razão, CNPJ, endereço, cidade e e-mail (nada de CPF, RG ou banco) */
+async function dadosEmpresa() {
+  try {
+    const { data } = await sb.from("empresa_proposta").select("dados").limit(1);
+    const d = data?.[0]?.dados || {};
+    if (d.razao || d.cnpj) return { razao: d.razao || "", cnpj: d.cnpj || "", endereco: d.endereco || "", cidade: d.cidade || "", email: d.email || "" };
+  } catch { /* sem permissão: tenta a tabela de empresas */ }
+  try {
+    const { data } = await sb.from("empresas").select("nome,cnpj").eq("ativa", true).limit(1);
+    if (data?.[0]) return { razao: data[0].nome || "", cnpj: data[0].cnpj || "", endereco: "", cidade: "", email: "" };
+  } catch { /* nada */ }
+  return { razao: "", cnpj: "", endereco: "", cidade: "", email: "" };
+}
+
+async function planilhaPedidoCompra(p, emp) {
+  const ExcelJS = await carregarExcel();
+  const wb = new ExcelJS.Workbook();
+  wb.creator = "LicitaPro"; wb.created = new Date(); wb.calcProperties = { fullCalcOnLoad: true };
+  const ws = wb.addWorksheet(numPC(p));
+  ws.columns = [{ width: 6 }, { width: 62 }, { width: 8 }, { width: 10 }, { width: 18 }, { width: 15 }, { width: 16 }];
+  const linhasTopo = [
+    [emp.razao, { bold: true, size: 13 }],
+    [[emp.cnpj && `CNPJ ${emp.cnpj}`, emp.endereco, emp.cidade, emp.email].filter(Boolean).join(" · "), {}],
+    [`PEDIDO DE COMPRA ${numPC(p)} · ${dataBR(String(p.criado_em).slice(0, 10))}${p.status === "aprovado" ? "" : ` · ${p.status.toUpperCase()}`}`, { bold: true, size: 14 }],
+    [`Fornecedor: ${p.fornecedor}${p.contato ? ` · Contato: ${p.contato}` : ""}`, { bold: true }],
+  ];
+  linhasTopo.forEach(([t, font], i) => { ws.getCell(`A${i + 1}`).value = t; ws.getCell(`A${i + 1}`).font = font; });
+  const L = 6;
+  cabecalho(ws, L, ["Item", "Descrição", "Unid.", "Qtd", "Marca", "Valor unit.", "Total"]);
+  const its = p.itens || [];
+  its.forEach((x, i) => {
+    const r = ws.getRow(L + 1 + i);
+    r.values = [i + 1, x.descritivo, x.und || "", n(x.qtd), x.marca || "", n(x.preco), { formula: `IF(F${L + 1 + i}="","",D${L + 1 + i}*F${L + 1 + i})` }];
+    r.getCell(2).alignment = { wrapText: true, vertical: "top" };
+    [6, 7].forEach((k) => (r.getCell(k).numFmt = MOEDA));
+    for (let k = 1; k <= 7; k++) r.getCell(k).border = borda;
+  });
+  const ut = L + its.length;
+  const rt = ws.getRow(ut + 1);
+  rt.getCell(6).value = "TOTAL"; rt.getCell(6).font = { bold: true };
+  rt.getCell(7).value = { formula: `SUM(G${L + 1}:G${ut})` }; rt.getCell(7).numFmt = MOEDA; rt.getCell(7).font = { bold: true };
+  [["Condição de pagamento", p.condicao], ["Prazo de entrega", p.prazo_entrega], ["Local de entrega", p.local_entrega], ["Observações", p.obs],
+    ["Aprovado por", p.aprovado_em ? `${p.aprovado_por || ""} em ${dataBR(String(p.aprovado_em).slice(0, 10))}` : "—"]]
+    .filter(([, v]) => v).forEach(([t, v], i) => { const c = ws.getCell(`A${ut + 3 + i}`); c.value = `${t}: ${v}`; });
+  return blobDe(wb);
+}
+
+function PedidosCompra({ ctx, linhas, pedidos, setPedidos, salvarVarias, aberto, setAberto }) {
+  const { notify, pode } = ctx;
+  const [novo, setNovo] = useState(false);
+  const [fStatus, setFStatus] = useState("");
+  const ver = pedidos.find((p) => p.id === aberto);
+  if (ver) return <VerPedidoCompra ctx={ctx} p={ver} linhas={linhas} setPedidos={setPedidos} salvarVarias={salvarVarias} voltar={() => setAberto(null)} />;
+  if (novo && pode) return <NovoPedidoCompra ctx={ctx} linhas={linhas} setPedidos={setPedidos} salvarVarias={salvarVarias} voltar={() => setNovo(false)} abrir={(id) => { setNovo(false); setAberto(id); }} />;
+  const vis = pedidos.filter((p) => !fStatus || p.status === fStatus);
+  return (
+    <div className="stack">
+      <div className="card row-inline" style={{ gap: 10, flexWrap: "wrap" }}>
+        {pode && <button type="button" className="btn" onClick={() => setNovo(true)}>➕ Novo pedido de compra</button>}
+        <select className="input" style={{ width: "auto" }} value={fStatus} onChange={(e) => setFStatus(e.target.value)} aria-label="Status do pedido">
+          <option value="">Todos</option><option value="rascunho">Rascunhos</option><option value="aprovado">Aprovados</option><option value="cancelado">Cancelados</option>
+        </select>
+        <span className="hint">Escolha o fornecedor vencedor da cotação, marque os itens dele e salve. O pedido aprovado sai em PDF ou Excel para enviar.</span>
+      </div>
+      <div className="card" style={{ padding: 0 }}>
+        <Tabela cab={[{ t: "Nº" }, { t: "Data" }, { t: "Fornecedor" }, { t: "Itens", n: 1 }, { t: "Total", n: 1 }, { t: "Status" }, { t: "" }]}
+          vazio="Nenhum pedido de compra ainda."
+          linhas={vis.map((p) => ({ c: [<b>{numPC(p)}</b>, dataBR(String(p.criado_em).slice(0, 10)), p.fornecedor, num((p.itens || []).length), brl(p.total),
+            <span className={`tag ${STATUS_PC[p.status]?.[0] || ""}`}>{STATUS_PC[p.status]?.[1] || p.status}</span>,
+            <button type="button" className="btn ghost sm" onClick={() => setAberto(p.id)}>Abrir</button>] }))} />
+      </div>
+    </div>
+  );
+}
+
+function NovoPedidoCompra({ ctx, linhas, setPedidos, salvarVarias, voltar, abrir }) {
+  const { notify } = ctx;
+  // candidatas: pendentes, ainda fora de pedido de compra, com fornecedor escolhido (o vencedor da cotação)
+  const cand = useMemo(() => linhas.filter((l) => pendente(l) && !l.compra_pedido_id && (l.fornecedor || "").trim()), [linhas]);
+  const forns = useMemo(() => {
+    const m = new Map();
+    cand.forEach((l) => { const k = l.fornecedor.trim().toUpperCase(); const x = m.get(k) || { nome: k, n: 0, total: 0 }; x.n++; x.total += totalCusto(l) || 0; m.set(k, x); });
+    return [...m.values()].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+  }, [cand]);
+  const [forn, setForn] = useState("");
+  const [itens, setItens] = useState([]);
+  const [dados, setDados] = useState({ contato: "", condicao: "", prazo_entrega: "", local_entrega: "", obs: "" });
+  const [salvando, setSalvando] = useState(false);
+
+  const escolher = (f) => {
+    setForn(f);
+    const m = new Map();
+    cand.filter((l) => l.fornecedor.trim().toUpperCase() === f).forEach((l) => {
+      const k = `${chaveItem(l)}|${n(l.custo)}`;
+      const x = m.get(k) || { k, codigo: l.codigo || "", descritivo: l.descritivo, und: l.und || "", qtd: 0, marca: l.marca || "", preco: n(l.custo), linhas: [], cidades: new Set(), ofs: new Set(), conds: new Set() };
+      x.qtd += n(l.qtde) || 0; x.linhas.push(l.id);
+      if (l.municipio) x.cidades.add(municipioCurto(l.municipio));
+      if (l.numero_of) x.ofs.add(l.numero_of);
+      if (l.observacao) x.conds.add(l.observacao);
+      m.set(k, x);
+    });
+    const its = [...m.values()].sort((a, b) => a.descritivo.localeCompare(b.descritivo, "pt-BR"))
+      .map((x) => ({ ...x, on: true, qtdT: fmtIn(x.qtd), precoT: x.preco != null ? fmtIn(x.preco) : "", cidades: [...x.cidades].join(", "), ofs: [...x.ofs].join(", "), conds: [...x.conds] }));
+    setItens(its);
+    const conds = [...new Set(its.flatMap((x) => x.conds))];
+    setDados((d) => ({ ...d, condicao: conds.length === 1 ? conds[0] : d.condicao }));
+  };
+  const mudar = (k, patch) => setItens((its) => its.map((x) => (x.k === k ? { ...x, ...patch } : x)));
+  const marcados = itens.filter((x) => x.on);
+  const total = marcados.reduce((a, x) => a + (parseNum(x.qtdT) || 0) * (parseNum(x.precoT) || 0), 0);
+  const semPreco = marcados.filter((x) => !(parseNum(x.precoT) > 0)).length;
+
+  const salvar = async (aprovar) => {
+    if (!marcados.length) return notify("Marque pelo menos um item.");
+    if (marcados.some((x) => !(parseNum(x.qtdT) > 0))) return notify("Há item marcado sem quantidade.");
+    if (semPreco && !window.confirm(`${semPreco} item(ns) sem valor unitário. Salvar mesmo assim?`)) return;
+    if (aprovar && !window.confirm(`Aprovar o pedido de ${marcados.length} item(ns) para ${forn}, total ${brl(total)}? As linhas ficam marcadas como PEDIDO.`)) return;
+    setSalvando(true);
+    const agora = new Date().toISOString();
+    const snap = marcados.map((x) => ({ codigo: x.codigo, descritivo: x.descritivo, und: x.und, qtd: parseNum(x.qtdT), marca: x.marca || null, preco: parseNum(x.precoT), total: Math.round((parseNum(x.qtdT) || 0) * (parseNum(x.precoT) || 0) * 100) / 100, cidades: x.cidades, ofs: x.ofs, linhas: x.linhas }));
+    const reg = { fornecedor: forn, contato: dados.contato.trim() || null, condicao: dados.condicao.trim() || null, prazo_entrega: dados.prazo_entrega.trim() || null, local_entrega: dados.local_entrega.trim() || null, obs: dados.obs.trim() || null,
+      itens: snap, total: Math.round(total * 100) / 100, por: quem(ctx.email), status: aprovar ? "aprovado" : "rascunho", aprovado_em: aprovar ? agora : null, aprovado_por: aprovar ? quem(ctx.email) : null };
+    const { data, error } = await sb.from("compras_pedidos").insert(reg).select().single();
+    if (error) { setSalvando(false); return notify(errMsg(error)); }
+    for (const x of snap) {
+      const patch = { compra_pedido_id: data.id };
+      if (aprovar) Object.assign(patch, { status: "PEDIDO", pedido_em: hojeISO(), ...(x.preco > 0 ? { custo: x.preco } : {}), ...(x.marca ? { marca: x.marca } : {}) });
+      if (!(await salvarVarias(x.linhas, patch))) { setSalvando(false); return; }
+    }
+    setPedidos((ps) => [data, ...ps]);
+    notify(`${numPC(data)} ${aprovar ? "aprovado" : "salvo como rascunho"}.`);
+    abrir(data.id);
+  };
+
+  return (
+    <div className="stack">
+      <div className="card stack" style={{ gap: 10 }}>
+        <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
+          <button type="button" className="btn ghost sm" onClick={voltar}>← Voltar</button>
+          <h2 style={{ margin: 0 }}>Novo pedido de compra</h2>
+        </div>
+        {!forns.length ? (
+          <div className="empty">Nenhum item pendente com fornecedor escolhido. Em 💬 Cotação, use “usar” (ou “Usar o mais barato em todos”) para definir o fornecedor vencedor, ou digite o fornecedor em 📋 Pedidos.</div>
+        ) : (
+          <label className="stack" style={{ gap: 4 }}><span className="hint">Fornecedor (vencedor da cotação)</span>
+            <select className="input" value={forn} onChange={(e) => escolher(e.target.value)} aria-label="Fornecedor">
+              <option value="">Escolha…</option>
+              {forns.map((f) => <option key={f.nome} value={f.nome}>{f.nome} · {f.n} linha(s){f.total > 0 ? ` · ${brl(f.total)}` : ""}</option>)}
+            </select>
+          </label>
+        )}
+      </div>
+      {forn && (
+        <>
+          <div className="card" style={{ padding: 0, overflowX: "auto" }}>
+            <table className="itab" style={{ fontSize: 12.5 }}>
+              <thead><tr>
+                <th><input type="checkbox" checked={itens.length > 0 && itens.every((x) => x.on)} onChange={(e) => setItens((its) => its.map((x) => ({ ...x, on: e.target.checked })))} aria-label="Marcar todos" /></th>
+                <th>Descrição</th><th>Und</th><th className="n">Qtd</th><th>Marca</th><th className="n">Valor unit.</th><th className="n">Total</th><th>Para (município · OF)</th>
+              </tr></thead>
+              <tbody>
+                {itens.map((x) => (
+                  <tr key={x.k} style={x.on ? undefined : { opacity: 0.5 }}>
+                    <td><input type="checkbox" checked={x.on} onChange={(e) => mudar(x.k, { on: e.target.checked })} aria-label={`Incluir ${x.descritivo}`} /></td>
+                    <td style={{ minWidth: 240 }}><div className="clamp2">{x.codigo && <span className="hint">{x.codigo} · </span>}{x.descritivo}</div></td>
+                    <td>{x.und || "—"}</td>
+                    <td className="n"><input className="input mini" style={{ width: 70 }} inputMode="decimal" value={x.qtdT} onChange={(e) => mudar(x.k, { qtdT: e.target.value })} aria-label="Quantidade" /></td>
+                    <td><input className="input mini" style={{ width: 110 }} value={x.marca} onChange={(e) => mudar(x.k, { marca: e.target.value })} aria-label="Marca" /></td>
+                    <td className="n"><input className="input mini" style={{ width: 85 }} inputMode="decimal" value={x.precoT} placeholder="valor" onChange={(e) => mudar(x.k, { precoT: e.target.value })} aria-label="Valor unitário" /></td>
+                    <td className="n">{brl((parseNum(x.qtdT) || 0) * (parseNum(x.precoT) || 0))}</td>
+                    <td className="hint" style={{ minWidth: 140 }}>{[x.cidades, x.ofs].filter(Boolean).join(" · ") || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="card stack" style={{ gap: 10 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: 10 }}>
+              {[["contato", "Contato no fornecedor"], ["condicao", "Condição de pagamento"], ["prazo_entrega", "Prazo de entrega"], ["local_entrega", "Local de entrega"]].map(([k, t]) => (
+                <label key={k} className="stack" style={{ gap: 4 }}><span className="hint">{t}</span>
+                  <input className="input" value={dados[k]} list={k === "condicao" ? "lp-condicoes" : undefined} onChange={(e) => setDados((d) => ({ ...d, [k]: e.target.value }))} /></label>
+              ))}
+            </div>
+            <datalist id="lp-condicoes">{CONDICOES.filter(Boolean).map((c) => <option key={c} value={c} />)}</datalist>
+            <label className="stack" style={{ gap: 4 }}><span className="hint">Observações</span>
+              <textarea className="input" rows={2} value={dados.obs} onChange={(e) => setDados((d) => ({ ...d, obs: e.target.value }))} /></label>
+            <div className="row-inline" style={{ gap: 10, flexWrap: "wrap" }}>
+              <span><b>{marcados.length}</b> item(ns) · total <b>{brl(total)}</b>{semPreco > 0 && <span style={{ color: TINTA.amarelo }}> · {semPreco} sem valor</span>}</span>
+              <span style={{ flex: 1 }} />
+              <button type="button" className="btn ghost" disabled={salvando} onClick={() => salvar(false)}>💾 Salvar rascunho</button>
+              <button type="button" className="btn" disabled={salvando} onClick={() => salvar(true)}>✅ Salvar e aprovar</button>
+            </div>
+            <p className="hint" style={{ margin: 0 }}>Ao aprovar, as linhas do pedido ficam como PEDIDO (com a data de hoje) e o custo delas passa a ser o valor unitário do pedido.</p>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function VerPedidoCompra({ ctx, p, linhas, setPedidos, salvarVarias, voltar }) {
+  const { notify, pode } = ctx;
+  const [emp, setEmp] = useState(null);
+  const [ocupado, setOcupado] = useState(false);
+  useEffect(() => { dadosEmpresa().then(setEmp); }, []);
+  const doPedido = linhas.filter((l) => l.compra_pedido_id === p.id).map((l) => l.id);
+
+  const gravar = async (patch) => {
+    const { data, error } = await sb.from("compras_pedidos").update(patch).eq("id", p.id).select().single();
+    if (error) { notify(errMsg(error)); return null; }
+    setPedidos((ps) => ps.map((x) => (x.id === p.id ? data : x)));
+    return data;
+  };
+  const aprovar = async () => {
+    if (!window.confirm(`Aprovar ${numPC(p)} (${p.fornecedor}, ${brl(p.total)})? As linhas ficam marcadas como PEDIDO.`)) return;
+    setOcupado(true);
+    if (await gravar({ status: "aprovado", aprovado_em: new Date().toISOString(), aprovado_por: quem(ctx.email) })) {
+      for (const x of p.itens || []) {
+        const ids = (x.linhas || []).filter((id) => doPedido.includes(id));
+        await salvarVarias(ids, { status: "PEDIDO", pedido_em: hojeISO(), ...(n(x.preco) > 0 ? { custo: n(x.preco) } : {}), ...(x.marca ? { marca: x.marca } : {}) });
+      }
+      notify(`${numPC(p)} aprovado.`);
+    }
+    setOcupado(false);
+  };
+  const cancelar = async () => {
+    if (!window.confirm(`Cancelar ${numPC(p)}? As linhas voltam a pendente para entrar em outro pedido.`)) return;
+    setOcupado(true);
+    if (await gravar({ status: "cancelado" })) {
+      const pedidas = linhas.filter((l) => l.compra_pedido_id === p.id && l.status === "PEDIDO").map((l) => l.id);
+      await salvarVarias(doPedido, { compra_pedido_id: null });
+      if (pedidas.length) await salvarVarias(pedidas, { status: "", pedido_em: null });
+      notify(`${numPC(p)} cancelado.`);
+    }
+    setOcupado(false);
+  };
+  const excel = async () => { try { baixar(await planilhaPedidoCompra(p, emp || (await dadosEmpresa())), nomeArq("Pedido_de_compra", `${numPC(p)}_${p.fornecedor}`)); } catch (e) { notify(errMsg(e)); } };
+
+  const AZUL_D = "#1F4E78";
+  const e = emp || {};
+  const td = { border: "1px solid #bbb", padding: "4px 6px", verticalAlign: "top" };
+  return (
+    <div className="stack">
+      <style>{`@media print { body * { visibility: hidden !important; } .via-pedido, .via-pedido * { visibility: visible !important; } .via-pedido { position: absolute; left: 0; top: 0; width: 100%; max-width: none !important; box-shadow: none !important; border: 0 !important; } .nao-imprimir { display: none !important; } @page { size: A4; margin: 12mm; } }`}</style>
+      <div className="row-inline nao-imprimir" style={{ gap: 8, flexWrap: "wrap" }}>
+        <button type="button" className="btn ghost" onClick={voltar}>← Voltar</button>
+        <button type="button" className="btn" onClick={() => window.print()}>🖨 Imprimir / salvar em PDF</button>
+        <button type="button" className="btn ghost" onClick={excel}>📥 Excel</button>
+        {pode && p.status === "rascunho" && <button type="button" className="btn" disabled={ocupado} onClick={aprovar}>✅ Aprovar</button>}
+        {pode && p.status !== "cancelado" && <button type="button" className="btn ghost" disabled={ocupado} onClick={cancelar}>Cancelar pedido</button>}
+        <span className="hint">No celular: Compartilhar → Imprimir → Salvar como PDF.</span>
+      </div>
+      {p.status === "rascunho" && <div className="alerta-lance nao-imprimir">Rascunho: aprove antes de enviar ao fornecedor.</div>}
+      <div className="via-pedido" style={{ background: "#fff", color: "#111", padding: 20, borderRadius: 12, border: "1px solid var(--line)", fontFamily: "Calibri, Arial, sans-serif", fontSize: 13, maxWidth: 860 }}>
+        <div style={{ borderBottom: `3px solid ${AZUL_D}`, paddingBottom: 8, marginBottom: 12 }}>
+          <div style={{ fontSize: 17, fontWeight: 700, color: AZUL_D }}>{e.razao || " "}</div>
+          <div style={{ fontSize: 12 }}>{[e.cnpj && `CNPJ ${e.cnpj}`, e.endereco, e.cidade, e.email].filter(Boolean).join(" · ")}</div>
+        </div>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+          <div style={{ fontSize: 18, fontWeight: 700 }}>PEDIDO DE COMPRA {numPC(p)}</div>
+          <div>Data: <b>{dataBR(String(p.criado_em).slice(0, 10))}</b>{p.status !== "aprovado" && <b style={{ color: "#B91C1C" }}> · {p.status.toUpperCase()}</b>}</div>
+        </div>
+        <div style={{ marginBottom: 10 }}>Fornecedor: <b>{p.fornecedor}</b>{p.contato && <> · Contato: {p.contato}</>}</div>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
+          <thead><tr style={{ background: AZUL_D, color: "#fff" }}>{["Item", "Descrição", "Unid.", "Qtd", "Marca", "Valor unit.", "Total"].map((t) => <th key={t} style={{ ...td, textAlign: "left" }}>{t}</th>)}</tr></thead>
+          <tbody>
+            {(p.itens || []).map((x, i) => (
+              <tr key={i}><td style={td}>{i + 1}</td><td style={td}>{x.descritivo}</td><td style={td}>{x.und || ""}</td><td style={{ ...td, textAlign: "right" }}>{num(x.qtd)}</td><td style={td}>{x.marca || ""}</td>
+                <td style={{ ...td, textAlign: "right" }}>{n(x.preco) != null ? brl(x.preco) : "—"}</td><td style={{ ...td, textAlign: "right" }}>{brl(x.total)}</td></tr>
+            ))}
+            <tr><td style={{ ...td, textAlign: "right", fontWeight: 700 }} colSpan={6}>TOTAL</td><td style={{ ...td, textAlign: "right", fontWeight: 700 }}>{brl(p.total)}</td></tr>
+          </tbody>
+        </table>
+        <div style={{ marginTop: 12, lineHeight: 1.6 }}>
+          {p.condicao && <div>Condição de pagamento: <b>{p.condicao}</b></div>}
+          {p.prazo_entrega && <div>Prazo de entrega: <b>{p.prazo_entrega}</b></div>}
+          {p.local_entrega && <div>Local de entrega: <b>{p.local_entrega}</b></div>}
+          {p.obs && <div>Observações: {p.obs}</div>}
+        </div>
+        <div style={{ marginTop: 36, display: "flex", justifyContent: "flex-end" }}>
+          <div style={{ textAlign: "center", minWidth: 260 }}>
+            <div style={{ borderTop: "1px solid #333", paddingTop: 4 }}>{p.aprovado_por ? `Aprovado por ${p.aprovado_por}` : "Aprovação"}</div>
+            {p.aprovado_em && <div style={{ fontSize: 12 }}>em {dataBR(String(p.aprovado_em).slice(0, 10))}</div>}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

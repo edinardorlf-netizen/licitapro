@@ -2197,3 +2197,42 @@ begin
   return jsonb_build_object('relatorio', rid, 'novas', n_novas, 'atualizadas', n_atual, 'sairam', n_saiu);
 end $$;
 grant execute on function public.importar_compras(jsonb, jsonb) to authenticated;
+
+-- =====================================================================
+-- Pedido de compra ao fornecedor (02/12/2026, pedido do dono; migração compras_pedidos_de_compra):
+-- escolhe o fornecedor, os itens em que ele venceu, salva (rascunho) e aprova; aprovado marca as linhas
+-- como PEDIDO. Cancelar devolve as linhas para pendente. Número sequencial por conta (sequencias 'pedido_compra').
+-- =====================================================================
+create table if not exists public.compras_pedidos (
+  id uuid primary key default gen_random_uuid(),
+  conta_id uuid not null default public.minha_conta() references public.contas(id) on delete cascade,
+  numero bigint,
+  criado_em timestamptz not null default now(),
+  por text,
+  fornecedor text not null,
+  contato text,
+  status text not null default 'rascunho' check (status in ('rascunho','aprovado','cancelado')),
+  itens jsonb not null default '[]'::jsonb,   -- [{codigo, descritivo, und, qtd, marca, preco, total, linhas:[uuid]}]
+  total numeric not null default 0,
+  condicao text, prazo_entrega text, local_entrega text, obs text,
+  aprovado_em timestamptz, aprovado_por text
+);
+create unique index if not exists compras_pedidos_numero on public.compras_pedidos (conta_id, numero);
+alter table public.compras_linhas add column if not exists compra_pedido_id uuid references public.compras_pedidos(id) on delete set null;
+
+create or replace function public.compras_pedido_numero() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.numero is null then new.numero := public.proximo_numero(new.conta_id, 'pedido_compra'); end if;
+  return new;
+end $$;
+drop trigger if exists numero on public.compras_pedidos;
+create trigger numero before insert on public.compras_pedidos for each row execute function public.compras_pedido_numero();
+
+alter table public.compras_pedidos enable row level security;
+drop policy if exists "so a minha conta" on public.compras_pedidos;
+create policy "so a minha conta" on public.compras_pedidos as restrictive for all to authenticated using (conta_id = (select public.minha_conta())) with check (conta_id = (select public.minha_conta()));
+drop policy if exists "ver" on public.compras_pedidos;
+create policy "ver" on public.compras_pedidos for select to authenticated using ((select public.is_equipe()) and ((select public.tem_perm('demandas')) or (select public.tem_perm('contratos'))));
+drop policy if exists "alterar" on public.compras_pedidos;
+create policy "alterar" on public.compras_pedidos for all to authenticated using ((select public.pode_alterar('demandas'))) with check ((select public.pode_alterar('demandas')));
