@@ -2354,3 +2354,80 @@ begin
 end $$;
 revoke execute on function public.registrar_ultima_compra(jsonb) from public, anon;
 grant execute on function public.registrar_ultima_compra(jsonb) to authenticated;
+
+-- =====================================================================
+-- Compras: trava contra relatório repetido (02/12/2026, pedido do dono). O app manda a "assinatura" do relatório
+-- (SHA-256 dos pedidos: chave|qtde|venda). Mesma assinatura = mesmo relatório → não grava e avisa quando foi enviado.
+-- Relatórios antigos (sem assinatura): mesmo período, mesmo nº de pedidos e todos os pedidos já gravados com a
+-- mesma qtde e o mesmo valor = repetido.
+-- =====================================================================
+alter table public.compras_relatorios add column if not exists assinatura text;
+create index if not exists compras_rel_assin_idx on public.compras_relatorios (conta_id, assinatura);
+
+create or replace function public.relatorio_compras_repetido(p_assinatura text, p_periodo text, linhas jsonb)
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare c uuid := public.minha_conta(); r compras_relatorios; n int := jsonb_array_length(coalesce(linhas, '[]'::jsonb)); iguais int;
+begin
+  if c is null or not public.is_equipe() then return null; end if;
+  if coalesce(p_assinatura, '') <> '' then
+    select * into r from compras_relatorios where conta_id = c and assinatura = p_assinatura order by em limit 1;
+    if found then return jsonb_build_object('em', r.em, 'por', r.por, 'arquivo', r.arquivo, 'categoria', r.categoria, 'motivo', 'igual'); end if;
+  end if;
+  if coalesce(p_periodo, '') <> '' and n > 0 then
+    for r in select * from compras_relatorios where conta_id = c and periodo = p_periodo and lidas = n and assinatura is null order by em loop
+      select count(*) into iguais from jsonb_array_elements(linhas) x
+        join compras_linhas l on l.conta_id = c and l.chave = x->>'chave' and l.qtde = (x->>'qtde')::numeric
+         and l.venda is not distinct from nullif(x->>'venda', '')::numeric;
+      if iguais = n then return jsonb_build_object('em', r.em, 'por', r.por, 'arquivo', r.arquivo, 'categoria', r.categoria, 'motivo', 'mesmos pedidos'); end if;
+    end loop;
+  end if;
+  return null;
+end $$;
+grant execute on function public.relatorio_compras_repetido(text, text, jsonb) to authenticated;
+
+create or replace function public.importar_compras(rel jsonb, linhas jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare c uuid := public.minha_conta(); rid uuid; l jsonb; n_novas int := 0; n_atual int := 0; n_saiu int := 0; chaves text[] := '{}'; rep jsonb;
+begin
+  if not public.pode_alterar('demandas') then raise exception 'Sem permissão para alterar Compras.'; end if;
+  rep := public.relatorio_compras_repetido(rel->>'assinatura', rel->>'periodo', linhas);
+  if rep is not null then
+    raise exception 'Este relatório já foi enviado em % (%, arquivo "%"%). Nada foi gravado.',
+      to_char(((rep->>'em')::timestamptz) at time zone 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI'), coalesce(rep->>'categoria', 'sem categoria'),
+      coalesce(rep->>'arquivo', '—'), case when rep->>'por' is not null then ', por ' || (rep->>'por') else '' end;
+  end if;
+  insert into compras_relatorios (conta_id, por, arquivo, categoria, periodo, lidas, assinatura)
+  values (c, rel->>'por', rel->>'arquivo', nullif(rel->>'categoria',''), rel->>'periodo', jsonb_array_length(linhas), nullif(rel->>'assinatura','')) returning id into rid;
+  for l in select * from jsonb_array_elements(linhas) loop
+    chaves := chaves || (l->>'chave');
+    update compras_linhas set
+      relatorio_id = rid, atualizado_em = now(), data = nullif(l->>'data','')::date, numero_of = coalesce(nullif(l->>'of',''), numero_of),
+      municipio = l->>'municipio', processo = nullif(l->>'processo',''), empenho = nullif(l->>'empenho',''),
+      produto_id = coalesce(nullif(l->>'produto_id','')::uuid, produto_id), descritivo = l->>'descritivo', und = l->>'und',
+      unidades_item = l->>'unidades_item', und_aviso = nullif(l->>'und_aviso',''), qtde = (l->>'qtde')::numeric,
+      venda = nullif(l->>'venda','')::numeric, marca = coalesce(marca, nullif(l->>'marca','')),
+      categoria = coalesce(nullif(l->>'categoria',''), categoria), saiu_do_relatorio = false,
+      custo_origem = case when custo is null and nullif(l->>'custo','') is not null then nullif(l->>'custo_origem','') else custo_origem end,
+      custo = coalesce(custo, nullif(l->>'custo','')::numeric)
+    where conta_id = c and chave = l->>'chave';
+    if found then n_atual := n_atual + 1;
+    else
+      insert into compras_linhas (conta_id, origem, relatorio_id, chave, data, numero_of, pedido, municipio, processo, empenho, codigo, produto_id,
+        descritivo, und, unidades_item, und_aviso, qtde, venda, custo, custo_origem, marca, categoria)
+      values (c, 'relatorio', rid, l->>'chave', nullif(l->>'data','')::date, nullif(l->>'of',''), nullif(l->>'pedido',''), l->>'municipio',
+        nullif(l->>'processo',''), nullif(l->>'empenho',''), nullif(l->>'codigo',''), nullif(l->>'produto_id','')::uuid,
+        l->>'descritivo', l->>'und', l->>'unidades_item', nullif(l->>'und_aviso',''), (l->>'qtde')::numeric, nullif(l->>'venda','')::numeric,
+        nullif(l->>'custo','')::numeric, nullif(l->>'custo_origem',''), nullif(l->>'marca',''), nullif(l->>'categoria',''));
+      n_novas := n_novas + 1;
+    end if;
+  end loop;
+  if coalesce(rel->>'categoria','') <> '' then
+    update compras_linhas set saiu_do_relatorio = true, atualizado_em = now()
+    where conta_id = c and origem = 'relatorio' and status = '' and not saiu_do_relatorio
+      and categoria = rel->>'categoria' and not (chave = any(chaves));
+    get diagnostics n_saiu = row_count;
+  end if;
+  update compras_relatorios set novas = n_novas, atualizadas = n_atual where id = rid;
+  return jsonb_build_object('relatorio', rid, 'novas', n_novas, 'atualizadas', n_atual, 'sairam', n_saiu);
+end $$;
+grant execute on function public.importar_compras(jsonb, jsonb) to authenticated;

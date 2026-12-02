@@ -213,6 +213,9 @@ textarea.input{height:auto;min-height:80px;padding:10px 11px;resize:vertical}
 .itab{width:100%;border-collapse:collapse;font-size:12.5px}
 .itab th,.itab td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line-2);vertical-align:top}
 .itab td.n{text-align:right;white-space:nowrap}
+.main.larga{max-width:none}
+.itab.compacta th,.itab.compacta td{padding:5px 5px}
+.itab.compacta th{white-space:nowrap}
 .simlog{display:flex;flex-direction:column;max-height:420px;overflow:auto;font-size:12.5px}
 .simrow{display:grid;grid-template-columns:52px 64px 90px 1fr;gap:8px;padding:5px 4px;border-bottom:1px solid var(--line-2)}
 .simrow.nosso{background:#EFF6FF}.simrow.ganhou{background:#DCFCE7}.simrow.parar{background:#FEF3C7}.simrow.erro{background:#FEE2E2}
@@ -634,7 +637,7 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
           <button className="iconbtn" onClick={() => sb.auth.signOut()} aria-label="Sair" title="Sair"><Icon name="logout" size={16} /></button>
         </div>
       </aside>
-      <main className="main">{tela}</main>
+      <main className={tab === "demandas" && !procId ? "main larga" : "main"}>{tela}</main>
       <nav className={`bnav${soIcones ? " so-icones" : ""}`} aria-label="Seções">
         {fixas.map((t) => (
           <button key={t.id} className={tab === t.id && !procId ? "on" : ""} onClick={() => { setMais(false); ir(t.id); }} aria-label={t.nome} title={t.nome}>

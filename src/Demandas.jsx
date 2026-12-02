@@ -28,6 +28,13 @@ const mesBR = (m) => { const [a, b] = String(m).split("-"); const N = ["jan", "f
 const quem = (email) => String(email || "").split("@")[0].split(".")[0] || null;
 const fatorUnd = (l) => { const f = unidadesDoItem(l.unidades_item)[String(l.und || "").toUpperCase()]; return f && f !== 1 ? f : null; };
 
+/** "Impressão digital" do relatório: SHA-256 dos pedidos (chave|qtde|venda) em ordem — o mesmo PDF dá sempre a mesma */
+async function assinaturaRelatorio(linhas) {
+  const txt = linhas.map((l) => `${l.chave}|${l.qtde}|${l.venda ?? ""}`).sort().join("\n");
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(txt));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 async function todas(montar) {
   let tudo = [];
   for (let de = 0; de < 50000; de += 1000) {
@@ -226,7 +233,7 @@ function UltimaCompra({ u, atual, anteriores }) {
     <div style={{ whiteSpace: "nowrap" }} title={titulo}>
       <span>{brl(u.valor)}</span>
       {cor && <b style={{ color: cor, fontSize: 11.5 }}> {dif > 0 ? "↑" : "↓"}{pct(Math.abs(dif))}</b>}
-      <div className="hint" style={{ fontSize: 11 }}>{u.base ? "base (relatório)" : [u.fornecedor, u.data && dataBR(String(u.data).slice(0, 10))].filter(Boolean).join(" · ")}</div>
+      <div className="hint" style={{ fontSize: 11, whiteSpace: "normal", maxWidth: 120, marginLeft: "auto" }}>{u.base ? "base (relatório)" : [u.fornecedor, u.data && dataBR(String(u.data).slice(0, 10))].filter(Boolean).join(" · ")}</div>
     </div>
   );
 }
@@ -484,7 +491,7 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
       ) : (
         <div className="card" style={{ padding: 0, overflowX: "auto" }}>
           <datalist id="lp-fornecedores">{fornecedores.map((f) => <option key={f} value={f} />)}</datalist>
-          <table className="itab" style={{ fontSize: 12.5 }}>
+          <table className="itab compacta" style={{ fontSize: 12 }}>
             <thead><tr>
               {pode && <th><input type="checkbox" checked={todosMarcados} onChange={(e) => marcarTodos(e.target.checked)} aria-label="Marcar todas" /></th>}
               <th>OF</th><th>PED venda</th><th>Município</th><th>Descritivo</th><th>Und</th><th className="n">Qtde</th><th className="n">Venda</th><th className="n">Custo</th><th className="n" title="Referência: última compra do item na UN pedida. Base = relatório de custos do sistema; depois, a do último pedido de compra aprovado.">Últ. compra</th><th>Markup</th><th>Categoria</th><th>Reequilíbrio / obs.</th><th>Fornecedor</th><th>Cond.</th><th>Status</th><th className="n">Total venda</th>
@@ -499,23 +506,23 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
                 return (
                   <tr key={l.id} style={f === "vermelho" ? { background: "#FEF2F2" } : undefined}>
                     {pode && <td><input type="checkbox" checked={sel.has(l.id)} onChange={(e) => marcar(l.id, e.target.checked)} aria-label={`Marcar ${l.descritivo}`} /></td>}
-                    <td style={{ whiteSpace: "nowrap" }}>{pode ? <Campo valor={l.numero_of} largura={88} placeholder="OF" onSalvar={(v) => salvar(l.id, { numero_of: v })} /> : l.numero_of || "—"}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>{pode ? <Campo valor={l.numero_of} largura={76} placeholder="OF" onSalvar={(v) => salvar(l.id, { numero_of: v })} /> : l.numero_of || "—"}</td>
                     <td>{l.pedido || "—"}</td>
-                    <td style={{ minWidth: 110 }} title={l.municipio || ""}>{municipioCurto(l.municipio) || "—"}{l.processo && <div className="hint">{l.processo}</div>}</td>
-                    <td style={{ minWidth: 230 }}>
+                    <td style={{ minWidth: 95 }} title={l.municipio || ""}>{municipioCurto(l.municipio) || "—"}{l.processo && <div className="hint">{l.processo}</div>}</td>
+                    <td style={{ minWidth: 200 }}>
                       <div className="clamp2">{l.codigo && <span className="hint">{l.codigo} · </span>}{l.descritivo}</div>
                       <div className="hint">{[l.marca, l.origem === "contrato" && "de contrato", !p && l.codigo && "código não achado no estoque", l.saiu_do_relatorio && !l.status && "saiu do último relatório"].filter(Boolean).join(" · ")}</div>
                     </td>
                     <td style={{ whiteSpace: "nowrap" }} title={l.unidades_item ? `Unidades do item: ${l.unidades_item}` : ""}>{l.und || "—"}{l.und_aviso && <span title={l.und_aviso} style={{ color: TINTA.amarelo }}> ⚠</span>}{fator && <div className="hint">c/ {num(fator)}</div>}</td>
                     <td className="n">{num(l.qtde)}</td>
                     <td className="n">{brl(l.venda)}</td>
-                    <td className="n">{pode ? <Campo valor={l.custo} numero largura={80} placeholder="custo" onSalvar={(v) => salvar(l.id, { custo: v })} /> : brl(l.custo)}</td>
+                    <td className="n">{pode ? <Campo valor={l.custo} numero largura={72} placeholder="custo" onSalvar={(v) => salvar(l.id, { custo: v })} /> : brl(l.custo)}</td>
                     <td className="n"><UltimaCompra u={ultDe(l)} atual={l.custo} anteriores={comprasDoItem(hist, l)} /></td>
                     <td><Markup mk={mk} /></td>
-                    <td>{pode ? <select className="input mini" style={{ width: 130 }} value={l.categoria || ""} onChange={(e) => salvar(l.id, { categoria: e.target.value || null })} aria-label="Categoria"><option value="">—</option>{categorias.map((c) => <option key={c}>{c}</option>)}</select> : l.categoria || "—"}</td>
-                    <td style={{ minWidth: 120, color: f ? TINTA[f] : undefined, fontWeight: f === "vermelho" ? 700 : 400 }}>{reequilibrio(mk) || "—"}{obs && <div style={{ fontSize: 11.5 }}>{obs}</div>}</td>
-                    <td>{pode ? <Campo valor={l.fornecedor} largura={120} lista="lp-fornecedores" placeholder="fornecedor" onSalvar={(v) => salvar(l.id, { fornecedor: v ? v.toUpperCase() : null })} /> : l.fornecedor || "—"}</td>
-                    <td>{pode ? <select className="input mini" style={{ width: 92 }} value={l.observacao || ""} onChange={(e) => salvar(l.id, { observacao: e.target.value || null })} aria-label="Condição de pagamento">{[...new Set([...CONDICOES, l.observacao || ""])].map((c) => <option key={c} value={c}>{c || "—"}</option>)}</select> : l.observacao || "—"}</td>
+                    <td>{pode ? <select className="input mini" style={{ width: 112 }} value={l.categoria || ""} onChange={(e) => salvar(l.id, { categoria: e.target.value || null })} aria-label="Categoria"><option value="">—</option>{categorias.map((c) => <option key={c}>{c}</option>)}</select> : l.categoria || "—"}</td>
+                    <td style={{ minWidth: 105, color: f ? TINTA[f] : undefined, fontWeight: f === "vermelho" ? 700 : 400 }}>{reequilibrio(mk) || "—"}{obs && <div style={{ fontSize: 11.5 }}>{obs}</div>}</td>
+                    <td>{pode ? <Campo valor={l.fornecedor} largura={110} lista="lp-fornecedores" placeholder="fornecedor" onSalvar={(v) => salvar(l.id, { fornecedor: v ? v.toUpperCase() : null })} /> : l.fornecedor || "—"}</td>
+                    <td>{pode ? <select className="input mini" style={{ width: 84 }} value={l.observacao || ""} onChange={(e) => salvar(l.id, { observacao: e.target.value || null })} aria-label="Condição de pagamento">{[...new Set([...CONDICOES, l.observacao || ""])].map((c) => <option key={c} value={c}>{c || "—"}</option>)}</select> : l.observacao || "—"}</td>
                     <td style={{ whiteSpace: "nowrap" }}>{l.status === "PEDIDO" ? <span className="tag ok" title={l.pedido_em ? `em ${dataBR(l.pedido_em)}` : ""}>PEDIDO</span> : l.status === "CANCELADO" ? <span className="tag">cancelado</span> : <span className="tag warn">pendente</span>}
                       {l.compra_pedido_id && pcPorId.get(l.compra_pedido_id) && <div><button type="button" className="linklike hint" style={{ background: "none", border: 0, padding: 0, cursor: "pointer", textDecoration: "underline" }} onClick={() => abrirPc(l.compra_pedido_id)}>{numPC(pcPorId.get(l.compra_pedido_id))}{pcPorId.get(l.compra_pedido_id).status === "rascunho" ? " (rascunho)" : ""}</button></div>}</td>
                     <td className="n">{brl(totalVenda(l))}</td>
@@ -639,6 +646,10 @@ function EnviarRelatorio({ ctx, ultDe = () => null, porCodigo, prodsOk, relatori
     try {
       const r = lerRelatorioPendentes(await paginasPdf(new Uint8Array(await f.arrayBuffer())));
       r.linhas = r.linhas.map((l) => { const p = porCodigo.get(String(l.codigo).trim()); return { ...l, produto_id: p ? p.id : null }; });
+      // relatório já enviado? (mesmo conteúdo, em qualquer dia) → avisa e não deixa gravar
+      r.assinatura = await assinaturaRelatorio(r.linhas);
+      const { data: rep } = await sb.rpc("relatorio_compras_repetido", { p_assinatura: r.assinatura, p_periodo: r.periodo || "", linhas: r.linhas.map((l) => ({ chave: l.chave, qtde: l.qtde, venda: l.venda })) });
+      r.repetido = rep || null;
       setLido(r);
     } catch (e) { notify(errMsg(e)); }
     setBusy("");
@@ -646,15 +657,16 @@ function EnviarRelatorio({ ctx, ultDe = () => null, porCodigo, prodsOk, relatori
   };
   const gravar = async () => {
     if (!cat) return notify("Escolha a categoria do relatório.");
+    if (lido.repetido) return notify("Este relatório já foi enviado. Nada foi gravado.");
     setBusy("gravar");
     const linhas = lido.linhas.map((l) => ({
       chave: l.chave, data: l.data, of: l.of, pedido: l.pedido || l.orcamento, municipio: l.cliente, processo: l.processo, empenho: l.empenho,
       codigo: l.codigo, produto_id: l.produto_id, descritivo: l.descritivo, und: l.un, unidades_item: l.unidades_item,
       und_aviso: l.und_aviso, qtde: l.qtde, venda: l.venda, marca: l.marca, categoria: cat,
     }));
-    const { data, error } = await sb.rpc("importar_compras", { rel: { por: quem(ctx.email), arquivo: arq, categoria: cat, periodo: lido.periodo }, linhas });
+    const { data, error } = await sb.rpc("importar_compras", { rel: { por: quem(ctx.email), arquivo: arq, categoria: cat, periodo: lido.periodo, assinatura: lido.assinatura }, linhas });
     setBusy("");
-    if (error) return notify(errMsg(error));
+    if (error) { if (/já foi enviado/.test(errMsg(error))) setLido((x) => (x ? { ...x, repetido: x.repetido || { motivo: "igual" } } : x)); return notify(errMsg(error)); }
     notify(`Relatório gravado: ${data.novas} nova(s), ${data.atualizadas} já existiam${data.sairam ? `, ${data.sairam} saíram do relatório` : ""}.`);
     setLido(null); setCat("");
     depois();
@@ -674,6 +686,7 @@ function EnviarRelatorio({ ctx, ultDe = () => null, porCodigo, prodsOk, relatori
           <input ref={inp} type="file" accept=".pdf,application/pdf" style={{ display: "none" }} onChange={(e) => ler(e.target.files[0])} />
           <button type="button" className="btn sm" disabled={!!busy || !prodsOk} onClick={() => inp.current && inp.current.click()}>{busy === "ler" ? <span className="spin" /> : null}2. Escolher o PDF</button>
         </div> : <p className="hint">Seu perfil só consulta.</p>}
+        {lido && lido.repetido && <div className="alerta-lance ruim" role="alert"><b>⛔ Este relatório já foi enviado</b>{lido.repetido.em ? ` em ${new Date(lido.repetido.em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}` : ""}{lido.repetido.por ? ` por ${lido.repetido.por}` : ""}{lido.repetido.categoria ? ` (${lido.repetido.categoria}${lido.repetido.arquivo ? `, arquivo “${lido.repetido.arquivo}”` : ""})` : ""}. Os pedidos dele já estão no sistema e ele não será gravado de novo. Gere um relatório atualizado no sistema para enviar.</div>}
         {lido && <div className="stack" style={{ gap: 6 }}>
           <div><b>{arq}</b> · período {lido.periodo || "—"} · <b>{lido.linhas.length}</b> pedido(s) lido(s) · {new Set(lido.linhas.map((l) => l.codigo)).size} produto(s)</div>
           <div className="row-inline" style={{ gap: 6, flexWrap: "wrap" }}>
@@ -695,7 +708,7 @@ function EnviarRelatorio({ ctx, ultDe = () => null, porCodigo, prodsOk, relatori
           </div>
           {lido.naoEntendidas.length > 0 && <details><summary className="hint">Linhas não entendidas</summary>{lido.naoEntendidas.map((x, i) => <div key={i} className="hint">pág. {x.pagina}: {x.texto} ({x.motivo})</div>)}</details>}
           <div className="row-inline" style={{ gap: 8 }}>
-            <button type="button" className="btn sm" disabled={!!busy || !cat} onClick={gravar}>{busy === "gravar" ? <span className="spin" /> : null}Gravar nos pedidos{cat ? ` como “${cat}”` : ""}</button>
+            <button type="button" className="btn sm" disabled={!!busy || !cat || !!lido.repetido} onClick={gravar}>{busy === "gravar" ? <span className="spin" /> : null}Gravar nos pedidos{cat ? ` como “${cat}”` : ""}</button>
             <button type="button" className="btn ghost sm" onClick={() => setLido(null)}>Descartar</button>
             {!cat && <span className="hint" style={{ color: TINTA.amarelo }}>Escolha a categoria antes de gravar.</span>}
           </div>
