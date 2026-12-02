@@ -494,7 +494,7 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
           <table className="itab compacta" style={{ fontSize: 12 }}>
             <thead><tr>
               {pode && <th><input type="checkbox" checked={todosMarcados} onChange={(e) => marcarTodos(e.target.checked)} aria-label="Marcar todas" /></th>}
-              <th>OF</th><th>PED venda</th><th>Município</th><th>Descritivo</th><th>Und</th><th className="n">Qtde</th><th className="n">Venda</th><th className="n">Custo</th><th className="n" title="Referência: última compra do item na UN pedida. Base = relatório de custos do sistema; depois, a do último pedido de compra aprovado.">Últ. compra</th><th>Markup</th><th>Categoria</th><th>Reequilíbrio / obs.</th><th>Fornecedor</th><th>Status</th><th className="n">Total venda</th>
+              <th>OF</th><th>PED venda</th><th>Município</th><th>Descritivo</th><th>Und</th><th className="n">Qtde</th><th className="n">Venda</th><th className="n">Custo</th><th className="n" title="Referência: última compra do item na UN pedida, pelo último pedido de compra aprovado no sistema.">Últ. compra</th><th>Markup</th><th>Categoria</th><th>Reequilíbrio / obs.</th><th>Fornecedor</th><th>Status</th><th className="n">Total venda</th>
             </tr></thead>
             <tbody>
               {mostradas.map((l) => {

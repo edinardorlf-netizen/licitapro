@@ -627,16 +627,7 @@ function Estoque({ ctx, pode, prods, cfg, ult, celular, onMudou }) {
     } });
     setBusy("");
     if (error) return setErro(`${errMsg(error)} — nada foi gravado.`);
-    // "Relação de Custo dos Itens": guarda o custo da ÚLTIMA COMPRA de todos os itens (base de preço da aba Compras)
-    if (lido.tipo === "custo") {
-      // sem custo da última compra, usa o custo médio (pedido do dono, 02/12/2026)
-      const ult = lido.linhas.filter((l) => l.codigo && (l.custo_ultima > 0 || l.custo_medio > 0)).map((l) => ({ codigo: String(l.codigo), valor: l.custo_ultima > 0 ? l.custo_ultima : l.custo_medio }));
-      if (ult.length) {
-        const r = await sb.rpc("gravar_ultimas_compras", { itens: ult });
-        if (r.error) ctx.notify(`Estoque importado, mas o preço da última compra não foi gravado: ${errMsg(r.error)}`);
-        else data.ultimas = r.data;
-      }
-    }
+    // A última compra (aba Compras) não vem mais do relatório de custos: só dos pedidos de compra aprovados (decisão do dono, 02/12/2026).
     // liga cada possível duplicado ao produto criado
     const criados = data.criados || [];
     const porCod = new Map(criados.map((c) => [c.codigo || c.codigo_planilha || c.nome, c]));
