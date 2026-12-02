@@ -866,7 +866,6 @@ function Comparativo({ ctx, hist = new Map(), ultDe = () => null, cot, voltar, l
 function Resumo({ linhas }) {
   const [fCat, setFCat] = useState("");
   const [fMes, setFMes] = useState("");
-  const [verTodosPend, setVerTodosPend] = useState(false);
   const meses = useMemo(() => [...new Set(linhas.map((l) => String(l.data || "").slice(0, 7)).filter(Boolean))].sort().reverse(), [linhas]);
   const base = useMemo(() => linhas.filter((l) => (!fCat || l.categoria === fCat) && (!fMes || String(l.data || "").startsWith(fMes))), [linhas, fCat, fMes]);
   const r = useMemo(() => resumo(base), [base]);
@@ -882,10 +881,6 @@ function Resumo({ linhas }) {
         <span className="hint">Atualiza sozinho: quando uma linha vira PEDIDO, sai dos pendentes.</span>
       </div>
       <Cartoes itens={[["Itens pendentes", num(r.pendentes.length)], ["Qtde a pedir", num(r.qtdePendente)], ["Linhas pedidas", `${num(r.status.pedidos)} (${p(r.status.pedidos, r.status.total)})`], ["Total venda", brl(r.tot.venda)], ["Total custo", brl(r.tot.custo)], ["Lucro (linhas com custo)", `${brl(r.tot.lucro)} · ${p(r.tot.lucro, r.tot.vendaComCusto)}`]]} />
-      <Quadro titulo="📋 Itens pendentes para pedir" acao={r.pendentes.length > 30 && <button type="button" className="btn ghost sm" onClick={() => setVerTodosPend((v) => !v)}>{verTodosPend ? "Ver menos" : `Ver todos (${r.pendentes.length})`}</button>}>
-        <Tabela cab={[{ t: "Descritivo" }, { t: "Und" }, { t: "Qtde", n: 1 }, { t: "Venda total", n: 1 }, { t: "Categoria" }, { t: "Cidades" }]}
-          linhas={(verTodosPend ? r.pendentes : r.pendentes.slice(0, 30)).map((x) => ({ c: [x.descritivo, x.und || "—", num(x.qtde), brl(x.venda), x.categorias || "—", x.cidades] }))} vazio="Nada pendente. 🎉" />
-      </Quadro>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(320px,1fr))", gap: 12 }}>
         <Quadro titulo="Status dos pedidos">
           <Tabela cab={[{ t: "Critério" }, { t: "Quantidade", n: 1 }, { t: "%", n: 1 }]} linhas={[
