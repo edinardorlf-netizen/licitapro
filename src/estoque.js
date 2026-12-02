@@ -38,7 +38,7 @@ export async function paginasPdf(buf) {
   for (let i = 1; i <= pdf.numPages; i++) {
     const pg = await pdf.getPage(i);
     const tc = await pg.getTextContent();
-    out.push({ itens: tc.items.filter((t) => t.str && t.str.trim()).map((t) => ({ x: t.transform[4], y: t.transform[5], a: t.transform[0], b: t.transform[1], s: t.str.trim() })) });
+    out.push({ itens: tc.items.filter((t) => t.str && t.str.trim()).map((t) => ({ x: t.transform[4], y: t.transform[5], a: t.transform[0], b: t.transform[1], s: t.str.trim(), w: t.width })) });
   }
   return out;
 }

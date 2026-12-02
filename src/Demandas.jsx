@@ -364,7 +364,7 @@ export default function Demandas({ ctx }) {
         {SUBS.map(([id, nome, c]) => <button key={id} type="button" role="tab" aria-selected={sub === id} className={sub === id ? "on" : ""} onClick={() => setSub(id)}>{nome}{c ? <span className="cnt">{c}</span> : null}</button>)}
       </div>
       {sub === "pedidos" && <Pedidos ctx={ctx} linhas={linhas} salvar={salvar} salvarVarias={salvarVarias} porId={porId} porCodigo={porCodigo} novaCotacao={novaCotacao} recarregar={carregar} setLinhas={setLinhas} pedidosC={pedidosC} hist={hist} ultDe={ultDe} abrirPc={(id) => { setPcAberto(id); setSub("pc"); }} />}
-      {sub === "relatorio" && <EnviarRelatorio ctx={ctx} ultDe={ultDe} porCodigo={porCodigo} prodsOk={prods !== null} relatorios={relatorios} depois={async () => { await carregar(); setSub("pedidos"); }} />}
+      {sub === "relatorio" && <EnviarRelatorio ctx={ctx} ultDe={ultDe} porCodigo={porCodigo} prodsOk={prods !== null} relatorios={relatorios} depois={carregar} />}
       {sub === "cotacao" && <Cotacoes ctx={ctx} hist={hist} ultDe={ultDe} cotacoes={cotacoes} setCotacoes={setCotacoes} aberta={cotAberta} setAberta={setCotAberta} linhas={linhas} salvarVarias={salvarVarias} />}
       {sub === "pc" && <PedidosCompra ctx={ctx} hist={hist} ultDe={ultDe} registrarUltimas={registrarUltimas} linhas={linhas} pedidos={pedidosC} setPedidos={setPedidosC} salvarVarias={salvarVarias} aberto={pcAberto} setAberto={setPcAberto} />}
       {sub === "resumo" && <Resumo linhas={linhas} />}

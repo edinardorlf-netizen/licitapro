@@ -15,10 +15,24 @@ function linhasDaPagina(itens, tol = 2.5) {
   for (const it of [...itens].sort((p, q) => q.y - p.y)) {
     let l = L.find((z) => Math.abs(z.y - it.y) < tol);
     if (!l) { l = { y: it.y, c: [] }; L.push(l); }
-    l.c.push({ x: it.x, s: it.s });
+    l.c.push({ x: it.x, s: it.s, w: it.w });
   }
   L.forEach((l) => { l.c.sort((p, q) => p.x - q.x); l.txt = l.c.map((c) => c.s).join(" ").replace(/\s+/g, " ").trim(); });
   return L.sort((p, q) => q.y - p.y);
+}
+
+/** Um texto do PDF que começa na coluna do cliente e invade a "Observação do Produto" (o PDV às vezes grava os dois
+ *  colados, ex.: "PREFEITURA MUNICIPAL DE MONTALVANIA FIO DENTAL 50 METROS") é cortado no espaço mais perto da coluna. */
+function cortarNaColuna(c, limite) {
+  if (!(c.w > 0) || !(c.x < limite) || c.x + c.w <= limite + 3 || c.s.length < 2) return [c];
+  const cw = c.w / c.s.length;
+  const alvo = Math.round((limite - c.x) / cw);
+  let i = -1, melhor = Infinity;
+  for (let k = 1; k < c.s.length; k++) if (c.s[k] === " " && Math.abs(k - alvo) < melhor) { melhor = Math.abs(k - alvo); i = k; }
+  if (i < 0 || melhor > 4) return [c];
+  const esq = c.s.slice(0, i).trim(), dir = c.s.slice(i).trim();
+  if (!esq || !dir) return [c];
+  return [{ x: c.x, s: esq, w: i * cw }, { x: c.x + (i + 1) * cw, s: dir, w: (c.s.length - i - 1) * cw }];
 }
 
 /** Números que interessam na observação do pedido (sem os dados bancários) */
@@ -88,7 +102,10 @@ export function lerRelatorioPendentes(paginas) {
       }
     }
     if (!col) return;
+    // cliente só começa no início da coluna; texto que invade a "Observação do Produto" é cortado
+    const ehCliente = (c) => c.x >= col.cli && c.x < col.obs && c.x < col.cli + 25;
     for (const l of L) {
+      l.c = l.c.flatMap((c) => cortarNaColuna(c, col.obs + 5));
       const t = l.txt;
       if (/Relat[óo]rio de Itens Pendentes|A sele[çc][ãa]o inclui|P[áa]gina \d+ de \d+|Rel_ItensPendentesSaldo|feira,|s[áa]bado,|domingo,/i.test(t)) continue;
       if (!/\d/.test(t) && l.c.some((c) => /^(Qtde|UN|Or[çc]amento|Cliente|Observa[çc][ãa]o do Produto|Solicitada na|Faturada|Bloqueda|Vlr\. Uni\.|Ped\. Venda|Movimento|Pedido|Venda|Compra|Total|Valor|Data|de|Qtde Pedido)$/.test(c.s))) continue;
@@ -98,7 +115,8 @@ export function lerRelatorioPendentes(paginas) {
         fechar();
         if (!prod) { naoEntendidas.push({ pagina: ip + 1, texto: t, motivo: "pedido sem produto antes" }); continue; }
         const em = (a, b) => l.c.filter((c) => c.x >= a && c.x < b).map((c) => c.s).join(" ").trim();
-        const cliente = em(col.cli, col.obs), obsProd = em(col.obs, col.sol);
+        const cliente = l.c.filter(ehCliente).map((c) => c.s).join(" ").trim();
+        const obsProd = l.c.filter((c) => c.x >= col.cli && c.x < col.sol && !ehCliente(c)).map((c) => c.s).join(" ").trim();
         const v = (r) => numBR(em(r[0], r[1]));
         const un = em(col.un[0], col.un[1]).toUpperCase();
         const qtde = v(col.ped), vlr = v(col.vlr);
@@ -129,8 +147,8 @@ export function lerRelatorioPendentes(paginas) {
         const ehObs = resto[0].x < col.cli - 10 || /DADOS BANC|EMPENHO|PEDIDO|NAF|\bOF\b|PREG|PROC/i.test(rtxt);
         if (ehObs) atual.obs.push(rtxt);
         else {
-          atual.cliente.push(resto.filter((c) => c.x < col.obs).map((c) => c.s).join(" "));
-          atual.obs_produto.push(resto.filter((c) => c.x >= col.obs).map((c) => c.s).join(" "));
+          atual.cliente.push(resto.filter(ehCliente).map((c) => c.s).join(" "));
+          atual.obs_produto.push(resto.filter((c) => !ehCliente(c) && c.x >= col.cli).map((c) => c.s).join(" "));
         }
         continue;
       }
