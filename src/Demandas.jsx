@@ -17,8 +17,10 @@ import { paginasPdf } from "./estoque.js";
 import { lerRelatorioPendentes, unidadesDoItem } from "./comprasRelatorio.js";
 import {
   CATEGORIAS_COMPRA, CONDICOES, markup, faixa, COR, TINTA, ARGB, reequilibrio, observacaoReeq, municipioCurto,
-  semAcento, pendente, totalVenda, totalCusto, agruparParaCotar, resumo, gastos, chaveItem, historicoCompras, comprasDoItem,
+  semAcento, pendente, totalVenda, totalCusto, agruparParaCotar, resumo, gastos, chaveItem, historicoCompras, comprasDoItem, custoDoCadastro,
 } from "./compras.js";
+const custoCadTudo = (p, l) => custoDoCadastro(p, l, unidadesDoItem);
+const custoCad = (p, l) => { const c = custoCadTudo(p, l); return c && !c.suspeito ? c : null; };
 
 const n = (v) => (v == null || v === "" ? null : Number(v));
 const pct = (v) => (v == null ? "—" : `${(v * 100).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`);
@@ -280,13 +282,13 @@ export default function Demandas({ ctx }) {
   useEffect(() => { carregar(); }, []);
   // produtos de venda (planilha/PDV): liga pelo código e mostra o custo do cadastro como referência
   useEffect(() => {
-    todas(() => sb.from("produtos").select("id,codigo,chaves,custo_atual").in("origem", ["pdv", "planilha"]).order("id"))
+    todas(() => sb.from("produtos").select("id,codigo,chaves,custo_atual,unidade").in("origem", ["pdv", "planilha"]).order("id"))
       .then(setProds).catch(() => setProds([]));
   }, []);
   const porCodigo = useMemo(() => {
     const m = new Map();
     (prods || []).forEach((p) => {
-      if (p.codigo) m.set(String(p.codigo).trim(), p);
+      if (p.codigo) { const k = String(p.codigo).trim(); const j = m.get(k); if (!j || (!(n(j.custo_atual) > 0) && n(p.custo_atual) > 0)) m.set(k, p); }
       (p.chaves || []).forEach((k) => { const a = String(k).match(/^PDV:(.+)$/); if (a && !m.has(a[1])) m.set(a[1], p); });
     });
     return m;
@@ -294,12 +296,15 @@ export default function Demandas({ ctx }) {
   const porId = useMemo(() => new Map((prods || []).map((p) => [p.id, p])), [prods]);
   const hist = useMemo(() => historicoCompras(pedidosC, linhas || []), [pedidosC, linhas]);
 
-  const salvar = async (id, patch) => {
+  const marcaOrigem = (patch) => ("custo" in patch && !("custo_origem" in patch) ? { ...patch, custo_origem: null } : patch);
+  const salvar = async (id, patch0) => {
+    const patch = marcaOrigem(patch0);
     setLinhas((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
     const { error } = await sb.from("compras_linhas").update({ ...patch, atualizado_em: new Date().toISOString() }).eq("id", id);
     if (error) { notify(errMsg(error)); carregar(); }
   };
-  const salvarVarias = async (ids, patch) => {
+  const salvarVarias = async (ids, patch0) => {
+    const patch = marcaOrigem(patch0);
     if (!ids.length) return true;
     setLinhas((ls) => ls.map((l) => (ids.includes(l.id) ? { ...l, ...patch } : l)));
     for (let i = 0; i < ids.length; i += 200) {
@@ -414,11 +419,22 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
     }
     setSel(new Set());
   };
-  const usarCustoCadastro = () => {
-    const alvo = selL.filter((l) => n(l.custo) == null && l.produto_id && n(porId.get(l.produto_id)?.custo_atual) > 0);
-    if (!alvo.length) return notify("Nenhuma linha marcada sem custo tem custo no cadastro do estoque.");
-    if (!window.confirm(`Preencher o custo de ${alvo.length} linha(s) com o custo do cadastro (relatório de custos do sistema)? Confira se a unidade do custo é a mesma do pedido (ex.: CX1 = 100 UN).`)) return;
-    alvo.forEach((l) => salvar(l.id, { custo: Number(porId.get(l.produto_id).custo_atual) }));
+  const prodDe = (l) => (l.produto_id && porId.get(l.produto_id)) || porCodigo.get(String(l.codigo || "").trim()) || null;
+  // custo do cadastro já convertido para a UN pedida (custo por unidade × fator das "Unidades do Item")
+  const usarCustoCadastro = async (todasSemCusto) => {
+    const base = todasSemCusto ? linhas.filter((l) => pendente(l) && n(l.custo) == null) : selL.filter((l) => n(l.custo) == null);
+    const alvo = base.map((l) => ({ l, c: custoCad(prodDe(l), l), p: prodDe(l) })).filter((x) => x.c);
+    const semUn = base.filter((l) => !custoCad(prodDe(l), l) && n(prodDe(l)?.custo_atual) > 0).length; // UN fora da lista ou convertido acima de 2× a venda
+    if (!alvo.length) return notify(`Nenhuma linha ${todasSemCusto ? "pendente" : "marcada"} sem custo tem custo no cadastro${semUn ? ` (${semUn} para conferir à mão: unidade fora das "Unidades do Item" ou custo convertido acima de 2× a venda)` : ""}.`);
+    const conv = alvo.filter((x) => x.c.fator !== 1).length;
+    if (!window.confirm(`Preencher o custo de ${alvo.length} linha(s) com o custo do cadastro? ${conv} serão convertidas da unidade para a embalagem pedida (ex.: CX1 = 100 UN → custo × 100).${semUn ? ` ${semUn} ficam sem custo para conferir à mão (unidade fora das "Unidades do Item" ou custo convertido acima de 2× a venda).` : ""}`)) return;
+    const porGrupo = new Map();
+    alvo.forEach(({ l, c, p }) => { const k = `${c.custo}|${c.origem}|${p.id}`; const g = porGrupo.get(k) || { c, p, ids: [], semProd: [] }; g.ids.push(l.id); if (!l.produto_id) g.semProd.push(l.id); porGrupo.set(k, g); });
+    for (const g of porGrupo.values()) {
+      if (!(await salvarVarias(g.ids, { custo: g.c.custo, custo_origem: g.c.origem }))) return;
+      if (g.semProd.length) await salvarVarias(g.semProd, { produto_id: g.p.id });
+    }
+    notify(`Custo do cadastro em ${alvo.length} linha(s) (${conv} convertidas).`);
   };
   const usarUltimaCompra = () => {
     const alvo = selL.filter((l) => n(l.custo) == null && comprasDoItem(hist, l).length);
@@ -446,6 +462,7 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
           <span className="hint"><b>{vis.length}</b> linha(s) · venda <b>{brl(totV)}</b>{totC > 0 && <> · custo <b>{brl(totC)}</b></>}{nVerm > 0 && <> · <span style={{ color: TINTA.vermelho }}>🔴 {nVerm} para pedir reequilíbrio</span></>}</span>
           <span style={{ flex: 1 }} />
           <button type="button" className="btn ghost sm" disabled={!vis.length} onClick={baixarLista}>📥 Excel desta lista</button>
+          {pode && <button type="button" className="btn ghost sm" onClick={() => usarCustoCadastro(true)} title="Linhas pendentes sem custo: usa o custo do cadastro do estoque, convertido para a unidade pedida">💲 Custo do cadastro em todos sem custo</button>}
           {pode && <button type="button" className="btn ghost sm" onClick={() => setAddContrato((v) => !v)}>{addContrato ? "Fechar" : "➕ Adicionar de contrato"}</button>}
         </div>
         {addContrato && pode && <AdicionarContrato ctx={ctx} categorias={categorias} depois={recarregar} />}
@@ -456,7 +473,7 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
             <button type="button" className="btn ghost sm" onClick={() => acao("pedidoxlsx")}>📥 Pedido por fornecedor</button>
             <button type="button" className="btn ghost sm" onClick={() => acao("pedido")}>✅ Marcar como PEDIDO</button>
             <button type="button" className="btn ghost sm" onClick={usarUltimaCompra}>Usar preço da última compra</button>
-            <button type="button" className="btn ghost sm" onClick={usarCustoCadastro}>Usar custo do cadastro</button>
+            <button type="button" className="btn ghost sm" onClick={() => usarCustoCadastro(false)}>Usar custo do cadastro</button>
             <button type="button" className="btn ghost sm" onClick={() => acao("pendente")}>Voltar a pendente</button>
             <button type="button" className="btn ghost sm" onClick={() => acao("cancelar")}>Cancelar</button>
             <button type="button" className="btn ghost sm" onClick={() => acao("apagar")}>Apagar</button>
@@ -494,7 +511,7 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
                     <td style={{ whiteSpace: "nowrap" }} title={l.unidades_item ? `Unidades do item: ${l.unidades_item}` : ""}>{l.und || "—"}{l.und_aviso && <span title={l.und_aviso} style={{ color: TINTA.amarelo }}> ⚠</span>}{fator && <div className="hint">c/ {num(fator)}</div>}</td>
                     <td className="n">{num(l.qtde)}</td>
                     <td className="n">{brl(l.venda)}</td>
-                    <td className="n">{pode ? <Campo valor={l.custo} numero largura={80} placeholder={p && n(p.custo_atual) > 0 ? `cad. ${fmtIn(Number(p.custo_atual).toFixed(2))}` : "custo"} onSalvar={(v) => salvar(l.id, { custo: v })} /> : brl(l.custo)}<UltimaCompra compras={comprasDoItem(hist, l).filter((c) => (l.compra_pedido_id ? c.pc !== pcPorId.get(l.compra_pedido_id)?.numero : !(l.status === "PEDIDO" && c.pc == null && c.preco === n(l.custo) && c.data === String(l.pedido_em || ""))))} atual={l.custo} /></td>
+                    <td className="n">{pode ? <Campo valor={l.custo} numero largura={80} placeholder={(() => { const c = custoCad(p, l); return c ? `cad. ${fmtIn(Number(c.custo.toFixed(2)))}` : "custo"; })()} onSalvar={(v) => salvar(l.id, { custo: v })} /> : brl(l.custo)}{l.custo_origem && n(l.custo) != null && <div className="hint" style={{ whiteSpace: "nowrap" }}>{l.custo_origem}</div>}<UltimaCompra compras={comprasDoItem(hist, l).filter((c) => (l.compra_pedido_id ? c.pc !== pcPorId.get(l.compra_pedido_id)?.numero : !(l.status === "PEDIDO" && c.pc == null && c.preco === n(l.custo) && c.data === String(l.pedido_em || ""))))} atual={l.custo} /></td>
                     <td><Markup mk={mk} /></td>
                     <td>{pode ? <select className="input mini" style={{ width: 130 }} value={l.categoria || ""} onChange={(e) => salvar(l.id, { categoria: e.target.value || null })} aria-label="Categoria"><option value="">—</option>{categorias.map((c) => <option key={c}>{c}</option>)}</select> : l.categoria || "—"}</td>
                     <td style={{ minWidth: 120, color: f ? TINTA[f] : undefined, fontWeight: f === "vermelho" ? 700 : 400 }}>{reequilibrio(mk) || "—"}{obs && <div style={{ fontSize: 11.5 }}>{obs}</div>}</td>
@@ -622,7 +639,12 @@ function EnviarRelatorio({ ctx, porCodigo, prodsOk, relatorios, depois }) {
     setBusy("ler"); setLido(null); setArq(f.name);
     try {
       const r = lerRelatorioPendentes(await paginasPdf(new Uint8Array(await f.arrayBuffer())));
-      r.linhas = r.linhas.map((l) => { const p = porCodigo.get(String(l.codigo)); return { ...l, produto_id: p ? p.id : null }; });
+      r.linhas = r.linhas.map((l) => {
+        const p = porCodigo.get(String(l.codigo).trim());
+        const c = custoCad(p, { und: l.un, unidades_item: l.unidades_item, venda: l.venda });
+        const sus = custoCadTudo(p, { und: l.un, unidades_item: l.unidades_item, venda: l.venda });
+        return { ...l, custo_conferir: sus?.suspeito ? sus.origem : null, produto_id: p ? p.id : null, custo: c ? c.custo : null, custo_origem: c ? c.origem : null, custo_fator: c ? c.fator : null };
+      });
       setLido(r);
     } catch (e) { notify(errMsg(e)); }
     setBusy("");
@@ -634,7 +656,7 @@ function EnviarRelatorio({ ctx, porCodigo, prodsOk, relatorios, depois }) {
     const linhas = lido.linhas.map((l) => ({
       chave: l.chave, data: l.data, of: l.of, pedido: l.pedido || l.orcamento, municipio: l.cliente, processo: l.processo, empenho: l.empenho,
       codigo: l.codigo, produto_id: l.produto_id, descritivo: l.descritivo, und: l.un, unidades_item: l.unidades_item,
-      und_aviso: l.und_aviso, qtde: l.qtde, venda: l.venda, marca: l.marca, categoria: cat,
+      und_aviso: l.und_aviso, qtde: l.qtde, venda: l.venda, marca: l.marca, categoria: cat, custo: l.custo, custo_origem: l.custo_origem,
     }));
     const { data, error } = await sb.rpc("importar_compras", { rel: { por: quem(ctx.email), arquivo: arq, categoria: cat, periodo: lido.periodo }, linhas });
     setBusy("");
@@ -650,7 +672,7 @@ function EnviarRelatorio({ ctx, porCodigo, prodsOk, relatorios, depois }) {
   return (
     <div className="stack">
       <Quadro titulo="📤 Relatório de Itens Pendentes de Saldo">
-        <p className="hint" style={{ margin: 0 }}>No sistema, gere o relatório “Itens Pendentes de Saldo” de <b>uma categoria por vez</b> (Produtos para Saúde, Medicamentos, Saneantes…), salve em PDF e envie aqui. O app lê cada pedido (OF/NAF/OC/AF, pedido de venda, cliente, UN, qtde do pedido de compra e valor de venda) e liga ao produto pelo código. Enviar o mesmo relatório de novo não duplica: só atualiza qtde e valores; o que você digitou (custo, fornecedor, status) fica. Os pendentes da categoria que não vierem no relatório novo ficam marcados “saiu do relatório”. Os dados bancários da observação não são guardados.</p>
+        <p className="hint" style={{ margin: 0 }}>No sistema, gere o relatório “Itens Pendentes de Saldo” de <b>uma categoria por vez</b> (Produtos para Saúde, Medicamentos, Saneantes…), salve em PDF e envie aqui. O app lê cada pedido (OF/NAF/OC/AF, pedido de venda, cliente, UN, qtde do pedido de compra e valor de venda) e liga ao produto pelo código. O custo vem do cadastro do estoque (custo por unidade) já convertido para a UN pedida pelas “Unidades do Item” (ex.: CX1 - 100 → custo × 100). Enviar o mesmo relatório de novo não duplica: só atualiza qtde e valores; o que você digitou (custo, fornecedor, status) fica. Os pendentes da categoria que não vierem no relatório novo ficam marcados “saiu do relatório”. Os dados bancários da observação não são guardados.</p>
         {pode ? <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
           <select className="input" style={{ width: "auto" }} value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Categoria do relatório">
             <option value="">1. Categoria do relatório…</option>{CATEGORIAS_COMPRA.map((c) => <option key={c}>{c}</option>)}
@@ -663,17 +685,19 @@ function EnviarRelatorio({ ctx, porCodigo, prodsOk, relatorios, depois }) {
           <div className="row-inline" style={{ gap: 6, flexWrap: "wrap" }}>
             <span className={`tag ${semCod ? "warn" : "ok"}`}>{lido.linhas.length - semCod} ligados ao estoque pelo código{semCod ? ` · ${semCod} sem código no estoque` : ""}</span>
             <span className={`tag ${semOf ? "warn" : "ok"}`}>{semOf ? `${semOf} sem nº de OF (digite depois)` : "todos com nº de OF"}</span>
+            <span className="tag ok">{lido.linhas.filter((l) => l.custo != null).length} com custo do cadastro ({lido.linhas.filter((l) => l.custo_fator && l.custo_fator !== 1).length} convertidos para a UN pedida)</span>
+            {lido.linhas.some((l) => l.custo_conferir) && <span className="tag warn" title="O custo convertido passou de 2× o valor de venda: o cadastro deve estar por embalagem. Digite o custo à mão.">{lido.linhas.filter((l) => l.custo_conferir).length} sem custo: conferir à mão</span>}
             {avisoUn > 0 && <span className="tag warn">{avisoUn} com UN fora das unidades do item</span>}
             {lido.naoEntendidas.length > 0 && <span className="tag warn">{lido.naoEntendidas.length} linha(s) não entendidas</span>}
           </div>
           <div style={{ overflowX: "auto", maxHeight: 360, overflowY: "auto" }}>
             <table className="itab" style={{ fontSize: 12.5 }}>
-              <thead><tr><th>OF</th><th>Pedido</th><th>Município</th><th>Código · descritivo</th><th>UN</th><th className="n">Qtde</th><th className="n">Venda</th><th>Processo</th></tr></thead>
+              <thead><tr><th>OF</th><th>Pedido</th><th>Município</th><th>Código · descritivo</th><th>UN</th><th className="n">Qtde</th><th className="n">Venda</th><th className="n">Custo (cadastro)</th><th>Processo</th></tr></thead>
               <tbody>{lido.linhas.map((l, i) => (
                 <tr key={i}>
                   <td>{l.of || <span style={{ color: TINTA.amarelo }}>—</span>}</td><td>{l.pedido}</td><td>{municipioCurto(l.cliente)}</td>
                   <td style={{ minWidth: 240 }}>{l.codigo} · {l.descritivo}{!l.produto_id && <span style={{ color: TINTA.amarelo }}> (sem código no estoque)</span>}{l.obs_produto && <div className="hint">{l.obs_produto}</div>}</td>
-                  <td>{l.un}{l.und_aviso && <span title={l.und_aviso} style={{ color: TINTA.amarelo }}> ⚠</span>}</td><td className="n">{num(l.qtde)}</td><td className="n">{brl(l.venda)}</td><td>{l.processo || "—"}</td>
+                  <td>{l.un}{l.und_aviso && <span title={l.und_aviso} style={{ color: TINTA.amarelo }}> ⚠</span>}</td><td className="n">{num(l.qtde)}</td><td className="n">{brl(l.venda)}</td><td className="n" title={l.custo_origem || ""}>{l.custo != null ? brl(l.custo) : "—"}{l.custo_fator && l.custo_fator !== 1 && <div className="hint">× {num(l.custo_fator)}</div>}{l.custo_conferir && <div className="hint" style={{ color: TINTA.amarelo }} title={`${l.custo_conferir}: passou de 2× a venda`}>conferir</div>}</td><td>{l.processo || "—"}</td>
                 </tr>))}</tbody>
             </table>
           </div>
