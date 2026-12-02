@@ -2064,3 +2064,136 @@ grant execute on function public.cadastrar_produto_venda(jsonb) to authenticated
 
 -- Aviso de estoque desatualizado: 3 dias (pedido do dono, 02/12/2026)
 update public.orcamentos_config set dados = jsonb_set(dados, '{dias_estoque}', '3') where coalesce((dados->>'dias_estoque')::int, 2) = 2;
+
+-- =====================================================================
+-- Compras v40 (02/12/2026, pedido do dono): relatório "Itens Pendentes de Saldo" do PDV → tabela de compras
+-- (igual à aba Mirafarma da planilha de OFs), cotação com fornecedores e comparativo de preços.
+-- Área de permissão: demandas (Ver/Altera).
+-- =====================================================================
+create table if not exists public.compras_relatorios (
+  id uuid primary key default gen_random_uuid(),
+  conta_id uuid not null default public.minha_conta() references public.contas(id) on delete cascade,
+  em timestamptz not null default now(),
+  por text,
+  arquivo text,
+  categoria text,
+  periodo text,
+  lidas integer not null default 0,
+  novas integer not null default 0,
+  atualizadas integer not null default 0
+);
+create index if not exists compras_rel_conta_idx on public.compras_relatorios (conta_id, em desc);
+
+create table if not exists public.compras_linhas (
+  id uuid primary key default gen_random_uuid(),
+  conta_id uuid not null default public.minha_conta() references public.contas(id) on delete cascade,
+  criado_em timestamptz not null default now(),
+  atualizado_em timestamptz not null default now(),
+  origem text not null default 'relatorio' check (origem in ('relatorio','contrato','manual')),
+  relatorio_id uuid references public.compras_relatorios(id) on delete set null,
+  chave text,                       -- relatório: pedido|código|of|cliente|un (não duplica ao reenviar)
+  data date,                        -- data do movimento (PDV) ou da inclusão
+  numero_of text,                         -- nº da OF / NAF / OC / AF tirado da observação
+  pedido text,                      -- nº do pedido de venda (Orçamento Pedido)
+  municipio text,                   -- cliente / órgão
+  processo text,                    -- PREG/PROC citado na observação
+  empenho text,
+  codigo text,                      -- código do produto no PDV
+  produto_id uuid references public.produtos(id) on delete set null,
+  item_ganho_id uuid references public.itens_ganhos(id) on delete set null,
+  descritivo text not null,
+  und text,
+  unidades_item text,               -- "Unidades do Item" do relatório
+  und_aviso text,
+  qtde numeric not null default 0,
+  venda numeric,
+  custo numeric,
+  marca text,
+  categoria text,
+  fornecedor text,
+  observacao text,                  -- condição de pagamento / anotação (A VISTA, FATURA, GU…)
+  status text not null default '' check (status in ('','PEDIDO','CANCELADO')),
+  pedido_em date,
+  saiu_do_relatorio boolean not null default false
+);
+create unique index if not exists compras_linhas_chave on public.compras_linhas (conta_id, chave);
+create index if not exists compras_linhas_conta_idx on public.compras_linhas (conta_id, status);
+
+create table if not exists public.compras_cotacoes (
+  id uuid primary key default gen_random_uuid(),
+  conta_id uuid not null default public.minha_conta() references public.contas(id) on delete cascade,
+  criado_em timestamptz not null default now(),
+  por text,
+  nome text,
+  itens jsonb not null default '[]'::jsonb,   -- [{n, chave, descritivo, und, qtd, linhas:[uuid]}]
+  fechada boolean not null default false
+);
+
+create table if not exists public.compras_precos (
+  id uuid primary key default gen_random_uuid(),
+  conta_id uuid not null default public.minha_conta() references public.contas(id) on delete cascade,
+  cotacao_id uuid not null references public.compras_cotacoes(id) on delete cascade,
+  fornecedor text not null,
+  item_n integer not null,
+  marca text,
+  preco numeric,
+  obs text,
+  em timestamptz not null default now(),
+  unique (cotacao_id, fornecedor, item_n)
+);
+
+do $$
+declare t text;
+begin
+  foreach t in array array['compras_relatorios','compras_linhas','compras_cotacoes','compras_precos'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists "so a minha conta" on public.%I', t);
+    execute format('create policy "so a minha conta" on public.%I as restrictive for all to authenticated using (conta_id = (select public.minha_conta())) with check (conta_id = (select public.minha_conta()))', t);
+    execute format('drop policy if exists "ver" on public.%I', t);
+    execute format('create policy "ver" on public.%I for select to authenticated using ((select public.is_equipe()) and ((select public.tem_perm(''demandas'')) or (select public.tem_perm(''contratos''))))', t);
+    execute format('drop policy if exists "alterar" on public.%I', t);
+    execute format('create policy "alterar" on public.%I for all to authenticated using ((select public.pode_alterar(''demandas''))) with check ((select public.pode_alterar(''demandas'')))', t);
+  end loop;
+end $$;
+
+-- Importa o relatório: linha nova entra; linha que já existe só tem os dados do PDV atualizados
+-- (o que a equipe digitou — custo, fornecedor, status, observação — fica). Linhas pendentes da mesma
+-- categoria que não vieram neste relatório ficam marcadas "saiu do relatório" (faturadas/atendidas no PDV).
+create or replace function public.importar_compras(rel jsonb, linhas jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare c uuid := public.minha_conta(); rid uuid; l jsonb; n_novas int := 0; n_atual int := 0; n_saiu int := 0; chaves text[] := '{}';
+begin
+  if not public.pode_alterar('demandas') then raise exception 'Sem permissão para alterar Compras.'; end if;
+  insert into compras_relatorios (conta_id, por, arquivo, categoria, periodo, lidas)
+  values (c, rel->>'por', rel->>'arquivo', nullif(rel->>'categoria',''), rel->>'periodo', jsonb_array_length(linhas)) returning id into rid;
+  for l in select * from jsonb_array_elements(linhas) loop
+    chaves := chaves || (l->>'chave');
+    update compras_linhas set
+      relatorio_id = rid, atualizado_em = now(), data = nullif(l->>'data','')::date, numero_of = coalesce(nullif(l->>'of',''), numero_of),
+      municipio = l->>'municipio', processo = nullif(l->>'processo',''), empenho = nullif(l->>'empenho',''),
+      produto_id = coalesce(nullif(l->>'produto_id','')::uuid, produto_id), descritivo = l->>'descritivo', und = l->>'und',
+      unidades_item = l->>'unidades_item', und_aviso = nullif(l->>'und_aviso',''), qtde = (l->>'qtde')::numeric,
+      venda = nullif(l->>'venda','')::numeric, marca = coalesce(marca, nullif(l->>'marca','')),
+      categoria = coalesce(nullif(l->>'categoria',''), categoria), saiu_do_relatorio = false
+    where conta_id = c and chave = l->>'chave';
+    if found then n_atual := n_atual + 1;
+    else
+      insert into compras_linhas (conta_id, origem, relatorio_id, chave, data, numero_of, pedido, municipio, processo, empenho, codigo, produto_id,
+        descritivo, und, unidades_item, und_aviso, qtde, venda, custo, marca, categoria)
+      values (c, 'relatorio', rid, l->>'chave', nullif(l->>'data','')::date, nullif(l->>'of',''), nullif(l->>'pedido',''), l->>'municipio',
+        nullif(l->>'processo',''), nullif(l->>'empenho',''), nullif(l->>'codigo',''), nullif(l->>'produto_id','')::uuid,
+        l->>'descritivo', l->>'und', l->>'unidades_item', nullif(l->>'und_aviso',''), (l->>'qtde')::numeric, nullif(l->>'venda','')::numeric,
+        nullif(l->>'custo','')::numeric, nullif(l->>'marca',''), nullif(l->>'categoria',''));
+      n_novas := n_novas + 1;
+    end if;
+  end loop;
+  if coalesce(rel->>'categoria','') <> '' then
+    update compras_linhas set saiu_do_relatorio = true, atualizado_em = now()
+    where conta_id = c and origem = 'relatorio' and status = '' and not saiu_do_relatorio
+      and categoria = rel->>'categoria' and not (chave = any(chaves));
+    get diagnostics n_saiu = row_count;
+  end if;
+  update compras_relatorios set novas = n_novas, atualizadas = n_atual where id = rid;
+  return jsonb_build_object('relatorio', rid, 'novas', n_novas, 'atualizadas', n_atual, 'sairam', n_saiu);
+end $$;
+grant execute on function public.importar_compras(jsonb, jsonb) to authenticated;

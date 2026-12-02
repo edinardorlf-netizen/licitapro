@@ -74,7 +74,7 @@ export const PERMISSOES = [
   { id: "proposta", nome: "Proposta", pai: "processos" },
   { id: "robo", nome: "Lances (robô)" },
   { id: "contratos", nome: "Contratos (itens ganhos)" },
-  { id: "demandas", nome: "Compras (ordens de fornecimento)", pai: "contratos" },
+  { id: "demandas", nome: "Compras (relatório de pendentes, cotação e pedidos)", pai: "contratos" },
   { id: "reequilibrio", nome: "Reequilíbrio de preços" },
   { id: "agenda", nome: "Agenda", pai: "processos", soVer: true },
   { id: "catalogo", nome: "Produtos (preço médio de venda)" },
