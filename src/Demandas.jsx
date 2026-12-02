@@ -266,7 +266,7 @@ function Tabela({ cab, linhas, vazio = "Nada ainda." }) {
 // ---------------------------------------------------------------------
 export default function Demandas({ ctx }) {
   const { notify, pode } = ctx;
-  const [sub, setSub] = useState("pedidos");
+  const [sub, setSub] = useState("resumo");
   const [linhas, setLinhas] = useState(null);
   const [cotacoes, setCotacoes] = useState([]);
   const [relatorios, setRelatorios] = useState([]);
