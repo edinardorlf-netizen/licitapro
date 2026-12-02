@@ -83,9 +83,8 @@ button{cursor:pointer}
     padding:6px max(6px, env(safe-area-inset-right,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(6px, env(safe-area-inset-left,0px))}
   .bnav button{flex:1;min-width:0;border:0;background:transparent;display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 2px;border-radius:10px;font-size:10.5px;color:var(--muted);font-weight:500;position:relative}
   .bnav button.on{color:var(--accent-ink);background:var(--accent-soft);font-weight:600}
-  .bnav .dot-badge{position:absolute;top:3px;right:calc(50% - 18px)}
-  .bnav button{font-size:11.5px;padding:7px 2px}
-  .bnav-txt{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .bnav .dot-badge{position:absolute;top:2px;right:calc(50% - 20px)}
+  .bnav button{padding:11px 2px;justify-content:center}
   .mais-grade{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
   .mais-grade button{border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:14px 6px;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--ink-2);text-align:center}
   .mais-grade button.on{background:var(--accent-soft);color:var(--accent-ink);border-color:transparent}
@@ -581,8 +580,9 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   const totalNV = Object.values(naoVistas).reduce((a, r) => a + Number(r.importantes || 0), 0);
   // celular: só monitoramento (robô, produtos e reequilíbrio ficam no computador)
   const abas = TABS.filter((t) => (!celular || !t.pc) && (!PERM_ABA[t.id] || perm(PERM_ABA[t.id])));
-  const fixas = abas.filter((t) => BNAV_FIXAS.includes(t.id));
-  const outras = abas.filter((t) => !BNAV_FIXAS.includes(t.id));
+  // Celular: só ícones (sem nomes); cabem até 9, o que passar disso vai para "Mais"
+  const fixas = abas.length <= 9 ? abas : abas.filter((t) => BNAV_FIXAS.includes(t.id));
+  const outras = abas.length <= 9 ? [] : abas.filter((t) => !BNAV_FIXAS.includes(t.id));
   const ctx = { session, email, papel, admin, perm, alt, pode, podeEquipe, celular, equipe, config, empresas, procs, naoVistas, carregar, notify, abrir, ir, setConfig, conta, abrirAuraxis };
   // Aba sem permissão (ex.: link antigo): vai para a primeira liberada
   useEffect(() => {
@@ -633,14 +633,14 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
       <main className="main">{tela}</main>
       <nav className="bnav" aria-label="Seções">
         {fixas.map((t) => (
-          <button key={t.id} className={tab === t.id && !procId ? "on" : ""} onClick={() => { setMais(false); ir(t.id); }}>
-            <Icon name={t.icon} size={22} /><span className="bnav-txt">{t.curto || t.nome}</span>
+          <button key={t.id} className={tab === t.id && !procId ? "on" : ""} onClick={() => { setMais(false); ir(t.id); }} aria-label={t.nome} title={t.nome}>
+            <Icon name={t.icon} size={24} />
             {t.id === "processos" && totalNV > 0 && <span className="badge dot-badge">{totalNV}</span>}
           </button>
         ))}
         {outras.length > 0 && (
-          <button className={mais || outras.some((t) => t.id === tab) ? "on" : ""} onClick={() => setMais(!mais)} aria-expanded={mais}>
-            <Icon name="mais" size={22} /><span className="bnav-txt">Mais</span>
+          <button className={mais || outras.some((t) => t.id === tab) ? "on" : ""} onClick={() => setMais(!mais)} aria-expanded={mais} aria-label="Mais seções" title="Mais seções">
+            <Icon name="mais" size={24} />
           </button>
         )}
       </nav>
