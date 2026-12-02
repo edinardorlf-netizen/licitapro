@@ -659,7 +659,7 @@ function EnviarRelatorio({ ctx, ultDe = () => null, porCodigo, prodsOk, relatori
     if (lido.repetido) return notify("Este relatório já foi enviado. Nada foi gravado.");
     setBusy("gravar");
     const linhas = lido.linhas.map((l) => ({
-      chave: l.chave, data: l.data, of: l.of, pedido: l.pedido || l.orcamento, municipio: l.cliente, processo: l.processo, empenho: l.empenho,
+      chave: l.chave, chave_sem_of: l.chave_sem_of, data: l.data, of: l.of, pedido: l.pedido || l.orcamento, municipio: l.cliente, processo: l.processo, empenho: l.empenho,
       codigo: l.codigo, produto_id: l.produto_id, descritivo: l.descritivo, und: l.un, unidades_item: l.unidades_item,
       und_aviso: l.und_aviso, qtde: l.qtde, venda: l.venda, marca: l.marca, categoria: cat,
     }));

@@ -43,6 +43,8 @@ export function lerObservacao(obs) {
   const of = pega([
     new RegExp(`N[º°O]?\\.?\\s*NAF\\s*[:.]?\\s*${N}`), new RegExp(`\\bNAF\\s*[:.]?\\s*${N}`),
     new RegExp(`ORDEM\\s+DE\\s+FORNECIMENTO\\s*(?:N[º°O]?\\.?)?\\s*[:.]?\\s*${N}`),
+    new RegExp(`ORD(?:EM|\\.)?\\s*(?:DE\\s+)?COMPRAS?\\s*(?:N[º°O]?\\.?)?\\s*[:.]?\\s*${N}`),
+    new RegExp(`(?:^|[^A-Z])O\\.\\s*C\\.?\\s*(?:N[º°O]?\\.?)?\\s*[:.]?\\s*${N}`),
     new RegExp(`AUTORIZA[ÇC][ÃA]O\\s+DE\\s+FORNECIMENTO\\s*(?:N[º°O]?\\.?)?\\s*[:.]?\\s*${N}`),
     new RegExp(`(?:^|[^A-Z])OF\\s*(?:N[º°O]?\\.?)?\\s*[:.]?\\s*${N}`), new RegExp(`(?:^|[^A-Z])OC\\s*(?:N[º°O]?\\.?)?\\s*[:.]?\\s*${N}`),
     new RegExp(`(?:^|[^A-Z])AF\\s*(?:N[º°O]?\\.?)?\\s*[:.]?\\s*${N}`),
@@ -168,7 +170,11 @@ export function lerRelatorioPendentes(paginas) {
     const fator = uni[r.un];
     const base = [r.pedido || r.orcamento, r.codigo, r.of, normalizar(r.cliente), r.un, r.obs_produto ? normalizar(r.obs_produto) : ""].join("|");
     vistos[base] = (vistos[base] || 0) + 1;
-    return { ...r, und_aviso, fator: fator && fator !== 1 ? fator : null, chave: vistos[base] > 1 ? `${base}#${vistos[base]}` : base };
+    // chave como era antes de achar o nº (ex.: "Ordem de compra"): reenviar completa o nº na linha já gravada, sem duplicar
+    const semOf = "~" + [r.pedido || r.orcamento, r.codigo, "", normalizar(r.cliente), r.un, r.obs_produto ? normalizar(r.obs_produto) : ""].join("|");
+    vistos[semOf] = (vistos[semOf] || 0) + 1;
+    const chave_sem_of = r.of ? (vistos[semOf] > 1 ? `${semOf.slice(1)}#${vistos[semOf]}` : semOf.slice(1)) : "";
+    return { ...r, und_aviso, fator: fator && fator !== 1 ? fator : null, chave: vistos[base] > 1 ? `${base}#${vistos[base]}` : base, chave_sem_of };
   });
   return { periodo, linhas, naoEntendidas };
 }
