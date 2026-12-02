@@ -2026,3 +2026,41 @@ create table if not exists public.licitar_varredura (
   achados jsonb not null default '[]'::jsonb, atualizado_em timestamptz default now()
 );
 alter table public.licitar_varredura enable row level security;
+
+-- ---------------------------------------------------------------
+-- Cadastro manual de produto de venda (Orçamentos → Estoque), 02/12/2026
+-- Produto que ainda não veio do PDV: fica gravado com código planilha (P0000) para os próximos orçamentos.
+create or replace function public.cadastrar_produto_venda(p jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  c uuid := public.minha_conta();
+  quem text := lower(coalesce(auth.jwt()->>'email', ''));
+  nm text := upper(left(trim(coalesce(p->>'nome', '')), 200));
+  cod text := nullif(trim(coalesce(p->>'codigo', '')), '');
+  cus numeric := nullif(p->>'custo', '')::numeric;
+  sal numeric := nullif(p->>'saldo', '')::numeric;
+  nid uuid; ncp text;
+begin
+  if c is null or not public.pode_alterar('orcamentos') then raise exception 'Seu perfil não pode cadastrar produtos.'; end if;
+  if length(nm) < 3 then raise exception 'Informe a descrição do produto.'; end if;
+  if cus is not null and cus < 0 then raise exception 'Custo inválido.'; end if;
+  if sal is not null and sal < 0 then raise exception 'Saldo inválido.'; end if;
+  if cod is not null and exists (select 1 from produtos where conta_id = c and codigo = cod) then
+    raise exception 'Já existe um produto com o código %.', cod;
+  end if;
+  insert into produtos (conta_id, nome, unidade, marca, categoria, codigo, saldo, saldo_em, origem, chaves)
+  values (c, nm, nullif(upper(trim(coalesce(p->>'unidade', ''))), ''), nullif(upper(trim(coalesce(p->>'marca', ''))), ''),
+          nullif(trim(coalesce(p->>'categoria', '')), ''), cod, sal, case when sal is not null then now() end,
+          case when cod is null then 'planilha' else 'pdv' end, array['MANUAL'])
+  returning id, codigo_planilha into nid, ncp;
+  if cus is not null and cus > 0 then
+    insert into produto_custos (conta_id, produto_id, valor, marca, fornecedor, anotado_por)
+    values (c, nid, cus, nullif(upper(trim(coalesce(p->>'marca', ''))), ''), 'Manual', quem);
+  end if;
+  return jsonb_build_object('id', nid, 'codigo_planilha', ncp, 'codigo', cod, 'nome', nm);
+end $$;
+revoke execute on function public.cadastrar_produto_venda(jsonb) from public, anon;
+grant execute on function public.cadastrar_produto_venda(jsonb) to authenticated;
+
+-- Aviso de estoque desatualizado: 3 dias (pedido do dono, 02/12/2026)
+update public.orcamentos_config set dados = jsonb_set(dados, '{dias_estoque}', '3') where coalesce((dados->>'dias_estoque')::int, 2) = 2;

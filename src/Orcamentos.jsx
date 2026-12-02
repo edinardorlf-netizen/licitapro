@@ -17,12 +17,16 @@ const hoje = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/S
 const STATUS = ["Em Aberto", "Aprovado", "Recusado"];
 const COR_STATUS = { "Em Aberto": "var(--amber)", Aprovado: "var(--green)", Recusado: "var(--red)" };
 const linhaVazia = () => ({ codigo: "", qtd: "", preco_manual: "" });
-const PADRAO = { markup: 0.54, validade: 7, dias_estoque: 2, vendedores: [], condicoes: ["A combinar"], cabecalho: {} };
+const PADRAO = { markup: 0.54, validade: 7, dias_estoque: 3, vendedores: [], condicoes: ["A combinar"], cabecalho: {} };
+const diasEstoque = (cfg) => Number(cfg.dias_estoque || 3);
+// Os 2 relatórios do PDV que mantêm o estoque em dia (lembrete)
+const RELATORIOS = [["custo", "Relação de Custo dos Itens", "saldo e custo"], ["marcas", "Listagem de Produtos", "produtos novos, unidade e marca"]];
 
 export default function Orcamentos({ ctx }) {
   const pode = ctx.alt("orcamentos");
   const celular = ctx.celular;
-  const [sub, setSub] = useState("novo");
+  const [sub, setSub] = useState(pode && !celular ? "novo" : "consulta");
+  const [ultImp, setUltImp] = useState(null); // { custo: data, marcas: data }
   const [prods, setProds] = useState(null);
   const [clientes, setClientes] = useState(null);
   const [orcs, setOrcs] = useState(null);
@@ -38,6 +42,9 @@ export default function Orcamentos({ ctx }) {
       if (!so || so.includes("clientes")) tarefas.push(todas(() => sb.from("clientes").select("*").order("nome")).then(setClientes));
       if (!so || so.includes("orcs")) tarefas.push(todas(() => sb.from("orcamentos").select("*").order("numero", { ascending: false })).then(setOrcs));
       if (!so || so.includes("cfg")) tarefas.push(sb.from("orcamentos_config").select("*").maybeSingle().then(({ data, error }) => { if (error) throw error; setCfg({ ...PADRAO, ...((data && data.dados) || {}) }); }));
+      if (!so || so.includes("prods")) tarefas.push(sb.from("estoque_importacoes").select("tipo,em").is("desfeita_em", null).in("tipo", ["custo", "marcas"]).order("em", { ascending: false }).limit(200).then(({ data }) => {
+        const u = {}; (data || []).forEach((h) => { if (!u[h.tipo]) u[h.tipo] = h.em; }); setUltImp(u);
+      }));
       await Promise.all(tarefas);
       setErro("");
     } catch (e) { setErro(errMsg(e)); }
@@ -60,7 +67,7 @@ export default function Orcamentos({ ctx }) {
   };
 
   const pronto = prods && clientes && orcs && cfg;
-  const SUBS = [["novo", editando ? `Alterar Nº ${nOrc(editando.o.numero)}` : "Novo orçamento"], ["historico", "Histórico"], ["clientes", "Clientes"], ["painel", "Painel"], ["estoque", "Estoque"], ["ajustes", "Ajustes"]];
+  const SUBS = [["novo", editando ? `Alterar Nº ${nOrc(editando.o.numero)}` : "Novo orçamento"], ["consulta", "🔎 Consultar produto"], ["historico", "Histórico"], ["clientes", "Clientes"], ["painel", "Painel"], ["estoque", "Estoque"], ["ajustes", "Ajustes"]];
 
   if (via) return <ViaCliente via={via} cfg={cfg} cliente={(clientes || []).find((c) => c.id === via.o.cliente_id)} onFechar={() => setVia(null)} />;
 
@@ -74,6 +81,8 @@ export default function Orcamentos({ ctx }) {
       </div>
       {erro && <div className="alerta-lance ruim" role="alert">{erro} <button className="btn ghost sm" onClick={() => carregar()}>Tentar de novo</button></div>}
       {!pronto && !erro && <div className="card empty">Carregando…</div>}
+      {pronto && ultImp && sub !== "estoque" && <LembreteRelatorios ult={ultImp} cfg={cfg} curto onAbrir={() => setSub("estoque")} />}
+      {pronto && sub === "consulta" && <Consulta prods={prods} cfg={cfg} celular={celular} />}
       {pronto && sub === "novo" && pode && (
         <NovoOrcamento key={editando ? editando.o.id : "novo"} ctx={ctx} prods={prods} clientes={clientes} orcs={orcs} cfg={cfg} celular={celular} editando={editando}
           onSalvo={async (r, eraAlteracao) => { await carregar(["orcs"]); if (eraAlteracao) { setEditando(null); setSub("historico"); } return r; }}
@@ -82,7 +91,7 @@ export default function Orcamentos({ ctx }) {
       {pronto && sub === "historico" && <Historico ctx={ctx} pode={pode} orcs={orcs} celular={celular} onMudou={() => carregar(["orcs"])} onVia={abrirVia} onAlterar={alterar} />}
       {pronto && sub === "clientes" && <Clientes ctx={ctx} pode={pode} clientes={clientes} onMudou={() => carregar(["clientes"])} />}
       {pronto && sub === "painel" && <Painel orcs={orcs} cfg={cfg} />}
-      {pronto && sub === "estoque" && <Estoque ctx={ctx} pode={pode} prods={prods} cfg={cfg} onMudou={() => carregar(["prods"])} />}
+      {pronto && sub === "estoque" && <Estoque ctx={ctx} pode={pode} prods={prods} cfg={cfg} ult={ultImp} celular={celular} onMudou={() => carregar(["prods"])} />}
       {pronto && sub === "ajustes" && pode && <AjustesOrc ctx={ctx} cfg={cfg} onMudou={() => carregar(["cfg"])} />}
     </div>
   );
@@ -94,12 +103,169 @@ function avisoEstoque(prods, cfg) {
   for (const p of prods) if (p.saldo_em && (!ult || p.saldo_em > ult)) ult = p.saldo_em;
   if (!ult) return { txt: "Estoque ainda não atualizado pelo PDV", velho: true };
   const dias = Math.floor((Date.now() - new Date(ult).getTime()) / 864e5);
-  return { txt: `Estoque atualizado em ${new Date(ult).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}`, velho: dias > Number(cfg.dias_estoque || 2), dias };
+  return { txt: `Estoque atualizado em ${new Date(ult).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}`, velho: dias >= diasEstoque(cfg), dias };
+}
+
+/* ---------------- Lembrete: enviar os 2 relatórios do PDV ---------------- */
+function LembreteRelatorios({ ult, cfg, curto, onAbrir }) {
+  const lim = diasEstoque(cfg);
+  const st = RELATORIOS.map(([k, nome, para]) => {
+    const em = ult && ult[k];
+    const dias = em ? Math.floor((Date.now() - new Date(em).getTime()) / 864e5) : null;
+    return { k, nome, para, em, dias, velho: dias == null || dias >= lim };
+  });
+  const atrasados = st.filter((s) => s.velho);
+  if (curto && !atrasados.length) return null;
+  const quando = (s) => (s.em ? `enviado em ${new Date(s.em).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}${s.dias > 0 ? ` (há ${s.dias} ${s.dias === 1 ? "dia" : "dias"})` : " (hoje)"}` : "nunca enviado");
+  return (
+    <div className="card stack" style={{ gap: 6, background: atrasados.length ? "#FEF3C7" : "var(--green-soft)", borderColor: atrasados.length ? "#F59E0B" : "var(--green)" }}>
+      <b style={{ color: atrasados.length ? "#92400E" : "var(--green)" }}>{atrasados.length ? "🔔 Lembrete: envie os relatórios do PDV" : "✓ Relatórios do PDV em dia"}</b>
+      {st.map((s) => (
+        <div key={s.k} style={{ fontSize: 14 }}>{s.velho ? "⚠" : "✓"} <b>{s.nome}</b> <span className="hint">({s.para}) · {quando(s)}</span></div>
+      ))}
+      {atrasados.length > 0 && <span className="hint">Envie a cada {lim} dias ou menos, em Orçamentos → Estoque, para o saldo e o custo ficarem certos.</span>}
+      {curto && onAbrir && atrasados.length > 0 && <button className="btn sm" style={{ alignSelf: "flex-start" }} onClick={onAbrir}>Ir para Estoque</button>}
+    </div>
+  );
+}
+
+/* ---------------- Consultar produto (computador e celular) ---------------- */
+function Consulta({ prods, cfg, celular }) {
+  const [q, setQ] = useState("");
+  const mk = Number(cfg.markup || 0);
+  const lista = useMemo(() => {
+    const t = q.trim().toUpperCase();
+    if (t.length < 2) return [];
+    const ps = t.split(/\s+/);
+    // código exato primeiro, depois quem tem todas as palavras
+    const exato = prods.filter((p) => String(p.codigo || "").toUpperCase() === t || String(p.codigo_planilha || "").toUpperCase() === t);
+    const resto = prods.filter((p) => !exato.includes(p) && ps.every((x) => `${p.codigo || ""} ${p.codigo_planilha || ""} ${p.nome} ${p.marca || ""}`.toUpperCase().includes(x)));
+    return [...exato, ...resto].slice(0, 60);
+  }, [q, prods]);
+  const venda = (p) => (Number(p.custo_atual) > 0 ? brl(arred2(p.custo_atual * (1 + mk))) : null);
+  const saldoTag = (p) => {
+    const s = p.saldo == null ? null : Number(p.saldo);
+    if (s == null) return <span className="tag">saldo não informado</span>;
+    if (s <= 0) return <span className="tag" style={{ background: "var(--red-soft)", color: "var(--red)" }}>sem estoque</span>;
+    return <span className="tag" style={{ background: "var(--green-soft)", color: "var(--green)" }}>pronta entrega: {num(s)}</span>;
+  };
+  return (
+    <div className="card stack" style={{ gap: 10 }}>
+      <b>Consultar produto</b>
+      <input className="input" autoFocus={!celular} placeholder="Digite o nome ou o código do produto" value={q} onChange={(e) => setQ(e.target.value)} style={{ fontSize: 16 }} />
+      <FaixaEstoque prods={prods} cfg={cfg} />
+      {q.trim().length >= 2 && !lista.length && <div className="empty">Nenhum produto encontrado.</div>}
+      {q.trim().length < 2 && <span className="hint">Procure pelo nome (ex.: luva latex M) ou pelo código do sistema ou da planilha (ex.: 1234 ou P0123).</span>}
+      {celular ? (
+        <div className="stack" style={{ gap: 8 }}>
+          {lista.map((p) => (
+            <div key={p.id} className="stack" style={{ gap: 4, padding: 10, border: "1px solid var(--line-2)", borderRadius: 10 }}>
+              <b style={{ fontSize: 14 }}>{p.nome}</b>
+              <span className="hint">Cód. {p.codigo || "—"} · {p.codigo_planilha || "—"} · {p.marca || "sem marca"} · {p.unidade || "—"}</span>
+              <div className="row-inline" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                {saldoTag(p)}
+                <b>{venda(p) || <span style={{ color: "var(--red)" }}>sem custo</span>}</b>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : lista.length > 0 && (
+        <div style={{ overflowX: "auto" }}>
+          <table className="itab">
+            <thead><tr><th>Código</th><th>Cód. planilha</th><th>Descrição</th><th>Marca</th><th>Unid.</th><th>Saldo</th><th className="n">Custo</th><th className="n">Venda</th></tr></thead>
+            <tbody>{lista.map((p) => (
+              <tr key={p.id} style={!(Number(p.custo_atual) > 0) ? { background: "#FEF3C7" } : null}>
+                <td>{p.codigo || "—"}</td><td>{p.codigo_planilha || "—"}</td>
+                <td>{p.nome}{(p.chaves || []).includes("MANUAL") ? <span className="hint"> · cadastrado à mão</span> : p.origem === "pdv" && p.importado_em ? <span className="hint"> · cadastrado pela importação {dataBR(String(p.importado_em).slice(0, 10))}</span> : null}</td>
+                <td>{p.marca || "—"}</td><td>{p.unidade || "—"}</td><td>{saldoTag(p)}</td>
+                <td className="n">{Number(p.custo_atual) > 0 ? brl(p.custo_atual) : <b style={{ color: "var(--red)" }}>sem custo</b>}</td>
+                <td className="n">{venda(p) || "—"}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Cadastrar produto à mão (Estoque) ---------------- */
+function CadastroManual({ ctx, prods, cfg, onMudou }) {
+  const vazio = { nome: "", unidade: "", marca: "", codigo: "", custo: "", saldo: "" };
+  const [f, setF] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [feito, setFeito] = useState(null);
+  const nb = (s) => (String(s).trim() === "" ? null : Number(String(s).replace(/\./g, "").replace(",", ".")));
+  const parecidos = useMemo(() => {
+    if (!f) return [];
+    const ps = f.nome.trim().toUpperCase().split(/\s+/).filter((x) => x.length >= 3);
+    if (ps.length < 2) return [];
+    return prods.filter((p) => ps.every((x) => String(p.nome).toUpperCase().includes(x))).slice(0, 6);
+  }, [f && f.nome, prods]);
+  const salvar = async () => {
+    const custo = nb(f.custo), saldo = nb(f.saldo);
+    if (f.nome.trim().length < 3) return ctx.notify("Informe a descrição do produto.");
+    if (custo != null && !(isFinite(custo) && custo >= 0)) return ctx.notify("Custo inválido.");
+    if (saldo != null && !(isFinite(saldo) && saldo >= 0)) return ctx.notify("Saldo inválido.");
+    if (!(custo > 0) && !window.confirm("Produto sem custo não pode ir para o orçamento até ter custo. Cadastrar assim mesmo?")) return;
+    setBusy(true);
+    const { data, error } = await sb.rpc("cadastrar_produto_venda", { p: { nome: f.nome, unidade: f.unidade, marca: f.marca, codigo: f.codigo, custo, saldo } });
+    setBusy(false);
+    if (error) return ctx.notify(errMsg(error));
+    setFeito({ ...data, venda: custo > 0 ? arred2(custo * (1 + Number(cfg.markup || 0))) : null });
+    setF(null); ctx.notify(`Produto cadastrado: ${data.codigo || data.codigo_planilha}`); onMudou();
+  };
+  const campo = (r, k, flex = "1 1 140px", extra = {}) => <label className="stack" style={{ gap: 4, flex, minWidth: 0 }}><span className="hint">{r}</span><input className="input" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...extra} /></label>;
+  return (
+    <div className="card stack" style={{ gap: 10 }}>
+      <div className="row-inline" style={{ gap: 10, flexWrap: "wrap", justifyContent: "space-between" }}>
+        <b>Cadastrar produto à mão</b>
+        {!f && <button className="btn sm" onClick={() => { setF({ ...vazio }); setFeito(null); }}>+ Novo produto</button>}
+      </div>
+      <p className="hint" style={{ margin: 0 }}>Para o produto que ainda não está no PDV. Ele fica gravado com um código planilha (P0000) e pode ir em qualquer orçamento. Quando o produto chegar pelo relatório do PDV com o mesmo código (ou a mesma descrição), o saldo e o custo passam a vir de lá.</p>
+      {feito && <div className="hint" style={{ padding: "6px 10px", borderRadius: 8, background: "var(--green-soft)", color: "var(--green)", fontWeight: 600 }}>✓ {feito.nome} cadastrado com o código <b>{feito.codigo || feito.codigo_planilha}</b>{feito.codigo && feito.codigo_planilha ? ` (planilha ${feito.codigo_planilha})` : ""}{feito.venda ? ` · venda ${brl(feito.venda)}` : " · sem custo"}</div>}
+      {f && (
+        <div className="stack" style={{ gap: 8, padding: 12, border: "1px solid var(--line-2)", borderRadius: 10 }}>
+          <div className="row-inline" style={{ gap: 10, flexWrap: "wrap" }}>
+            {campo("Descrição do produto *", "nome", "3 1 300px")}
+            {campo("Unidade (UN, CX, PCT…)", "unidade", "1 1 110px")}
+            {campo("Marca", "marca", "1 1 160px")}
+          </div>
+          <div className="row-inline" style={{ gap: 10, flexWrap: "wrap" }}>
+            {campo("Código no PDV (se tiver)", "codigo", "1 1 140px")}
+            {campo("Custo unitário (R$)", "custo", "1 1 140px", { inputMode: "decimal" })}
+            {campo("Saldo em estoque", "saldo", "1 1 120px", { inputMode: "decimal" })}
+          </div>
+          {nb(f.custo) > 0 && <span className="hint">Preço de venda: {brl(arred2(nb(f.custo) * (1 + Number(cfg.markup || 0))))} (markup {Math.round(Number(cfg.markup || 0) * 10000) / 100}%)</span>}
+          {parecidos.length > 0 && (
+            <div className="stack" style={{ gap: 2, padding: 8, background: "#FEF3C7", borderRadius: 8, fontSize: 13 }}>
+              <b>Já existe algo parecido. Confira antes de cadastrar:</b>
+              {parecidos.map((p) => <span key={p.id}>{p.codigo || p.codigo_planilha} · {p.nome} <span className="hint">{p.marca || ""}</span></span>)}
+            </div>
+          )}
+          <div className="row-inline" style={{ gap: 8 }}>
+            <button className="btn sm" onClick={salvar} disabled={busy}>{busy ? <span className="spin" /> : null}Cadastrar produto</button>
+            <button className="btn ghost sm" onClick={() => setF(null)} disabled={busy}>Cancelar</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 const FaixaEstoque = ({ prods, cfg }) => {
   const a = avisoEstoque(prods, cfg);
   return <div className="hint" style={{ padding: "6px 10px", borderRadius: 8, background: a.velho ? "#FEF3C7" : "var(--green-soft)", color: a.velho ? "#92400E" : "var(--green)", fontWeight: 600 }}>{a.velho ? "⚠ " : "✓ "}{a.txt}{a.velho && a.dias != null ? ` (há ${a.dias} dias)` : ""}</div>;
 };
+
+/* Saldo do produto contra a quantidade pedida: dá para entregar já? */
+function ProntaEntrega({ prod, qtd }) {
+  const s = prod.saldo == null ? null : Number(prod.saldo);
+  const est = { padding: "2px 8px", borderRadius: 6, fontSize: 12, fontWeight: 700, whiteSpace: "nowrap", display: "inline-block" };
+  if (s == null) return <span style={{ ...est, background: "var(--line)", color: "var(--muted, #555)" }}>saldo não informado</span>;
+  if (s <= 0) return <span style={{ ...est, background: "var(--red-soft)", color: "var(--red)" }}>sem estoque</span>;
+  if (qtd != null && qtd > s) return <span style={{ ...est, background: "#FEF3C7", color: "#92400E" }}>tem {num(s)} · faltam {num(arred2(qtd - s))}</span>;
+  return <span style={{ ...est, background: "var(--green-soft)", color: "var(--green)" }}>✓ pronta entrega ({num(s)})</span>;
+}
 
 /* ---------------- Novo / Alterar orçamento ---------------- */
 function NovoOrcamento({ ctx, prods, clientes, orcs, cfg, celular, editando, onSalvo, onCancelar, onVia }) {
@@ -230,26 +396,25 @@ function NovoOrcamento({ ctx, prods, clientes, orcs, cfg, celular, editando, onS
                   <input className="input" style={{ flex: "1 1 0" }} placeholder="Preço manual" inputMode="decimal" value={l.preco_manual} onChange={(e) => mudar(i, "preco_manual", e.target.value)} />
                   <button type="button" className="btn ghost sm" aria-label="Tirar linha" onClick={() => tirar(i)}>✕</button>
                 </div>
-                {c.prod && <div style={{ fontSize: 13 }}><b>{c.prod.nome}</b> <span className="hint">{c.prod.unidade || ""} · {c.prod.marca || "sem marca"} · saldo {c.prod.saldo == null ? "—" : num(c.prod.saldo)}</span></div>}
+                {c.prod && <div style={{ fontSize: 13 }}><b>{c.prod.nome}</b> <span className="hint">{c.prod.unidade || ""} · {c.prod.marca || "sem marca"}</span> <ProntaEntrega prod={c.prod} qtd={c.qtd} /></div>}
                 {l.antiga && !l.codigo && <div className="hint">Item antigo: {l.antiga} (informe o código)</div>}
                 {!c.vazia && (c.erro ? <div style={{ color: "var(--red)", fontSize: 13 }}>{c.erro}</div> : <div className="row-inline" style={{ justifyContent: "space-between" }}><span>{brl(c.unit)} × {num(c.qtd)}</span><b>{brl(c.total)}</b></div>)}
-                {c.aviso && <div style={{ color: "var(--amber)", fontSize: 13 }}>⚠ {c.aviso}</div>}
               </div>
             ); })}
           </div>
         ) : (
           <div style={{ overflowX: "auto" }}>
             <table className="itab">
-              <thead><tr><th>#</th><th style={{ width: 100 }}>Código</th><th>Descrição</th><th>Marca</th><th>Unid.</th><th className="n">Saldo</th><th style={{ width: 90 }}>Qtd</th><th style={{ width: 110 }}>Preço manual</th><th className="n">Unitário</th><th className="n">Total</th><th /></tr></thead>
+              <thead><tr><th>#</th><th style={{ width: 100 }}>Código</th><th>Descrição</th><th>Marca</th><th>Unid.</th><th>Estoque</th><th style={{ width: 90 }}>Qtd</th><th style={{ width: 110 }}>Preço manual</th><th className="n">Unitário</th><th className="n">Total</th><th /></tr></thead>
               <tbody>
                 {linhas.map((l, i) => { const c = calc[i]; return (
                   <tr key={i} style={c.erro ? { background: "var(--red-soft)" } : null}>
                     <td className="hint">{i + 1}</td>
                     <td><input className="input" style={{ width: 90 }} value={l.codigo} onChange={(e) => mudar(i, "codigo", e.target.value)} aria-label={`Código linha ${i + 1}`} /></td>
-                    <td style={{ minWidth: 220 }}>{c.prod ? c.prod.nome : l.antiga && !l.codigo ? <span className="hint">Item antigo: {l.antiga} (informe o código)</span> : ""}{c.erro && <div style={{ color: "var(--red)", fontSize: 12 }}>{c.erro}</div>}{c.aviso && <div style={{ color: "var(--amber)", fontSize: 12 }}>⚠ {c.aviso}</div>}</td>
+                    <td style={{ minWidth: 220 }}>{c.prod ? c.prod.nome : l.antiga && !l.codigo ? <span className="hint">Item antigo: {l.antiga} (informe o código)</span> : ""}{c.erro && <div style={{ color: "var(--red)", fontSize: 12 }}>{c.erro}</div>}</td>
                     <td>{c.prod ? c.prod.marca || "—" : ""}</td>
                     <td>{c.prod ? c.prod.unidade || "—" : ""}</td>
-                    <td className="n">{c.prod ? (c.prod.saldo == null ? "—" : num(c.prod.saldo)) : ""}</td>
+                    <td>{c.prod ? <ProntaEntrega prod={c.prod} qtd={c.qtd} /> : ""}</td>
                     <td><input className="input" style={{ width: 80 }} inputMode="decimal" value={l.qtd} onChange={(e) => mudar(i, "qtd", e.target.value)} aria-label={`Quantidade linha ${i + 1}`} /></td>
                     <td><input className="input" style={{ width: 100 }} inputMode="decimal" value={l.preco_manual} onChange={(e) => mudar(i, "preco_manual", e.target.value)} aria-label={`Preço manual linha ${i + 1}`} /></td>
                     <td className="n">{c.unit != null ? brl(c.unit) : ""}</td>
@@ -262,7 +427,7 @@ function NovoOrcamento({ ctx, prods, clientes, orcs, cfg, celular, editando, onS
           </div>
         )}
         <div className="row-inline" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
-          <span className="hint">{validas.length} {validas.length === 1 ? "item" : "itens"} · o código aceita o do sistema ou o da planilha (P0000)</span>
+          <span className="hint">{validas.length} {validas.length === 1 ? "item" : "itens"}{validas.length ? ` · ${validas.filter((c) => c.prod.saldo != null && c.qtd <= Number(c.prod.saldo)).length} com pronta entrega` : ""} · o código aceita o do sistema ou o da planilha (P0000)</span>
           <b style={{ fontSize: 20 }}>Total {brl(total)}</b>
         </div>
         {parcelas(condicao, total, dataEmissao).length > 1 && <div className="hint">Parcelas: {parcelas(condicao, total, dataEmissao).map((p) => `${dataBR(p.data)} – ${brl(p.valor)}`).join("  |  ")}</div>}
@@ -408,14 +573,13 @@ function Painel({ orcs, cfg }) {
 }
 
 /* ---------------- Estoque (importar PDF/Excel/CSV do PDV) ---------------- */
-function Estoque({ ctx, pode, prods, cfg, onMudou }) {
+function Estoque({ ctx, pode, prods, cfg, ult, celular, onMudou }) {
   const [lido, setLido] = useState(null); // { arquivo, ...leitura, plano }
   const [ausentes, setAusentes] = useState("manter");
   const [busy, setBusy] = useState("");
   const [erro, setErro] = useState("");
   const [resumo, setResumo] = useState(null);
   const [hist, setHist] = useState([]);
-  const [q, setQ] = useState("");
   const inp = useRef(null);
 
   const carregarHist = async () => {
@@ -493,16 +657,11 @@ function Estoque({ ctx, pode, prods, cfg, onMudou }) {
   };
 
   const semCusto = prods.filter((p) => !(Number(p.custo_atual) > 0));
-  const lista = useMemo(() => {
-    const t = q.trim().toUpperCase();
-    if (t.length < 2) return [];
-    const ps = t.split(/\s+/);
-    return prods.filter((p) => ps.every((x) => `${p.codigo || ""} ${p.codigo_planilha || ""} ${p.nome} ${p.marca || ""}`.toUpperCase().includes(x))).slice(0, 60);
-  }, [q, prods]);
   const ultimoAtivo = hist.find((h) => !h.desfeita_em);
 
   return (
     <div className="stack">
+      {ult && <LembreteRelatorios ult={ult} cfg={cfg} />}
       <div className="card stack" style={{ gap: 10 }}>
         <div className="row-inline" style={{ gap: 10, flexWrap: "wrap", justifyContent: "space-between" }}><b>Atualizar estoque</b><FaixaEstoque prods={prods} cfg={cfg} /></div>
         <p className="hint" style={{ margin: 0 }}>Envie o relatório do PDV: PDF “Relação de Custo dos Itens” (saldo e custo), PDF “Listagem de Produtos” (unidade, marca e grupo), ou Excel/CSV com cabeçalho. A planilha antiga de orçamentos (.xlsm) também serve para a carga inicial. Produto que não existe é cadastrado na hora com o próximo código planilha.</p>
@@ -537,26 +696,10 @@ function Estoque({ ctx, pode, prods, cfg, onMudou }) {
 
       {resumo && <ResumoImportacao r={resumo} onJuntar={pode ? juntar : null} />}
 
-      <div className="card stack" style={{ gap: 8 }}>
-        <b>Consultar produto</b>
-        <input className="input" placeholder="Código, código planilha, nome ou marca" value={q} onChange={(e) => setQ(e.target.value)} />
-        <span className="hint">{prods.length} produtos de venda · {semCusto.length} sem custo (bloqueiam o orçamento)</span>
-        {lista.length > 0 && (
-          <div style={{ overflowX: "auto" }}>
-            <table className="itab">
-              <thead><tr><th>Código</th><th>Cód. planilha</th><th>Descrição</th><th>Marca</th><th>Unid.</th><th className="n">Saldo</th><th className="n">Custo</th><th className="n">Venda</th></tr></thead>
-              <tbody>{lista.map((p) => (
-                <tr key={p.id} style={!(Number(p.custo_atual) > 0) ? { background: "#FEF3C7" } : null}>
-                  <td>{p.codigo || "—"}</td><td>{p.codigo_planilha || "—"}</td><td>{p.nome}{p.origem === "pdv" && p.importado_em ? <span className="hint"> · cadastrado pela importação {dataBR(String(p.importado_em).slice(0, 10))}</span> : null}</td>
-                  <td>{p.marca || "—"}</td><td>{p.unidade || "—"}</td><td className="n">{p.saldo == null ? "—" : num(p.saldo)}</td>
-                  <td className="n">{Number(p.custo_atual) > 0 ? brl(p.custo_atual) : <b style={{ color: "var(--red)" }}>sem custo</b>}</td>
-                  <td className="n">{Number(p.custo_atual) > 0 ? brl(arred2(p.custo_atual * (1 + Number(cfg.markup || 0)))) : "—"}</td>
-                </tr>
-              ))}</tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      {pode && <CadastroManual ctx={ctx} prods={prods} cfg={cfg} onMudou={onMudou} />}
+
+      <span className="hint">{prods.length} produtos de venda · {semCusto.length} sem custo (bloqueiam o orçamento)</span>
+      <Consulta prods={prods} cfg={cfg} celular={celular} />
 
       <div className="card stack" style={{ gap: 8 }}>
         <b>Histórico de importações</b>
@@ -614,7 +757,7 @@ function ResumoImportacao({ r, onJuntar }) {
 function AjustesOrc({ ctx, cfg, onMudou }) {
   const [f, setF] = useState(() => ({
     markup: String(Math.round(Number(cfg.markup || 0) * 10000) / 100).replace(".", ","),
-    validade: String(cfg.validade || 7), dias_estoque: String(cfg.dias_estoque || 2),
+    validade: String(cfg.validade || 7), dias_estoque: String(cfg.dias_estoque || 3),
     vendedores: (cfg.vendedores || []).map((v) => ({ nome: v.nome, comissao: v.comissao == null ? "" : String(Math.round(v.comissao * 10000) / 100).replace(".", ",") })),
     condicoes: (cfg.condicoes || []).join("\n"),
     cab: { nome: "", cnpj: "", telefone: "", email: "", logo: "", ...(cfg.cabecalho || {}) },
@@ -626,7 +769,7 @@ function AjustesOrc({ ctx, cfg, onMudou }) {
     if (!(mk >= 0 && mk < 1000)) return ctx.notify("Markup inválido.");
     const vend = f.vendedores.filter((v) => v.nome.trim()).map((v) => ({ nome: v.nome.trim(), comissao: v.comissao === "" ? null : nb(v.comissao) / 100 }));
     if (vend.some((v) => v.comissao != null && !(v.comissao >= 0 && v.comissao < 1))) return ctx.notify("Comissão inválida.");
-    const dados = { ...cfg, markup: Math.round(mk * 100) / 10000, validade: Number(f.validade) || 7, dias_estoque: Number(f.dias_estoque) || 2, vendedores: vend,
+    const dados = { ...cfg, markup: Math.round(mk * 100) / 10000, validade: Number(f.validade) || 7, dias_estoque: Number(f.dias_estoque) || 3, vendedores: vend,
       condicoes: f.condicoes.split("\n").map((x) => x.trim()).filter(Boolean), cabecalho: f.cab };
     setBusy(true);
     const { data: u } = await sb.auth.getUser();
@@ -749,4 +892,4 @@ function ViaCliente({ via, cfg, cliente, onFechar }) {
     </div>
   );
 }
-export { NovoOrcamento, Historico, Clientes, Painel, Estoque, AjustesOrc, ViaCliente, ResumoImportacao };
+export { NovoOrcamento, Historico, Clientes, Painel, Estoque, AjustesOrc, ViaCliente, ResumoImportacao, Consulta, CadastroManual, LembreteRelatorios, ProntaEntrega };
