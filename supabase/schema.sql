@@ -2283,3 +2283,29 @@ begin
   return jsonb_build_object('relatorio', rid, 'novas', n_novas, 'atualizadas', n_atual, 'sairam', n_saiu);
 end $$;
 grant execute on function public.importar_compras(jsonb, jsonb) to authenticated;
+
+-- =====================================================================
+-- Último preço praticado (02/12/2026, pedido do dono): o PDF "Relação de Custo dos Itens" (Orçamentos → Estoque)
+-- traz custo médio e custo da ÚLTIMA COMPRA. O cadastro só guardava o médio (custo_atual). Agora guarda também
+-- a última compra de TODOS os itens do relatório (mesmo os que não mudaram), e a aba Compras usa esse preço
+-- como base nas linhas do relatório de pendentes (convertido para a UN pedida).
+-- =====================================================================
+alter table public.produtos add column if not exists custo_ultima numeric;
+alter table public.produtos add column if not exists custo_ultima_em timestamptz;
+
+create or replace function public.gravar_ultimas_compras(itens jsonb)
+returns integer language plpgsql security definer set search_path = public as $$
+declare c uuid := public.minha_conta(); k integer;
+begin
+  if c is null or not (public.pode_alterar('orcamentos') or public.pode_alterar('demandas')) then
+    raise exception 'Seu perfil não pode gravar custos.';
+  end if;
+  update produtos p set custo_ultima = (x->>'valor')::numeric, custo_ultima_em = now()
+  from jsonb_array_elements(coalesce(itens, '[]'::jsonb)) x
+  where p.conta_id = c and p.origem in ('pdv', 'planilha') and p.codigo = x->>'codigo'
+    and nullif(x->>'valor', '')::numeric > 0;
+  get diagnostics k = row_count;
+  return k;
+end $$;
+revoke execute on function public.gravar_ultimas_compras(jsonb) from public, anon;
+grant execute on function public.gravar_ultimas_compras(jsonb) to authenticated;

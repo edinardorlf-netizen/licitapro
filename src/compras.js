@@ -185,16 +185,18 @@ export function comprasDoItem(hist, x) {
 }
 
 // ---------------------------------------------------------------------
-// Custo do cadastro (pedido do dono, 02/12/2026): o custo do estoque (relatório de custos do PDV / planilha)
-// é por unidade. A linha pede numa UN com fator nas "Unidades do Item" (ex.: CX1 - 100): custo × fator.
+// Custo do cadastro (pedido do dono, 02/12/2026): base = custo da ÚLTIMA COMPRA do PDF "Relação de Custo dos Itens"
+// enviado em Orçamentos → Estoque (produtos.custo_ultima); sem ele, o custo médio (custo_atual). É por unidade. A linha pede numa UN com fator nas "Unidades do Item" (ex.: CX1 - 100): custo × fator.
 // UN fora da lista: não converte (pode estar errado) e não preenche.
 // Trava: convertido e acima de 2× o valor de venda = o cadastro deve estar por embalagem → "suspeito" (não preenche).
 // ---------------------------------------------------------------------
 const fmt4 = (v) => Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 /** { custo, origem } ou null (sem custo no cadastro ou unidade que não dá para converter) */
 export function custoDoCadastro(prod, linha, unidadesDoItem) {
-  const c = n(prod?.custo_atual);
+  const ult = n(prod?.custo_ultima) > 0;
+  const c = ult ? n(prod.custo_ultima) : n(prod?.custo_atual);
   if (!(c > 0)) return null;
+  const rot = ult ? "última compra" : "custo médio";
   const und = String(linha.und || "").toUpperCase().trim();
   const uni = unidadesDoItem(linha.unidades_item);
   const temLista = Object.keys(uni).length > 0;
@@ -205,5 +207,5 @@ export function custoDoCadastro(prod, linha, unidadesDoItem) {
   }
   const custo = Math.round(c * fator * 10000) / 10000;
   const suspeito = fator !== 1 && n(linha.venda) > 0 && custo > 2 * n(linha.venda);
-  return { suspeito, custo, fator, origem: fator !== 1 ? `cadastro R$ ${fmt4(c)} × ${fmt4(fator)} (${und})` : `cadastro R$ ${fmt4(c)}${und ? ` (${und})` : ""}` };
+  return { suspeito, custo, fator, origem: fator !== 1 ? `${rot} R$ ${fmt4(c)} × ${fmt4(fator)} (${und})` : `${rot} R$ ${fmt4(c)}${und ? ` (${und})` : ""}` };
 }

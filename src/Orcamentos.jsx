@@ -627,6 +627,15 @@ function Estoque({ ctx, pode, prods, cfg, ult, celular, onMudou }) {
     } });
     setBusy("");
     if (error) return setErro(`${errMsg(error)} — nada foi gravado.`);
+    // "Relação de Custo dos Itens": guarda o custo da ÚLTIMA COMPRA de todos os itens (base de preço da aba Compras)
+    if (lido.tipo === "custo") {
+      const ult = lido.linhas.filter((l) => l.codigo && l.custo_ultima > 0).map((l) => ({ codigo: String(l.codigo), valor: l.custo_ultima }));
+      if (ult.length) {
+        const r = await sb.rpc("gravar_ultimas_compras", { itens: ult });
+        if (r.error) ctx.notify(`Estoque importado, mas o preço da última compra não foi gravado: ${errMsg(r.error)}`);
+        else data.ultimas = r.data;
+      }
+    }
     // liga cada possível duplicado ao produto criado
     const criados = data.criados || [];
     const porCod = new Map(criados.map((c) => [c.codigo || c.codigo_planilha || c.nome, c]));
@@ -733,7 +742,7 @@ function ResumoImportacao({ r, onJuntar }) {
       <b>✓ Importação concluída · {r.arquivo}</b>
       <div className="grid3">
         <div className="card kpi"><small>Produtos lidos</small><b className="num">{r.lidas}</b></div>
-        <div className="card kpi"><small>Saldos que mudaram</small><b className="num">{r.alteradas}</b><small>{r.custos} custo(s) atualizados</small></div>
+        <div className="card kpi"><small>Saldos que mudaram</small><b className="num">{r.alteradas}</b><small>{r.custos} custo(s) atualizados{r.ultimas ? ` · última compra de ${r.ultimas} item(ns)` : ""}</small></div>
         <div className="card kpi"><small>Produtos criados</small><b className="num">{criados.length}</b><small>{semCusto.length} sem custo</small></div>
       </div>
       {bloco("criados", "Produtos criados (com o código planilha de cada um)", criados.length, criados.map((c) => <div key={c.id}><b>{c.codigo_planilha}</b>{c.codigo ? ` · cód. ${c.codigo}` : ""} · {c.nome}{c.sem_custo ? <b style={{ color: "var(--red)" }}> · sem custo</b> : ""}</div>))}
