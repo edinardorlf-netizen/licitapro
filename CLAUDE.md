@@ -141,6 +141,31 @@ Menu na ordem do trabalho. **Feito (fase 1):** Busca (= Radar, sem mudança) →
 
 - **Lances (v58–60, 03/12/2026, pedidos do dono):** o painel Ao vivo e a `licita-robo` carregam **só licitações ainda não disputadas** (sessão hoje ou futura, etapa antes do julgamento; a de hoje fica sempre) e **só os itens "Vamos disputar"** (mais os postos no robô à mão) dos processos do dia — antes o painel pedia os itens de todas as `robo_disputas` (12 mil) e o limite de 1.000 linhas apagava descrição e piso. **Próximas sessões (10 dias)** tem "⚙ Preparar lances": itens "Vamos disputar" com preço, marca e **valor mínimo editável**, e o **intervalo mínimo de lances do edital** (vira `config.difMinima`/`decremento`; cria a `robo_disputas` como 'automático', que só entra no robô no dia da sessão). O robô não lê o intervalo do edital sozinho: conferir em cada processo.
 
+- **Lance real no PCP (03/12/2026, decisão do dono: "arriscar… depois enviar o pedido para a Ecustomize"; robô v8, `licita-robo` v10, app v63):**
+  - **Quem liga:** só o dono (`is_admin()`), em Lances → Ao vivo.
+    - "🔴 Ligar lance real" (digitar LANCE REAL) = RPC `robo_lance_real` (`robo_disputas.modo='lance'`, `lance_por`, `lance_em`).
+    - Depois, item a item, a coluna "Lance real" = RPC `robo_liberar_item` (`robo_itens.lance_liberado`, exige `valor_minimo`).
+    - O trigger `robo_guarda_lance` recusa qualquer outro caminho.
+    - Desligar zera os itens liberados.
+  - **Robô (`main.js` v8):** só envia quando o cérebro decide "lance", `modo='lance'` e `lance_liberado`; senão registra "daria lance".
+    - Lê a sala logada (`portal.lerSalaLogada`).
+    - Um lance por vez por sala.
+    - Leitura pública com até 10 s e linha da sala com até 10 s.
+    - Respeita o intervalo próprio e o limite de lances.
+    - Grava o evento tipo 'lance' e chama a ação `lance_dado`.
+    - Recusa ou dúvida trava o item e grava erro.
+  - **Sala logada do PCP** (`/4/SessaoPublica/?ttCD_CHAVE=<cod>`, vista em Bocaiúva 107/2026):
+    - **Itens:** cada um é `tr#item<CD>` em `#tabTableSorter`; o nº fica em `td.td70 span`; o status em `[data-status]` ("aberto"/"fechado").
+    - **Campo do lance:** `form.formInsertValue` → `input[name=ttPRECO_UNITARIO]`. A classe `preco0..4` dá as casas decimais; `taxaN` = percentual, que o robô não lança.
+    - **Intervalo:** `span.minBidValue` ("Inter. min.: R$ 0,10"). Ele manda se for maior que o configurado.
+    - **Melhor lance:** `input[name=precoItem]` = melhor lance do item (**não** é o nosso).
+    - **Posição:** o título de `a.stateIMGLink` traz "Sua melhor proposta: R$ x" e "Sua posição atual: Nº" (1º = na frente); os ícones são icoPerdendo e icoEmpatado.
+    - **Abas e páginas:** `.tabDataList a[data-param]` (Abertos = 1); 10 itens por página.
+    - **Envio:** enviar abre a janela `.shadeBlock .infoModalBlock` ("Tem certeza… Lance: R$ x") com `a.confirmLink` e `a.cancelLink`.
+    - **Avisos:** "Seu lance está muito abaixo do anterior" e captcha (`#recaptchaContainer`) = o robô cancela e não envia.
+  - **Teste:** `darLance` foi testado em sala simulada com o jQuery/maskMoney reais do portal. Ainda **não** houve lance real; falta ver a resposta do portal depois do lance aceito. Na próxima sessão PCP, o dono liga e libera os itens.
+- **Datas do PCP (licita v23, 03/12/2026):** a API do PCP manda data/hora de Brasília sem fuso. Agora `brt()` grava sessão, impugnação, esclarecimento e publicação corretamente (antes ficavam 3 h adiantadas, e os lembretes também).
+
 - **Financeiro (v57, 02/12/2026, pedido do dono):** aba **Financeiro** (`src/Financeiro.jsx`, regras em `src/financeiro.js`), só vendas **privadas** (fora das licitações), só **contas a receber**. Área de permissão `financeiro` (Ver/Altera; a Auraxis libera no painel; o admin da conta vê tudo). Tabela `fin_receber` (migração `financeiro_contas_a_receber`; status aberto/pago/cancelado; a mesma linha digitável não entra duas vezes). Sub-abas: **📊 Análises** (a receber, vencido, vence em 7 dias, recebido no mês, inadimplência, prazo médio, pontualidade; barras mês a mês 12 para trás/6 à frente com vendas aprovadas; atraso por faixa; por cliente; aviso de orçamentos aprovados sem conta), **📋 Contas a receber** (filtros, ✅ Recebido com data e valor, cancelar/reabrir, copiar linha digitável; apagar só admin) e **➕ Lançar**: de orçamento aprovado (parcelas pela condição, contando da aprovação), à mão (total ÷ parcelas) ou **PDF do boleto** (`lerBoleto`: valor e vencimento pela linha digitável — fator com a nova base de 22/02/2025 —, banco, nosso número, pagador e CNPJ; cliente achado pelo CNPJ em `clientes`). Quem vê o Financeiro também lê `clientes` e `orcamentos` (regras "ver financeiro").
 
 - **Licitar Digital — API de parceiros (26/11/2026):**
