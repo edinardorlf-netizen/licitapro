@@ -35,6 +35,7 @@ export default function RoboAoVivo({ ctx }) {
   const [pedidos, setPedidos] = useState([]);
   const [novo, setNovo] = useState("");
   const [som, setSom] = useState(true);
+  const [preparar, setPreparar] = useState("");
   const ultimoId = useRef(0);
   const somRef = useRef(som); somRef.current = som;
   const pode = ctx.pode;
@@ -155,7 +156,7 @@ export default function RoboAoVivo({ ctx }) {
   // Próximas sessões (7 dias) do Portal: o que vai entrar no robô no dia e o que ainda falta
   const naLista = new Set(lista.map((d) => d.processo_id));
   const proximas = procs.filter((p) => p.portal === "pcp" && !naLista.has(p.id) && ["analise", "participar", "proposta", "suspenso"].includes(p.etapa)
-    && p.data_sessao && Date.parse(p.data_sessao) > Date.now() - 3600e3 && Date.parse(p.data_sessao) < Date.now() + 7 * 24 * 3600e3)
+    && p.data_sessao && Date.parse(p.data_sessao) > Date.now() - 3600e3 && Date.parse(p.data_sessao) < Date.now() + 10 * 24 * 3600e3)
     .sort((a, b) => String(a.data_sessao).localeCompare(String(b.data_sessao)));
 
   return (
@@ -200,7 +201,7 @@ export default function RoboAoVivo({ ctx }) {
 
       {proximas.length > 0 && (
         <div className="card">
-          <div className="card-h"><h2>Próximas sessões</h2><small>Entram no robô sozinhas no dia, se tiverem itens com preço</small></div>
+          <div className="card-h"><h2>Próximas sessões (10 dias)</h2><small>Prepare antes: valor mínimo de cada item e intervalo de lances do edital. No dia da sessão elas entram sozinhas no robô, se tiverem itens com preço.</small></div>
           <div className="stack" style={{ gap: 6 }}>
             {proximas.map((p) => {
               const r = resumo[p.id];
@@ -213,7 +214,9 @@ export default function RoboAoVivo({ ctx }) {
                     <span className={`tag ${ok ? "ok" : "warn"}`}>{ok ? `✓ ${r.cotados} item(ns) com preço: entra no dia` : "sem itens com preço: não entra"}</span>
                     {ok && semPiso > 0 && <span className="tag warn">{semPiso} sem valor mínimo</span>}
                     <button type="button" className="linkbtn" onClick={() => ctx.abrir(p.id, "proposta")}>abrir proposta</button>
+                    {ok && <button type="button" className="btn sm" onClick={() => setPreparar(preparar === p.id ? "" : p.id)}>{preparar === p.id ? "Fechar" : "⚙ Preparar lances"}</button>}
                   </div>
+                  {preparar === p.id && <div style={{ flexBasis: "100%" }}><Preparar p={p} ctx={ctx} pode={pode} /></div>}
                 </div>
               );
             })}
@@ -319,6 +322,78 @@ export default function RoboAoVivo({ ctx }) {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Preparar lances com antecedência (03/12/2026, pedido do dono): só os itens "Vamos disputar" do processo,
+// com preço, valor mínimo (editável) e o intervalo mínimo de lances do edital. No dia, o robô usa isso.
+// ---------------------------------------------------------------------
+function Preparar({ p, ctx, pode }) {
+  const [its, setIts] = useState(null);
+  const [disp, setDisp] = useState(null);
+  const carregar = async () => {
+    const [a, b] = await Promise.all([
+      sb.from("itens").select("id,numero,descricao,unidade,quantidade,valor_ref,preco_unit,marca,valor_minimo").eq("processo_id", p.id).eq("participar", true).order("numero"),
+      sb.from("robo_disputas").select("*").eq("processo_id", p.id).maybeSingle(),
+    ]);
+    if (a.error) return ctx.notify(a.error.message);
+    setIts(a.data || []); setDisp(b.data || null);
+  };
+  useEffect(() => { carregar(); }, [p.id]);
+  const salvarPiso = async (it, texto) => {
+    const v = parseNum(texto); const novo = v && v > 0 ? v : null;
+    if ((novo ?? null) === (it.valor_minimo != null ? Number(it.valor_minimo) : null)) return;
+    const { error } = await sb.from("itens").update({ valor_minimo: novo, piso_por: ctx.email || null, piso_em: new Date().toISOString() }).eq("id", it.id);
+    if (error) return ctx.notify(error.message);
+    setIts((l) => l.map((x) => (x.id === it.id ? { ...x, valor_minimo: novo } : x)));
+  };
+  // Intervalo mínimo entre lances (edital) → config da disputa; cria a disputa como "automático" para entrar sozinha no dia
+  const salvarIntervalo = async (texto) => {
+    const v = parseNum(texto); if (!(v > 0)) return ctx.notify("Informe o intervalo em reais, ex.: 0,10.");
+    const config = { ...((disp && disp.config) || {}), difMinima: { tipo: "valor", valor: v }, decremento: { tipo: "valor", valor: v } };
+    const r = disp ? await sb.from("robo_disputas").update({ config, atualizado_em: new Date().toISOString() }).eq("processo_id", p.id)
+      : await sb.from("robo_disputas").insert({ processo_id: p.id, ligado: true, criado_por: "automático", config });
+    if (r.error) return ctx.notify(r.error.message);
+    ctx.notify("Intervalo de lances guardado."); carregar();
+  };
+  if (!its) return <div className="hint">Carregando…</div>;
+  const interv = disp?.config?.difMinima?.valor;
+  const sem = its.filter((i) => !(Number(i.valor_minimo) > 0)).length;
+  return (
+    <div className="stack" style={{ gap: 8, marginTop: 6, padding: 10, background: "var(--line-2)", borderRadius: 10 }}>
+      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <span className="hint">Intervalo mínimo de lances do edital (R$):</span>
+        {pode ? <input key={String(interv)} className="input num mini" style={{ width: 90 }} defaultValue={interv != null ? fmtIn(interv) : ""} placeholder="0,01" onBlur={(e) => e.target.value && salvarIntervalo(e.target.value)} aria-label="Intervalo mínimo de lances" />
+          : <b>{interv != null ? brl(interv) : "padrão R$ 0,01"}</b>}
+        {interv == null && <span className="tag warn">confira no edital</span>}
+        {disp && disp.ligado === false && <span className="tag warn">processo tirado do robô: não entra sozinho</span>}
+        <span className="hint">{its.length} item(ns) “Vamos disputar”{sem ? ` · ${sem} sem valor mínimo` : " · todos com valor mínimo"}</span>
+      </div>
+      {!its.length ? <div className="hint">Nenhum item marcado “Vamos disputar”.</div> : (
+        <div style={{ overflowX: "auto" }}>
+          <table className="itab compacta">
+            <thead><tr><th>Item</th><th>Descrição</th><th className="n">Qtd</th><th className="n">Referência</th><th className="n">Nosso preço</th><th>Marca</th><th className="n">Valor mínimo</th></tr></thead>
+            <tbody>{its.map((i) => {
+              const alerta = i.valor_minimo != null && i.preco_unit != null && Number(i.valor_minimo) >= Number(i.preco_unit);
+              return (
+                <tr key={i.id}>
+                  <td>{i.numero}</td><td style={{ minWidth: 220 }}>{i.descricao}</td><td className="n">{i.quantidade} {i.unidade}</td>
+                  <td className="n">{i.valor_ref != null ? brl(i.valor_ref) : "—"}</td>
+                  <td className="n">{i.preco_unit != null ? brl(i.preco_unit) : <span className="err-mini">sem preço</span>}</td>
+                  <td>{i.marca || "—"}</td>
+                  <td className="n">
+                    {pode ? <input key={`${i.id}-${i.valor_minimo}`} className="input num mini" style={{ width: 90 }} defaultValue={i.valor_minimo != null ? fmtIn(i.valor_minimo) : ""} placeholder="sem piso" onBlur={(e) => salvarPiso(i, e.target.value)} aria-label={`Valor mínimo do item ${i.numero}`} />
+                      : i.valor_minimo != null ? brl(i.valor_minimo) : <span className="err-mini">sem mínimo</span>}
+                    {alerta && <div className="hint" style={{ color: "var(--red)" }}>mínimo ≥ preço: sem espaço para lance</div>}
+                  </td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
