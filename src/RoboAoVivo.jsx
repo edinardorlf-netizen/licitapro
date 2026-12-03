@@ -40,29 +40,42 @@ export default function RoboAoVivo({ ctx }) {
   const pode = ctx.pode;
 
   const carregar = useCallback(async () => {
-    const [e, d, ri, pe] = await Promise.all([
+    const [e, d, pe] = await Promise.all([
       sb.from("robo_estado").select("*").eq("id", "pcp").maybeSingle(),
       sb.from("robo_disputas").select("*").order("criado_em"),
-      sb.from("robo_itens").select("*"),
       sb.from("robo_pedidos").select("*").order("criado_em", { ascending: false }).limit(20),
     ]);
     if (e.error) return;
-    setEstado(e.data); setDisputas(d.data || []); setRItens(ri.data || []); setPedidos(pe.data || []);
-    // Só os itens dos processos que aparecem no painel (ligados à mão, ou com sessão hoje / em disputa).
-    // Antes vinham os itens de TODAS as disputas (mais de 12 mil) e o limite de 1.000 linhas cortava os do dia (03/12/2026).
+    setEstado(e.data); setDisputas(d.data || []); setPedidos(pe.data || []);
+    // Só o que é do robô hoje (03/12/2026, pedido do dono): processos ligados à mão ou com sessão hoje / em disputa,
+    // e deles só os itens que vão ser disputados ("Vamos disputar" ou colocados no robô). Nada dos outros processos.
     const lig = (d.data || []).filter((x) => x.ligado);
     let ids = lig.filter((x) => x.criado_por !== "automático").map((x) => x.processo_id);
     const autos = lig.filter((x) => x.criado_por === "automático").map((x) => x.processo_id);
     if (autos.length) {
-      const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+      const diaSP = (v) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(v));
+      const hoje = diaSP(Date.now());
       const { data: ps } = await sb.from("processos").select("id,data_sessao,etapa").in("id", autos);
-      ids = ids.concat((ps || []).filter((p) => p.etapa === "disputa" || (p.data_sessao && new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(p.data_sessao)) === hoje)).map((p) => p.id));
+      ids = ids.concat((ps || []).filter((p) => p.etapa === "disputa" || (p.data_sessao && diaSP(p.data_sessao) === hoje)).map((p) => p.id));
     }
-    if (ids.length) {
+    if (!ids.length) { setRItens([]); setItens([]); }
+    else {
       try {
-        setItens(await todas(() => sb.from("itens").select("id,processo_id,numero,descricao,quantidade,unidade,valor_ref,valor_minimo,piso_sugerido,melhor_lance,participar,preco_unit").in("processo_id", ids).order("processo_id").order("numero")));
-      } catch { /* mantém os itens já carregados */ }
-    } else setItens([]);
+        const CAMPOS = "id,processo_id,numero,descricao,quantidade,unidade,valor_ref,valor_minimo,piso_sugerido,melhor_lance,participar,preco_unit";
+        const [ri, disputar] = await Promise.all([
+          todas(() => sb.from("robo_itens").select("*").in("processo_id", ids).order("processo_id").order("numero")),
+          todas(() => sb.from("itens").select(CAMPOS).in("processo_id", ids).eq("participar", true).order("processo_id").order("numero")),
+        ]);
+        // Itens postos no robô à mão sem "Vamos disputar": busca só esses números
+        const tem = new Set(disputar.map((i) => `${i.processo_id}:${i.numero}`));
+        const extras = [];
+        for (const pid of ids) {
+          const nums = ri.filter((r) => r.processo_id === pid && !tem.has(`${pid}:${r.numero}`)).map((r) => r.numero);
+          if (nums.length) { const { data } = await sb.from("itens").select(CAMPOS).eq("processo_id", pid).in("numero", nums); extras.push(...(data || [])); }
+        }
+        setRItens(ri); setItens([...disputar, ...extras]);
+      } catch { /* mantém o que já estava na tela */ }
+    }
     // Eventos novos desde o último lido
     let q = sb.from("robo_eventos").select("*").order("id", { ascending: false }).limit(300);
     if (ultimoId.current) q = q.gt("id", ultimoId.current);

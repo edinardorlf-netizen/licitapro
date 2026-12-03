@@ -78,8 +78,16 @@ async function pulso(C: string, body: any) {
   const disputas: any[] = [];
   if (ids.length) {
     const { data: procs } = await db.from("processos").select("id,pcp_codigo,pcp_path,portal,orgao,numero,data_sessao,empresa_id,situacao_portal,etapa").eq("conta_id", C).in("id", ids);
-    const { data: itens } = await db.from("itens").select("processo_id,numero,descricao,quantidade,unidade,valor_ref,valor_minimo,participar").in("processo_id", ids);
-    let { data: rItens } = await db.from("robo_itens").select("processo_id,numero,ativo,parado,estrategia,lances_dados").in("processo_id", ids);
+    // Só os itens que vão ser disputados (03/12/2026, pedido do dono): "Vamos disputar" + os postos no robô à mão.
+    const CAMPOS = "processo_id,numero,descricao,quantidade,unidade,valor_ref,valor_minimo,participar";
+    let { data: rItens } = await db.from("robo_itens").select("processo_id,numero,ativo,parado,estrategia,lances_dados").in("processo_id", ids).limit(5000);
+    const { data: disputar } = await db.from("itens").select(CAMPOS).in("processo_id", ids).eq("participar", true).limit(5000);
+    const itens: any[] = [...(disputar || [])];
+    const temI = new Set(itens.map((i: any) => `${i.processo_id}:${i.numero}`));
+    for (const pid of ids) {
+      const nums = (rItens || []).filter((r: any) => r.processo_id === pid && !temI.has(`${pid}:${r.numero}`)).map((r: any) => r.numero);
+      if (nums.length) { const { data } = await db.from("itens").select(CAMPOS).eq("processo_id", pid).in("numero", nums); itens.push(...(data || [])); }
+    }
     // Itens da disputa preenchidos sozinhos: todo item marcado "Vamos disputar" entra no robô.
     const tem = new Set((rItens || []).map((r: any) => `${r.processo_id}:${r.numero}`));
     const faltam = (itens || []).filter((i: any) => i.participar && !tem.has(`${i.processo_id}:${i.numero}`)).map((i: any) => ({ processo_id: i.processo_id, numero: i.numero }));
