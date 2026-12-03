@@ -2,7 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 
 const cfg = (typeof window !== "undefined" && window.LICITAPRO_CONFIG) || {};
 export const sb = cfg.url && cfg.key
-  ? createClient(cfg.url, cfg.key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: "licitapro-auth" } })
+  ? createClient(cfg.url, cfg.key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: typeof window !== "undefined" && window.ARREMATE ? "arremate-auth" : "licitapro-auth" } })
   : null;
 export const appUrl = () => (typeof location !== "undefined" ? `${location.origin}${location.pathname}` : "");
 

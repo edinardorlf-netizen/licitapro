@@ -35,7 +35,7 @@ export const nomePessoa = (equipe, email) => {
 };
 
 async function montarZip(chave, nome) {
-  const base = new URL("robo-lances/", location.href).href;
+  const base = new URL((window.SITE_BASE || "") + "robo-lances/", location.href).href;
   const arquivos = {};
   for (const a of ARQUIVOS) {
     const r = await fetch(base + a, { cache: "no-store" });

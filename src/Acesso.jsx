@@ -21,8 +21,10 @@ export const linkDaConta = (codigo) => `${appUrl()}#entrar/${codigo}`;
 // ---------- empresas lembradas neste navegador ----------
 // O aparelho lembra VÁRIAS empresas (quem tem mais de uma empresa usa o mesmo computador);
 // "licitapro.aparelho" é a escolhida agora (abre na tela de entrada).
-const CHAVE = "licitapro.aparelho";
-const LISTA = "licitapro.empresas";
+// O Arremate é independente do LicitaPro (pedido do dono, 03/12/2026): login e empresas lembradas à parte.
+const ARR = typeof window !== "undefined" && !!window.ARREMATE;
+const CHAVE = ARR ? "arremate.aparelho" : "licitapro.aparelho";
+const LISTA = ARR ? "arremate.empresas" : "licitapro.empresas";
 const avisar = () => window.dispatchEvent(new Event("licitapro-aparelho"));
 export function aparelhoLido() {
   try { return JSON.parse(localStorage.getItem(CHAVE)) || null; } catch (e) { return null; }
@@ -111,7 +113,7 @@ function Marca({ aparelho }) {
         : <span className="brand-mark" style={{ width: 48, height: 48, borderRadius: 14 }}><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><path d="M12 12l6-6" /></svg></span>}
       <h1>{aparelho ? aparelho.nome : ARREMATE ? "Arremate" : "LicitaPro"}</h1>
       <div className="por-marca">{aparelho ? <>{ARREMATE ? "Arremate" : "LicitaPro"} · um sistema <b>Auraxis</b></> : <>um sistema <b>Auraxis</b></>}</div>
-      {ARREMATE && <p>Robô de lances. Entre com o mesmo nome e senha do LicitaPro.</p>}
+      {ARREMATE && <p>Robô de lances automáticos. Entre com o seu nome e a sua senha.</p>}
       {!aparelho && !ARREMATE && <p>Editais, processos e disputas da equipe num lugar só.</p>}
     </div>
   );
@@ -288,7 +290,7 @@ export function TrocarSenha({ nome, conta, onFeito }) {
   return (
     <form className="auth card form" onSubmit={salvar} noValidate style={{ marginInline: 16 }}>
       <b style={{ fontSize: 17 }}>Olá{nome ? `, ${nome.split(" ")[0]}` : ""}!</b>
-      <p className="hint" style={{ margin: 0 }}>Boas-vindas ao LicitaPro{conta && conta.nome ? ` da ${conta.nome}` : ""}. Crie agora a <b>sua senha</b> — só você vai saber. Use pelo menos 6 letras ou números.</p>
+      <p className="hint" style={{ margin: 0 }}>Boas-vindas ao {ARREMATE ? "Arremate" : "LicitaPro"}{conta && conta.nome ? ` da ${conta.nome}` : ""}. Crie agora a <b>sua senha</b> — só você vai saber. Use pelo menos 6 letras ou números.</p>
       <div className="field"><label htmlFor="ts1">Nova senha</label><CampoSenha id="ts1" value={s} onChange={setS} autoComplete="new-password" /></div>
       <div className="field"><label htmlFor="ts2">Repita a senha</label><CampoSenha id="ts2" value={r} onChange={setR} autoComplete="new-password" /></div>
       {err && <p className="err">{err}</p>}
