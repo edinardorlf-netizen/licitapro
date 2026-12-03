@@ -2541,3 +2541,85 @@ drop policy if exists "ver financeiro" on public.clientes;
 create policy "ver financeiro" on public.clientes for select to authenticated using ((select public.is_equipe()) and (select public.tem_perm('financeiro')));
 drop policy if exists "ver financeiro" on public.orcamentos;
 create policy "ver financeiro" on public.orcamentos for select to authenticated using ((select public.is_equipe()) and (select public.tem_perm('financeiro')));
+
+
+-- =====================================================================
+-- Migração robo_lance_real (03/12/2026, autorização do dono no chat):
+-- o robô pode dar lance real no Portal de Compras Públicas, só onde o DONO ligar:
+--   robo_disputas.modo = 'lance' (por processo) + robo_itens.lance_liberado (item a item, com piso).
+-- Só o dono (is_admin) liga, pelas funções robo_lance_real / robo_liberar_item; um gatilho
+-- recusa qualquer outro caminho (insert/update direto pelo app).
+-- =====================================================================
+alter table public.robo_disputas drop constraint if exists robo_disputas_modo_check;
+alter table public.robo_disputas add constraint robo_disputas_modo_check check (modo in ('observar', 'lance'));
+alter table public.robo_disputas add column if not exists lance_por text, add column if not exists lance_em timestamptz;
+alter table public.robo_itens add column if not exists lance_liberado boolean not null default false;
+
+create or replace function public.robo_guarda_lance() returns trigger language plpgsql as $$
+begin
+  if coalesce(current_setting('licitapro.lance_ok', true), '') = 'sim' or current_user in ('service_role', 'postgres', 'supabase_admin') then
+    return new;
+  end if;
+  if tg_table_name = 'robo_disputas' then
+    if new.modo = 'lance' and (tg_op = 'INSERT' or old.modo is distinct from 'lance') then
+      raise exception 'Lance real só pode ser ligado pelo dono da conta, no painel do robô.';
+    end if;
+  else
+    if new.lance_liberado and (tg_op = 'INSERT' or not coalesce(old.lance_liberado, false)) then
+      raise exception 'Lance real do item só pode ser liberado pelo dono da conta, no painel do robô.';
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists robo_guarda_lance on public.robo_disputas;
+create trigger robo_guarda_lance before insert or update on public.robo_disputas for each row execute function public.robo_guarda_lance();
+drop trigger if exists robo_guarda_lance on public.robo_itens;
+create trigger robo_guarda_lance before insert or update on public.robo_itens for each row execute function public.robo_guarda_lance();
+
+-- Liga/desliga o lance real de um processo. Ligar exige digitar LANCE REAL.
+create or replace function public.robo_lance_real(p_processo uuid, p_ligar boolean, p_confirmacao text default '')
+returns text language plpgsql security definer set search_path = public as $$
+declare c uuid; quem text := lower(coalesce(auth.jwt()->>'email', ''));
+begin
+  if not public.is_admin() then raise exception 'Só o dono da conta liga o lance real.'; end if;
+  select conta_id into c from processos where id = p_processo and conta_id = public.minha_conta();
+  if c is null then raise exception 'Processo não encontrado.'; end if;
+  if p_ligar and upper(trim(coalesce(p_confirmacao, ''))) <> 'LANCE REAL' then raise exception 'Para ligar, digite LANCE REAL.'; end if;
+  perform set_config('licitapro.lance_ok', 'sim', true);
+  insert into robo_disputas (processo_id, conta_id, ligado, modo, criado_por, lance_por, lance_em)
+    values (p_processo, c, true, case when p_ligar then 'lance' else 'observar' end, 'manual', quem, now())
+  on conflict (processo_id) do update set modo = excluded.modo, ligado = case when p_ligar then true else robo_disputas.ligado end,
+    lance_por = quem, lance_em = now(), atualizado_em = now();
+  if not p_ligar then update robo_itens set lance_liberado = false where processo_id = p_processo; end if;
+  insert into robo_eventos (conta_id, processo_id, tipo, acao, motivo)
+    values (c, p_processo, 'status', case when p_ligar then 'lance_real' else 'observar' end,
+      case when p_ligar then 'LANCE REAL LIGADO pelo dono (' || quem || '). O robô só lança nos itens liberados, nunca abaixo do valor mínimo.'
+           else 'Lance real desligado (' || quem || '): o robô volta a só observar.' end);
+  return case when p_ligar then 'lance' else 'observar' end;
+end $$;
+
+-- Libera/bloqueia o lance real de um item. Liberar exige valor mínimo.
+create or replace function public.robo_liberar_item(p_processo uuid, p_numero int, p_liberar boolean)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare c uuid; piso numeric; quem text := lower(coalesce(auth.jwt()->>'email', ''));
+begin
+  if not public.is_admin() then raise exception 'Só o dono da conta libera o lance real do item.'; end if;
+  select conta_id into c from processos where id = p_processo and conta_id = public.minha_conta();
+  if c is null then raise exception 'Processo não encontrado.'; end if;
+  if p_liberar then
+    select valor_minimo into piso from itens where processo_id = p_processo and numero = p_numero;
+    if piso is null or piso <= 0 then raise exception 'Item % sem valor mínimo: defina o valor mínimo antes de liberar o lance.', p_numero; end if;
+  end if;
+  perform set_config('licitapro.lance_ok', 'sim', true);
+  insert into robo_itens (processo_id, conta_id, numero, lance_liberado) values (p_processo, c, p_numero, p_liberar)
+  on conflict (processo_id, numero) do update set lance_liberado = excluded.lance_liberado, atualizado_em = now();
+  insert into robo_eventos (conta_id, processo_id, numero, tipo, acao, motivo)
+    values (c, p_processo, p_numero, 'status', case when p_liberar then 'item_liberado' else 'item_bloqueado' end,
+      case when p_liberar then 'Lance real LIBERADO no item ' || p_numero || ' (valor mínimo R$ ' || to_char(piso, 'FM999G999G990D00') || ') por ' || quem || '.'
+           else 'Lance real bloqueado no item ' || p_numero || ' por ' || quem || '.' end);
+  return p_liberar;
+end $$;
+revoke all on function public.robo_lance_real(uuid, boolean, text) from public, anon;
+revoke all on function public.robo_liberar_item(uuid, int, boolean) from public, anon;
+grant execute on function public.robo_lance_real(uuid, boolean, text) to authenticated;
+grant execute on function public.robo_liberar_item(uuid, int, boolean) to authenticated;

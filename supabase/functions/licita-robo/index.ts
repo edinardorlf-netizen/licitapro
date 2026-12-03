@@ -15,8 +15,10 @@
 //   arquivos → arquivos da versão publicada (atualização automática)
 //   captura  → guarda cópia de uma tela do portal para calibrar o leitor
 //   verificar→ o robô viu mudança: a nuvem atualiza o processo na próxima rodada (≤ 2 min)
+//   lance_dado → o robô enviou um lance no portal: soma 1 em robo_itens.lances_dados
 //
-// Fase 1: SÓ OBSERVAR. Nada aqui libera lance real (robo_disputas.modo = 'observar' no banco).
+// Lance real (03/12/2026, autorização do dono): só em processo com robo_disputas.modo = 'lance' e item com
+// robo_itens.lance_liberado — os dois só o dono liga (funções robo_lance_real / robo_liberar_item no banco).
 // =====================================================================
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 
@@ -80,7 +82,7 @@ async function pulso(C: string, body: any) {
     const { data: procs } = await db.from("processos").select("id,pcp_codigo,pcp_path,portal,orgao,numero,data_sessao,empresa_id,situacao_portal,etapa").eq("conta_id", C).in("id", ids);
     // Só os itens que vão ser disputados (03/12/2026, pedido do dono): "Vamos disputar" + os postos no robô à mão.
     const CAMPOS = "processo_id,numero,descricao,quantidade,unidade,valor_ref,valor_minimo,participar";
-    let { data: rItens } = await db.from("robo_itens").select("processo_id,numero,ativo,parado,estrategia,lances_dados").in("processo_id", ids).limit(5000);
+    let { data: rItens } = await db.from("robo_itens").select("processo_id,numero,ativo,parado,estrategia,lances_dados,lance_liberado").in("processo_id", ids).limit(5000);
     const { data: disputar } = await db.from("itens").select(CAMPOS).in("processo_id", ids).eq("participar", true).limit(5000);
     const itens: any[] = [...(disputar || [])];
     const temI = new Set(itens.map((i: any) => `${i.processo_id}:${i.numero}`));
@@ -93,7 +95,7 @@ async function pulso(C: string, body: any) {
     const faltam = (itens || []).filter((i: any) => i.participar && !tem.has(`${i.processo_id}:${i.numero}`)).map((i: any) => ({ processo_id: i.processo_id, numero: i.numero }));
     if (faltam.length) {
       await db.from("robo_itens").upsert(faltam, { onConflict: "processo_id,numero", ignoreDuplicates: true });
-      ({ data: rItens } = await db.from("robo_itens").select("processo_id,numero,ativo,parado,estrategia,lances_dados").in("processo_id", ids));
+      ({ data: rItens } = await db.from("robo_itens").select("processo_id,numero,ativo,parado,estrategia,lances_dados,lance_liberado").in("processo_id", ids));
     }
     const empIds = [...new Set((procs || []).map((p: any) => p.empresa_id).filter(Boolean))];
     const { data: emps } = empIds.length ? await db.from("empresas").select("id,nome,apelidos,cnpj").eq("conta_id", C).in("id", empIds) : { data: [] as any[] };
@@ -115,7 +117,7 @@ async function pulso(C: string, body: any) {
         empresa: { nome: e?.nome || cfgG?.empresa_nome || "", apelidos: e?.apelidos || "", cnpj: e?.cnpj || "" },
         itens: (rItens || []).filter((r: any) => r.processo_id === p.id).map((r: any) => {
           const i: any = porItem.get(`${p.id}:${r.numero}`) || {};
-          return { numero: r.numero, descricao: i.descricao || "", quantidade: i.quantidade, unidade: i.unidade, valor_ref: i.valor_ref, piso: i.valor_minimo != null ? Number(i.valor_minimo) : null, ativo: r.ativo, parado: r.parado, estrategia: r.estrategia, lances_dados: r.lances_dados };
+          return { numero: r.numero, descricao: i.descricao || "", quantidade: i.quantidade, unidade: i.unidade, valor_ref: i.valor_ref, piso: i.valor_minimo != null ? Number(i.valor_minimo) : null, ativo: r.ativo, parado: r.parado, estrategia: r.estrategia, lances_dados: r.lances_dados, lance_liberado: d.modo === "lance" && !!r.lance_liberado };
         }).sort((a: any, b: any) => a.numero - b.numero),
       });
     }
@@ -135,7 +137,7 @@ async function login(C: string, body: any) {
   return { usuario: a.usuario, senha: String(senha) };
 }
 
-const TIPOS = new Set(["decisao", "erro", "aviso", "status", "proposta", "chat"]);
+const TIPOS = new Set(["decisao", "erro", "aviso", "status", "proposta", "chat", "lance"]);
 async function eventos(C: string, body: any) {
   const lista = (Array.isArray(body.lista) ? body.lista : []).slice(0, 200).filter((e: any) => TIPOS.has(e.tipo) && e.motivo).map((e: any) => ({
     conta_id: C,
@@ -173,12 +175,22 @@ async function arquivos() {
   return { arquivos: data || [] };
 }
 
+// Lance enviado no portal: soma em robo_itens.lances_dados (a trava de limite de lances por item usa esse número).
+async function lanceDado(C: string, body: any) {
+  if (!UUID.test(String(body.processo_id || "")) || !Number.isInteger(body.numero)) throw new Error("lance inválido");
+  const { data: r } = await db.from("robo_itens").select("lances_dados").eq("conta_id", C).eq("processo_id", body.processo_id).eq("numero", body.numero).maybeSingle();
+  if (!r) throw new Error("item não está no robô");
+  const n = Number(r.lances_dados || 0) + 1;
+  await db.from("robo_itens").update({ lances_dados: n, atualizado_em: new Date().toISOString() }).eq("conta_id", C).eq("processo_id", body.processo_id).eq("numero", body.numero);
+  return { lances_dados: n };
+}
+
 async function captura(C: string, body: any) {
   const pid = typeof body.processo_id === "string" && UUID.test(body.processo_id) ? body.processo_id : null;
-  // Guarda no máximo 40 cópias por processo
+  // Guarda no máximo 200 cópias por processo (03/12/2026: as da sala com item aberto servem para calibrar o envio do lance)
   if (pid) {
     const { count } = await db.from("robo_capturas").select("id", { count: "exact", head: true }).eq("conta_id", C).eq("processo_id", pid);
-    if ((count || 0) >= 40) return { ok: false, motivo: "limite de cópias" };
+    if ((count || 0) >= 200) return { ok: false, motivo: "limite de cópias" };
   }
   await db.from("robo_capturas").insert({ conta_id: C, processo_id: pid, tipo: String(body.tipo || "tela").slice(0, 40), url: String(body.url || "").slice(0, 500), html: String(body.html || "").slice(0, 1_500_000) });
   return { ok: true };
@@ -203,6 +215,7 @@ Deno.serve(async (req) => {
       case "proposta": return json(await proposta(C, body));
       case "arquivos": return json(await arquivos());
       case "captura": return json(await captura(C, body));
+      case "lance_dado": return json(await lanceDado(C, body));
       case "verificar": return json(await verificar(C, body));
       default: return json({ erro: "ação desconhecida" }, 400);
     }
