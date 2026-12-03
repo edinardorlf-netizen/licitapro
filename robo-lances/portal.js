@@ -192,9 +192,16 @@ export async function lerSalaLogada(page) {
       const st = tr.querySelector("[data-status]");
       const form = tr.querySelector("form.formInsertValue");
       const pi = tr.querySelector("input[name=precoItem]");
+      // Posição (visto em 03/12/2026): a.stateIMGLink no melhor lance, ícone icoPerdendo.png e título
+      // "A melhor proposta é de um concorrente Sua posição atual: …" quando outra empresa está na frente.
+      const pos = tr.querySelector("td[id^='lstLances'] a.stateIMGLink");
+      const posImg = pos ? ((pos.querySelector("img") || {}).getAttribute ? pos.querySelector("img").getAttribute("src") || "" : "") : "";
+      const hf = tr.querySelector("input[name=horaFechamento]");
+      const im = tr.querySelector("span.minBidValue"); // "Inter. min.: R$ 0,10" (no form do lance)
       out.push({
         numero: num, cd: tr.id.replace("item", ""), status: st ? st.getAttribute("data-status") || "" : "", titulo: st ? st.getAttribute("title") || "" : "",
-        melhorTxt: ((tr.querySelector("td[id^='lstLances']") || {}).textContent || "").trim(), temForm: !!form, precoItem: pi ? pi.value : null,
+        melhorTxt: ((tr.querySelector("td[id^='lstLances'] span") || tr.querySelector("td[id^='lstLances']") || {}).textContent || "").trim(), temForm: !!form, precoItem: pi ? pi.value : null,
+        posTitulo: pos ? pos.getAttribute("title") || "" : "", posImg, horaFechamento: hf ? hf.value : null, interMinTxt: im ? im.textContent || "" : "",
         lancesTxt: ((tr.querySelector("td.td150") || {}).textContent || "").replace(/\s+/g, " ").trim(), html: tr.outerHTML.length > 6000 ? "" : tr.outerHTML,
       });
     }
@@ -202,7 +209,20 @@ export async function lerSalaLogada(page) {
     const aba = (document.querySelector(".tabDataList .tabDataMarked a") || {}).textContent || "";
     return { linhas: out, paginas: pag, aba: aba.trim() };
   });
-  for (const l of linhas.linhas) { l.melhor = numeroBR(l.melhorTxt); l.nosso = numeroBR(l.precoItem); }
+  for (const l of linhas.linhas) {
+    // precoItem = melhor lance do item (não é o nosso lance): visto na sala de Bocaiúva em 03/12/2026
+    l.melhor = l.precoItem != null && l.precoItem !== "" && Number.isFinite(Number(l.precoItem)) ? Number(l.precoItem) : numeroBR(l.melhorTxt);
+    l.naoParticipa = /n[aã]o participa/i.test(l.lancesTxt);
+    // "Sua posição atual: 1º" = estamos na frente; 2º, 3º… ou "Desclassificado" = não. Vistos em 03/12/2026:
+    // "A melhor proposta é de um concorrente Sua posição atual: Desclassificado" (icoPerdendo.png) e
+    // "Item empatado Sua posição atual: 2º" (icoEmpatado.png).
+    const t = `${l.posTitulo} ${l.posImg}`;
+    const pm = l.posTitulo.match(/posi[cç][aã]o atual:\s*(\d+)/i);
+    l.posicao = pm ? Number(pm[1]) : null;
+    l.ganhando = l.posicao != null ? l.posicao === 1 : /perdendo|concorrente|desclassific/i.test(t) ? false : /ganhando|vencendo/i.test(t) ? true : null;
+    l.interMin = numeroBR(l.interMinTxt);
+    l.nosso = numeroBR((l.posTitulo.match(/melhor proposta:s*R?$?s*([d.,]+)/i) || [])[1]); // "Sua melhor proposta: R$ 7,98"
+  }
   return linhas;
 }
 
@@ -255,13 +275,21 @@ export async function darLance(page, numero, valor, { piso, difMinima = 0.01 } =
   if (!tr) return { enviado: false, motivo: `Item ${numero} não aparece na sala logada (aba Abertos).` };
   const form = tr.locator("form.formInsertValue").first();
   if (!(await form.count())) return { enviado: false, motivo: `O campo de lance do item ${numero} não está aberto na sala.` };
-  const melhorSala = numeroBR(await tr.locator("td[id^='lstLances']").first().innerText().catch(() => ""));
+  const pi = await tr.locator("input[name=precoItem]").first().inputValue().catch(() => "");
+  const melhorSala = pi !== "" && Number.isFinite(Number(pi)) ? Number(pi) : numeroBR(await tr.locator("td[id^='lstLances'] span").first().innerText().catch(() => ""));
+  const interSala = numeroBR(await tr.locator("span.minBidValue").first().innerText().catch(() => ""));
+  if (interSala != null && interSala > difMinima) difMinima = interSala; // o intervalo mostrado na sala manda
   if (melhorSala != null && v > melhorSala - difMinima + 1e-9) return { enviado: false, motivo: `Trava: ${reais(v)} não cobre o melhor lance da sala (${reais(melhorSala)}) com a diferença mínima (${reais(difMinima)}). Não enviado.` };
   const campo = form.locator("input[name=ttPRECO_UNITARIO]").first();
+  // Casas decimais do campo: classe preco0…preco4 (máscara do portal, jquery.mascaraPreco.js). Taxa/percentual: não.
+  const classe = (await campo.getAttribute("class").catch(() => "")) || "";
+  if (/\btaxa\d/.test(classe)) return { enviado: false, motivo: `O item ${numero} é disputado por taxa/percentual: o robô não lança nesse formato.` };
+  const casas = Number((classe.match(/\bpreco(\d)\b/) || [])[1] ?? 2);
+  if (casas < 2) return { enviado: false, motivo: `O campo de lance do item ${numero} aceita só ${casas} casa(s) decimal(is): o robô não lança nesse formato.` };
   await campo.click({ timeout: 3000 });
   await campo.press("Control+A");
   await campo.press("Backspace");
-  await campo.pressSequentially(String(Math.round(v * 100)), { delay: 25 });
+  await campo.pressSequentially(String(Math.round(v * 10 ** casas)), { delay: 25 });
   const digitado = await campo.evaluate((el) => {
     try { if (window.jQuery && window.jQuery(el).maskMoney) return Number(window.jQuery(el).maskMoney("unmasked")[0]); } catch (_) { /* segue */ }
     return null;
@@ -279,7 +307,8 @@ export async function darLance(page, numero, valor, { piso, difMinima = 0.01 } =
   const txt = (await modal.innerText().catch(() => "")).replace(/\s+/g, " ");
   if (await modal.locator("#recaptchaContainer iframe, iframe[src*='recaptcha']").count()) { await cancelar(); throw new ErroPortal("O portal pediu captcha para confirmar o lance. O robô não contorna: lance cancelado.", "captcha"); }
   if (/muito (abaixo|acima)/i.test(txt)) { await cancelar(); return { enviado: false, motivo: `O portal avisou: "${txt.slice(0, 160)}". O robô não confirma esse aviso: lance cancelado.` }; }
-  if (!/tem certeza/i.test(txt) || !txt.includes(reais(v))) { await cancelar(); return { enviado: false, motivo: `Confirmação diferente do esperado ("${txt.slice(0, 160)}"). Lance cancelado.` }; }
+  const naConfirmacao = numeroBR((txt.match(/Lance:\s*R?\$?\s*([\d.,]+)/i) || [])[1]);
+  if (!/tem certeza/i.test(txt) || naConfirmacao == null || Math.abs(naConfirmacao - v) > 0.001) { await cancelar(); return { enviado: false, motivo: `Confirmação diferente do esperado ("${txt.slice(0, 160)}"). Lance cancelado.` }; }
   await modal.locator("a.confirmLink").first().click({ timeout: 2000 });
   // Resposta do portal (janela com OK)
   let resp = "";

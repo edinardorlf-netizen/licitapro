@@ -237,15 +237,19 @@ function decidirItens(d, s) {
         // Só sabemos se somos o melhor quando o chat confirma o mesmo valor do melhor lance.
         let somosMelhor = null;
         if (a && p.melhor != null && Math.abs(a.valor - p.melhor) < 0.005) somosMelhor = a.nosso;
-        // Sala logada: o nosso último lance (precoItem) igual ao melhor lance da sala = estamos na frente.
+        // Sala logada: o ícone de posição no melhor lance diz se estamos na frente (icoPerdendo = concorrente na frente).
         const ls = linhaSala(s, it.numero);
-        if (ls && ls.melhor != null && ls.nosso != null) somosMelhor = Math.abs(ls.nosso - ls.melhor) < 0.005;
+        if (ls && ls.ganhando != null) somosMelhor = ls.ganhando;
         const estado = {
           numero: it.numero, piso: it.piso, estrategia: it.estrategia, ativo: it.ativo, fase,
-          melhor: p.melhor, somosMelhor: !!somosMelhor, elegivelFechado: false, lanceFechadoDado: false,
+          melhor: ls && ls.melhor != null ? ls.melhor : p.melhor, somosMelhor: !!somosMelhor, elegivelFechado: false, lanceFechadoDado: false,
           lancesDados: Math.max(it.lances_dados || 0, s.lancesLocal.get(Number(it.numero)) || 0), ultimoNossoEm: s.enviadoEm.has(Number(it.numero)) ? s.enviadoEm.get(Number(it.numero)) / 1000 : null, ultimoOutroEm: a?.outroEm ?? null, restante: null,
         };
-        dec = decidir(estado, conf, agora);
+        // O intervalo mínimo mostrado na sala ("Inter. min.: R$ 0,10") manda, se for maior que o configurado.
+        let confIt = conf;
+        const dmConf = conf.difMinima?.tipo === "valor" ? Number(conf.difMinima.valor) || 0 : 0;
+        if (ls && ls.interMin > dmConf) confIt = { ...conf, difMinima: { tipo: "valor", valor: ls.interMin } };
+        dec = decidir(estado, confIt, agora);
         if (somosMelhor === null && p.melhor != null && dec.acao === "lance" && fase !== "fechado") {
           dec = { acao: "esperar", motivo: "Não consegui confirmar quem está com o melhor lance: no modo aberto o chat público não mostra o arrematante (visto em 13/11), só a sala logada. Não cobre às cegas." };
         }
