@@ -1,22 +1,24 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import Simulador from "./Simulador.jsx";
 import RoboAoVivo from "./RoboAoVivo.jsx";
+import { Computadores } from "./Arremate.jsx";
 
-// Aba Robô: "Ao vivo" (robô local acompanhando disputas reais) e o simulador (só no computador).
-function RoboTela({ ctx }) {
-  const [sub, setSub] = useState("vivo");
+// Arremate Auraxis (03/12/2026, pedido do dono): o robô de lances é um app separado (arremate.html), com o mesmo
+// login e o mesmo banco do LicitaPro. Aqui no LicitaPro a aba Lances só leva até ele.
+const ARREMATE = typeof window !== "undefined" && !!window.ARREMATE;
+const linkArremate = () => new URL("arremate.html", location.href).href;
+function LinkArremate() {
   return (
     <div className="stack">
-      {!ctx.celular && (
-        <div className="seg" role="tablist" style={{ alignSelf: "flex-start" }}>
-          <button role="tab" aria-selected={sub === "vivo"} className={sub === "vivo" ? "on" : ""} onClick={() => setSub("vivo")}>Ao vivo</button>
-          <button role="tab" aria-selected={sub === "sim"} className={sub === "sim" ? "on" : ""} onClick={() => setSub("sim")}>Simulador</button>
-        </div>
-      )}
-      {sub === "sim" && !ctx.celular ? <Simulador ctx={ctx} /> : <RoboAoVivo ctx={ctx} />}
+      <div className="top"><div><h1>Lances</h1><p>O robô de lances agora é um app separado: o <b>Arremate Auraxis</b>. Entra com o mesmo nome e senha do LicitaPro.</p></div></div>
+      <div className="card form">
+        <p style={{ margin: 0 }}>No Arremate ficam os lances ao vivo, as próximas sessões (preparar lances e valor mínimo), o simulador e os computadores com o robô. Cada pessoa baixa o robô no computador que quiser (casa, empresa…) e escolhe os processos de que vai participar.</p>
+        <div className="row-inline"><a className="btn" href={linkArremate()} target="_blank" rel="noopener">Abrir o Arremate Auraxis ↗</a></div>
+      </div>
     </div>
   );
 }
+
 import CotacaoPainel from "./CotacaoPainel.jsx";
 import PropostaGrade from "./PropostaGrade.jsx";
 import PropostaWord from "./PropostaWord.jsx";
@@ -321,6 +323,7 @@ const Icon = ({ name, size = 20 }) => {
     trocar: <><path d="M4 8h13l-3-3M20 16H7l3 3" /></>,
     logout: <><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3" /><path d="M10 17l5-5-5-5M15 12H4" /></>,
     search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
+    pc: <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></>,
     bot: <><rect x="4" y="8" width="16" height="11" rx="3" /><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16.5h5" /></>,
     pen: <><path d="M4 20h4L19 9l-4-4L4 16v4Z" /><path d="m14 6 4 4" /></>,
     box: <><path d="M21 8 12 3 3 8v8l9 5 9-5V8Z" /><path d="m3 8 9 5 9-5M12 13v8" /></>,
@@ -360,10 +363,16 @@ const TABS = [
   { id: "financeiro", nome: "Financeiro", icon: "money" },
   { id: "ajustes", nome: "Ajustes", icon: "cog" },
 ];
+const TABS_ARREMATE = [
+  { id: "robo", nome: "Lances ao vivo", curto: "Ao vivo", icon: "bot" },
+  { id: "simulador", nome: "Simulador", icon: "scale", pc: true },
+  { id: "computadores", nome: "Computadores", icon: "pc" },
+];
+const TABS_APP = ARREMATE ? TABS_ARREMATE : TABS;
 // Celular: a barra de baixo mostra só estas (as outras ficam em "Mais")
 const BNAV_FIXAS = ["inicio", "processos", "radar", "orcamentos"];
 // Permissão que libera cada aba (Ajustes sempre aparece: conta e alertas)
-const PERM_ABA = { inicio: "processos", radar: "radar", processos: "processos", proposta: "proposta", contratos: "contratos", demandas: "demandas", catalogo: "catalogo", reequilibrio: "reequilibrio", agenda: "agenda", robo: "robo", orcamentos: "orcamentos", financeiro: "financeiro" };
+const PERM_ABA = { inicio: "processos", radar: "radar", processos: "processos", proposta: "proposta", contratos: "contratos", demandas: "demandas", catalogo: "catalogo", reequilibrio: "reequilibrio", agenda: "agenda", robo: "robo", orcamentos: "orcamentos", financeiro: "financeiro", simulador: "robo", computadores: "robo" };
 
 /* ============================================================
    Sessão
@@ -491,6 +500,7 @@ function lerHash() {
   const h = (typeof location !== "undefined" ? location.hash : "").replace(/^#/, "");
   const m = h.match(/^p=([0-9a-f-]{36})$/i);
   if (m) return { tab: "processos", proc: m[1] };
+  if (ARREMATE) return { tab: TABS_ARREMATE.some((t) => t.id === h) ? h : "robo", proc: null };
   if (TABS.some((t) => t.id === h)) return { tab: h, proc: null };
   return { tab: "inicio", proc: null };
 }
@@ -587,7 +597,7 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   const ir = (t) => { setProcId(null); setTab(t); };
   const totalNV = Object.values(naoVistas).reduce((a, r) => a + Number(r.importantes || 0), 0);
   // celular: só monitoramento (robô, produtos e reequilíbrio ficam no computador)
-  const abas = TABS.filter((t) => (!celular || !t.pc) && (!PERM_ABA[t.id] || perm(PERM_ABA[t.id])));
+  const abas = TABS_APP.filter((t) => (!celular || !t.pc) && (!PERM_ABA[t.id] || perm(PERM_ABA[t.id])));
   // Celular (aprovado pelo dono em 02/12/2026, para todos os perfis): ícone + nome curto.
   // Até 5 seções cabem todas; com mais, ficam 4 atalhos e o resto vai para "Mais".
   const soIcones = false;
@@ -613,7 +623,11 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   else if (tab === "contratos") tela = <Contratos ctx={ctxDe("contratos")} />;
   else if (tab === "demandas") tela = <Demandas ctx={ctxDe("demandas")} />;
   else if (tab === "agenda") tela = <Agenda ctx={ctx} />;
-  else if (tab === "robo") tela = <RoboTela ctx={ctxDe("robo")} />;
+  else if (ARREMATE && tab === "robo") tela = <RoboAoVivo ctx={ctxDe("robo")} />;
+  else if (ARREMATE && tab === "simulador") tela = <Simulador ctx={ctxDe("robo")} />;
+  else if (ARREMATE && tab === "computadores") tela = <Computadores ctx={ctxDe("robo")} />;
+  else if (ARREMATE) tela = <div className="card empty"><b>Sem acesso ao robô</b>Peça à Auraxis para liberar a área Robô.</div>;
+  else if (tab === "robo") tela = <LinkArremate />;
   else if (tab === "orcamentos") tela = <Orcamentos ctx={ctxDe("orcamentos")} />;
   else if (tab === "financeiro") tela = <Financeiro ctx={ctxDe("financeiro")} />;
   else tela = <Ajustes ctx={ctx} />;
@@ -622,8 +636,8 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
     <>
       <aside className="side">
         <div className="brand">
-          {conta && conta.logo ? <img src={conta.logo} alt="" style={{ width: 34, height: 34, objectFit: "contain", borderRadius: 8, background: "#fff" }} /> : <span className="brand-mark"><Icon name="radar" size={18} /></span>}
-          <span className="brand-txt">{conta ? conta.nome : "LicitaPro"}<small>{conta ? "LicitaPro · Auraxis" : "por Auraxis"}</small></span>
+          {conta && conta.logo ? <img src={conta.logo} alt="" style={{ width: 34, height: 34, objectFit: "contain", borderRadius: 8, background: "#fff" }} /> : <span className="brand-mark"><Icon name={ARREMATE ? "bot" : "radar"} size={18} /></span>}
+          <span className="brand-txt">{conta ? conta.nome : ARREMATE ? "Arremate" : "LicitaPro"}<small>{ARREMATE ? "Arremate Auraxis · robô de lances" : conta ? "LicitaPro · Auraxis" : "por Auraxis"}</small></span>
         </div>
         <nav className="nav" aria-label="Seções">
           {abas.map((t) => (

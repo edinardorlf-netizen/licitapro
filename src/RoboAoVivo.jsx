@@ -12,6 +12,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { sb, brl, parseNum, fmtIn } from "./util.js";
 import { todas } from "./dados.js";
 import { ESTRATEGIAS, CONFIG_PADRAO } from "./robo.js";
+import { useComputadores, ligadoAgora, nomePessoa } from "./Arremate.jsx";
 
 const hora = (iso) => (iso ? new Date(iso).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "");
 const dataHora = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
@@ -42,6 +43,7 @@ export default function RoboAoVivo({ ctx }) {
   const ultimoId = useRef(0);
   const somRef = useRef(som); somRef.current = som;
   const pode = ctx.pode;
+  const [comps] = useComputadores();
 
   const carregar = useCallback(async () => {
     const [e, d, pe] = await Promise.all([
@@ -99,17 +101,21 @@ export default function RoboAoVivo({ ctx }) {
     f(); const t = setInterval(f, 30000); return () => clearInterval(t);
   }, []);
 
-  const online = estado?.sinal_em && Date.now() - Date.parse(estado.sinal_em) < 20000 && estado.status !== "desligado";
   const quem = ctx.email || null;
+  // Arremate: cada processo é de uma pessoa (vazio = dono da conta) e roda no computador titular dela
+  const donoConta = (comps || []).find((s) => s.principal)?.pessoa || null;
+  const donoDe = (d) => d.pessoa || donoConta;
+  const titularDe = (pessoa) => (comps || []).find((s) => s.pessoa === pessoa && s.titular && ligadoAgora(s));
+  const compLigados = (comps || []).filter(ligadoAgora);
+  const online = compLigados.length > 0;
+  const escolher = async (pid, pessoa) => { if (erroOu(await sb.rpc("robo_escolher", { p_processo: pid, p_pessoa: pessoa }))) { ctx.notify(pessoa ? `Processo com ${nomePessoa(ctx.equipe, pessoa)}.` : "Processo solto (fica com o dono da conta)."); carregar(); } };
 
   const erroOu = (r) => { if (r.error) ctx.notify(r.error.message); return !r.error; };
   const pararTudo = async () => { if (erroOu(await sb.from("robo_estado").update({ parado_geral: !estado?.parado_geral, atualizado_por: quem }).eq("id", "pcp"))) carregar(); };
   const ligar = async () => {
     if (!novo) return;
-    const ja = disputas.find((d) => d.processo_id === novo);
-    const r = ja ? await sb.from("robo_disputas").update({ ligado: true, atualizado_em: new Date().toISOString() }).eq("processo_id", novo)
-      : await sb.from("robo_disputas").insert({ processo_id: novo, criado_por: quem });
-    if (!erroOu(r)) return;
+    // Quem liga participa: o processo vai para o robô (computador) de quem clicou
+    if (!erroOu(await sb.rpc("robo_escolher", { p_processo: novo, p_pessoa: quem }))) return;
     // Itens "Vamos disputar" entram sozinhos no robô
     const { data: meus } = await sb.from("itens").select("numero").eq("processo_id", novo).eq("participar", true);
     if (meus && meus.length) await sb.from("robo_itens").upsert(meus.map((i) => ({ processo_id: novo, numero: i.numero })), { onConflict: "processo_id,numero", ignoreDuplicates: true });
@@ -203,12 +209,12 @@ export default function RoboAoVivo({ ctx }) {
         <div className="card form">
           <div className="card-h" style={{ marginBottom: 0 }}><h2>Robô</h2></div>
           <div>
-            <b style={{ color: online ? "#15803D" : "#B91C1C" }}>{online ? "● Robô ligado" : "● Robô desligado ou sem sinal"}</b>
-            <div className="hint">
-              {estado?.sinal_em ? `Último sinal ${dataHora(estado.sinal_em)}` : "Nunca conectou"}
-              {estado?.maquina ? ` · ${estado.maquina}` : ""}{estado?.versao ? ` · v${estado.versao}` : ""}{estado?.mensagem ? ` · ${estado.mensagem}` : ""}
-            </div>
-            {!online && <div className="hint">Para ligar: no computador da empresa, dois cliques em INICIAR.bat.</div>}
+            <b style={{ color: online ? "#15803D" : "#B91C1C" }}>{online ? `● ${compLigados.length} computador(es) ligado(s)` : "● Nenhum computador com o robô ligado"}</b>
+            {[...new Set(compLigados.map((s) => s.pessoa))].map((pe) => {
+              const t = titularDe(pe);
+              return <div className="hint" key={pe || "-"}>👤 <b>{nomePessoa(ctx.equipe, pe)}</b>: {t ? <>no portal pelo <b>{t.nome}</b>{t.versao ? ` · v${t.versao}` : ""}{t.mensagem ? ` · ${t.mensagem}` : ""}</> : "trocando de computador…"}</div>;
+            })}
+            {!online && <div className="hint">Para ligar: no computador, dois cliques em LIGAR.bat (ou baixe o robô em Computadores).</div>}
           </div>
           <div className="row-inline">
             <button className={`btn ${estado?.parado_geral ? "" : "danger"}`} onClick={pararTudo}>{estado?.parado_geral ? "▶ Religar robô" : "🛑 Parar robô"}</button>
@@ -250,7 +256,7 @@ export default function RoboAoVivo({ ctx }) {
             <div className="card" style={{ cursor: "pointer" }} onClick={() => setAbertos({ ...abertos, [d.processo_id]: !aberto })}>
               <div className="card-h" style={{ marginBottom: 0, flexWrap: "wrap", gap: 8 }}>
                 <h2 style={{ margin: 0 }}>{aberto ? "▾" : "▸"} {nomeProc(d.processo_id)}</h2>
-                <small>Sessão {dataHora(p?.data_sessao)} · {its.length} item(ns) no robô{semPiso ? ` · ${semPiso} sem valor mínimo` : ""}{d.criado_por === "automático" ? " · entrou sozinho" : ""} · modo: {lr ? <b style={{ color: "#DC2626" }}>🔴 LANCE REAL ({its.filter((r) => r.lance_liberado).length} item(ns) liberado(s))</b> : "só observar"}</small>
+                <small>👤 <b>{nomePessoa(ctx.equipe, donoDe(d))}</b>{titularDe(donoDe(d)) ? ` (${titularDe(donoDe(d)).nome})` : " (sem computador ligado)"} · Sessão {dataHora(p?.data_sessao)} · {its.length} item(ns) no robô{semPiso ? ` · ${semPiso} sem valor mínimo` : ""}{d.criado_por === "automático" ? " · entrou sozinho" : ""} · modo: {lr ? <b style={{ color: "#DC2626" }}>🔴 LANCE REAL ({its.filter((r) => r.lance_liberado).length} item(ns) liberado(s))</b> : "só observar"}</small>
               </div>
             </div>
             {aberto && <>
@@ -286,6 +292,15 @@ export default function RoboAoVivo({ ctx }) {
                       ? <button className="btn" onClick={() => lanceReal(d, false)}>⚪ Desligar lance real</button>
                       : <button className="btn danger" onClick={() => lanceReal(d, true)}>🔴 Ligar lance real</button>)}
                   </div>
+                  {pode && !ctx.celular && <div className="row-inline" style={{ flexWrap: "wrap" }}>
+                    <span className="hint">Quem participa: <b>{nomePessoa(ctx.equipe, donoDe(d))}</b></span>
+                    {donoDe(d) !== quem && (!d.pessoa || ctx.admin) && <button className="btn" onClick={() => escolher(d.processo_id, quem)}>🙋 Eu participo</button>}
+                    {d.pessoa && (d.pessoa === quem || ctx.admin) && <button className="btn ghost" onClick={() => escolher(d.processo_id, null)}>Soltar</button>}
+                    {ctx.admin && <select className="input mini" style={{ width: 150 }} value="" onChange={(e) => e.target.value && escolher(d.processo_id, e.target.value)} aria-label="Passar o processo para outra pessoa">
+                      <option value="">Passar para…</option>
+                      {(ctx.equipe || []).filter((x) => x.email !== donoDe(d)).map((x) => <option key={x.email} value={x.email}>{x.nome}</option>)}
+                    </select>}
+                  </div>}
                   {pode && !ctx.celular && <div className="row-inline" style={{ flexWrap: "wrap" }}>
                     <button className="btn ghost" onClick={() => preencher(d.processo_id)}>📝 Preencher proposta no portal</button>
                     <button className="btn ghost" onClick={() => todosItens(d.processo_id)}>＋ Incluir todos os itens</button>

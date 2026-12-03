@@ -3,15 +3,18 @@ chcp 65001 >nul
 setlocal
 set DESTINO=C:\LicitaPro\robo-lances
 echo ============================================================
-echo  Robo de lances do LicitaPro - instalacao
+echo  Arremate Auraxis - robo de lances - instalacao
 echo ============================================================
-if not exist "%~dp0config.env" (echo FALTA o arquivo config.env com a chave do robo. & pause & exit /b 1)
+if not exist "%~dp0config.env" if not exist "%~dp0config-novo.env" (echo FALTA o arquivo config.env com a chave do robo. Baixe de novo no Arremate. & pause & exit /b 1)
 
 rem --- 0) Fica sempre em C:\LicitaPro\robo-lances (copia para la se foi extraido em outro lugar)
 if /i not "%~dp0"=="%DESTINO%\" (
   echo Copiando para %DESTINO% ...
-  robocopy "%~dp0." "%DESTINO%" /E /NFL /NDL /NJH /NJS /NP /XD perfil logs node_modules >nul
+  robocopy "%~dp0." "%DESTINO%" /E /NFL /NDL /NJH /NJS /NP /XD perfil logs node_modules /XF config.env config-novo.env >nul
   if errorlevel 8 (echo Nao consegui copiar para %DESTINO%. & pause & exit /b 1)
+  rem A chave baixada no Arremate nao apaga a de quem ja usa este computador: entra junto (juntar-config.js)
+  if exist "%~dp0config-novo.env" copy /y "%~dp0config-novo.env" "%DESTINO%\config-novo.env" >nul
+  if exist "%~dp0config.env" if not exist "%DESTINO%\config.env" copy /y "%~dp0config.env" "%DESTINO%\config.env" >nul
   call "%DESTINO%\INSTALAR.bat"
   exit /b
 )
@@ -33,6 +36,11 @@ echo.
 echo 2/5 Instalando o que o robo precisa...
 call npm install --omit=dev --no-audit --no-fund
 if errorlevel 1 (echo A instalacao falhou. & pause & exit /b 1)
+if exist config-novo.env (
+  if exist robo.pid call PARAR.bat >nul 2>nul
+  node juntar-config.js
+  if errorlevel 1 (pause & exit /b 1)
+)
 echo.
 echo 3/5 Ligar sozinho quando o Windows entrar...
 set INICIO=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\LicitaPro-robo-lances.vbs
@@ -54,8 +62,7 @@ ping -n 8 127.0.0.1 >nul
 echo.
 echo ============================================================
 echo  Pronto. O robo esta rodando em segundo plano.
-echo  Acompanhe no LicitaPro: aba Robo ^> Ao vivo ("Robo ligado").
-echo  Se aparecer erro de chave: falta rodar o cadastrar-chave.sql no Supabase.
+echo  Acompanhe no Arremate Auraxis (computadores e lances ao vivo).
 echo  Registro do dia: VER-LOG.bat
 echo ============================================================
 pause

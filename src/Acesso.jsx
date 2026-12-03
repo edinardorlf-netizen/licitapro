@@ -102,15 +102,17 @@ export function CampoSenha({ id, value, onChange, autoComplete }) {
   );
 }
 
+const ARREMATE = typeof window !== "undefined" && !!window.ARREMATE;
 function Marca({ aparelho }) {
   return (
     <div className="auth-hero">
       {aparelho && aparelho.logo
         ? <img src={aparelho.logo} alt="" style={{ maxWidth: 160, maxHeight: 72, objectFit: "contain" }} />
         : <span className="brand-mark" style={{ width: 48, height: 48, borderRadius: 14 }}><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><path d="M12 12l6-6" /></svg></span>}
-      <h1>{aparelho ? aparelho.nome : "LicitaPro"}</h1>
-      <div className="por-marca">{aparelho ? <>LicitaPro · um sistema <b>Auraxis</b></> : <>um sistema <b>Auraxis</b></>}</div>
-      {!aparelho && <p>Editais, processos e disputas da equipe num lugar só.</p>}
+      <h1>{aparelho ? aparelho.nome : ARREMATE ? "Arremate" : "LicitaPro"}</h1>
+      <div className="por-marca">{aparelho ? <>{ARREMATE ? "Arremate" : "LicitaPro"} · um sistema <b>Auraxis</b></> : <>um sistema <b>Auraxis</b></>}</div>
+      {ARREMATE && <p>Robô de lances. Entre com o mesmo nome e senha do LicitaPro.</p>}
+      {!aparelho && !ARREMATE && <p>Editais, processos e disputas da equipe num lugar só.</p>}
     </div>
   );
 }
