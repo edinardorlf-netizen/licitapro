@@ -12,7 +12,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { sb, brl, parseNum, fmtIn } from "./util.js";
 import { todas } from "./dados.js";
 import { ESTRATEGIAS, CONFIG_PADRAO } from "./robo.js";
-import { useComputadores, ligadoAgora, nomePessoa, computadorLocal } from "./Arremate.jsx";
+import { useComputadores, ligadoAgora, nomePessoa } from "./Arremate.jsx";
 
 const hora = (iso) => (iso ? new Date(iso).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "");
 const dataHora = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
@@ -102,18 +102,18 @@ export default function RoboAoVivo({ ctx }) {
   }, []);
 
   const quem = ctx.email || null;
-  // Arremate: quem participa do processo (robo_disputas.pessoa) entra na sala pelo computador titular dele/dela.
-  // Sem ninguém participando, o robô só acompanha os dados públicos (sem login).
+  // Arremate (pedido do dono, 03/12/2026): tudo se prepara sem o robô; no dia, "⚡ Ligar lances automáticos" no processo
+  // põe o processo no nome de quem clicou. O robô dessa pessoa entra na sala pelo computador em que ela LIGOU o robô
+  // por último (atalho "Arremate - LIGAR robo"). Sem lances automáticos ligados, o robô não entra na sala (só acompanha).
   const donoDe = (d) => d.pessoa || null;
   const meusComps = (comps || []).filter((s) => s.pessoa === quem);
-  const [compEscolhido, setCompEscolhido] = useState("");
-  const compPadrao = () => { const l = computadorLocal(); return compEscolhido || (meusComps.some((s) => s.id === l) ? l : (meusComps.find(ligadoAgora) || meusComps[0] || {}).id || ""); };
-  const participar = async (pid) => {
-    const est = compPadrao();
-    if (!est) return ctx.notify("Você ainda não tem o robô em nenhum computador: baixe em Computadores.");
-    const c = meusComps.find((s) => s.id === est);
-    if (c && !ligadoAgora(c) && !confirm(`O robô de "${c.nome}" está desligado agora. Participar mesmo assim? Ele entra na sala quando ligar.`)) return;
-    if (erroOu(await sb.rpc("robo_participar", { p_processo: pid, p_estacao: est }))) { ctx.notify(`Você participa pelo computador "${c ? c.nome : ""}". O robô entra na sala com o seu login na hora da sessão.`); carregar(); }
+  const lancesAuto = async (d, ligar) => {
+    if (ligar && !meusComps.length) return ctx.notify("Você ainda não tem o robô em nenhum computador: baixe em Computadores.");
+    if (erroOu(await sb.rpc("robo_escolher", { p_processo: d.processo_id, p_pessoa: ligar ? quem : null }))) {
+      const t = titularDe(quem);
+      ctx.notify(ligar ? (t ? `Lances automáticos ligados: o robô de "${t.nome}" entra na sala com o seu login.` : "Lances automáticos ligados. Agora ligue o robô no computador de onde vai participar (atalho “Arremate - LIGAR robo”).") : "Lances automáticos desligados: o robô só acompanha este processo.");
+      carregar();
+    }
   };
   const titularDe = (pessoa) => (comps || []).find((s) => s.pessoa === pessoa && s.titular && ligadoAgora(s));
   const compLigados = (comps || []).filter(ligadoAgora);
@@ -163,7 +163,7 @@ export default function RoboAoVivo({ ctx }) {
     if (erroOu(await sb.from("robo_itens").upsert(data.map((i) => ({ processo_id: pid, numero: i.numero })), { onConflict: "processo_id,numero", ignoreDuplicates: true }))) { ctx.notify(`${data.length} item(ns) no robô. Sem valor mínimo, ele só observa.`); carregar(); }
   };
   const preencher = async (pid) => {
-    if (!disputas.find((x) => x.processo_id === pid)?.pessoa) return ctx.notify("Antes, clique em “Participar deste computador”: é o robô de quem participa que entra no portal e preenche.");
+    if (!disputas.find((x) => x.processo_id === pid)?.pessoa) return ctx.notify("Antes, clique em “⚡ Ligar lances automáticos”: é o robô de quem liga que entra no portal e preenche.");
     if (!confirm("O robô vai digitar preço, marca e Anvisa da cotação na tela de proposta aberta na janela dele.\nEle NÃO salva nem envia: você confere e envia.\n\nA tela de cadastro da proposta já está aberta no Edge do robô?")) return;
     if (erroOu(await sb.from("robo_pedidos").insert({ processo_id: pid, tipo: "proposta", criado_por: quem }))) { ctx.notify("Pedido enviado ao robô."); carregar(); }
   };
@@ -267,7 +267,7 @@ export default function RoboAoVivo({ ctx }) {
             <div className="card" style={{ cursor: "pointer" }} onClick={() => setAbertos({ ...abertos, [d.processo_id]: !aberto })}>
               <div className="card-h" style={{ marginBottom: 0, flexWrap: "wrap", gap: 8 }}>
                 <h2 style={{ margin: 0 }}>{aberto ? "▾" : "▸"} {nomeProc(d.processo_id)}</h2>
-                <small>👤 <b>{donoDe(d) ? nomePessoa(ctx.equipe, donoDe(d)) : "ninguém participando (só acompanha)"}</b>{!donoDe(d) ? "" : titularDe(donoDe(d)) ? ` (${titularDe(donoDe(d)).nome})` : " (computador desligado)"} · Sessão {dataHora(p?.data_sessao)} · {its.length} item(ns) no robô{semPiso ? ` · ${semPiso} sem valor mínimo` : ""}{d.criado_por === "automático" ? " · entrou sozinho" : ""} · modo: {lr ? <b style={{ color: "#DC2626" }}>🔴 LANCE REAL ({its.filter((r) => r.lance_liberado).length} item(ns) liberado(s))</b> : "só observar"}</small>
+                <small>{donoDe(d) ? <>⚡ <b>{nomePessoa(ctx.equipe, donoDe(d))}</b></> : <>⏸ <b>lances automáticos desligados</b> (só acompanha)</>}{!donoDe(d) ? "" : titularDe(donoDe(d)) ? ` (${titularDe(donoDe(d)).nome})` : " (computador desligado)"} · Sessão {dataHora(p?.data_sessao)} · {its.length} item(ns) no robô{semPiso ? ` · ${semPiso} sem valor mínimo` : ""}{d.criado_por === "automático" ? " · entrou sozinho" : ""} · modo: {lr ? <b style={{ color: "#DC2626" }}>🔴 LANCE REAL ({its.filter((r) => r.lance_liberado).length} item(ns) liberado(s))</b> : "só observar"}</small>
               </div>
             </div>
             {aberto && <>
@@ -304,15 +304,10 @@ export default function RoboAoVivo({ ctx }) {
                       : <button className="btn danger" onClick={() => lanceReal(d, true)}>🔴 Ligar lance real</button>)}
                   </div>
                   {pode && !ctx.celular && <div className="row-inline" style={{ flexWrap: "wrap" }}>
-                    <span className="hint">Quem participa: <b>{donoDe(d) ? nomePessoa(ctx.equipe, donoDe(d)) : "ninguém (o robô só acompanha, sem login)"}</b></span>
-                    {(!d.pessoa || d.pessoa === quem || ctx.admin) && meusComps.length > 0 && <>
-                      {meusComps.length > 1 && <select className="input mini" style={{ width: 140 }} value={compPadrao()} onChange={(e) => setCompEscolhido(e.target.value)} aria-label="Computador de onde você participa">
-                        {meusComps.map((s) => <option key={s.id} value={s.id}>{s.nome}{s.id === computadorLocal() ? " (este)" : ""}{ligadoAgora(s) ? "" : " · desligado"}</option>)}
-                      </select>}
-                      {!(d.pessoa === quem && titularDe(quem)?.id === compPadrao()) && <button className="btn" onClick={() => participar(d.processo_id)}>▶ Participar deste computador</button>}
-                    </>}
-                    {(!d.pessoa || ctx.admin) && meusComps.length === 0 && <span className="hint">Para participar, baixe o robô em Computadores.</span>}
-                    {d.pessoa && (d.pessoa === quem || ctx.admin) && <button className="btn ghost" onClick={() => escolher(d.processo_id, null)}>Soltar</button>}
+                    {!d.pessoa && <button className="btn" onClick={() => lancesAuto(d, true)}>⚡ Ligar lances automáticos</button>}
+                    {d.pessoa && <span className="hint">⚡ Lances automáticos com <b>{nomePessoa(ctx.equipe, d.pessoa)}</b>{titularDe(d.pessoa) ? <> · robô de <b>{titularDe(d.pessoa).nome}</b></> : <> · <b style={{ color: "#B45309" }}>robô desligado</b>: ligue no computador de onde vai participar</>}</span>}
+                    {d.pessoa && d.pessoa !== quem && <button className="btn ghost" onClick={() => lancesAuto(d, true)}>Passar para mim</button>}
+                    {d.pessoa && (d.pessoa === quem || ctx.admin) && <button className="btn ghost" onClick={() => lancesAuto(d, false)}>⏸ Desligar lances automáticos</button>}
                     {ctx.admin && <select className="input mini" style={{ width: 150 }} value="" onChange={(e) => e.target.value && escolher(d.processo_id, e.target.value)} aria-label="Passar o processo para outra pessoa">
                       <option value="">Passar para…</option>
                       {(ctx.equipe || []).filter((x) => x.email !== donoDe(d)).map((x) => <option key={x.email} value={x.email}>{x.nome}</option>)}

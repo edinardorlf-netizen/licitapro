@@ -53,17 +53,18 @@ async function verificar(C: string, body: any) {
   return { ok: true, processos: ids.length };
 }
 
-// Arremate Auraxis: cada pessoa pode ter vários computadores ligados (casa, empresa). Só um deles — o titular —
-// entra no portal pela pessoa (o mesmo login em dois lugares derruba a sessão do PCP). O titular é o computador em
-// que a pessoa clicou "Participar deste computador" (RPC robo_participar); se ele sumir (sem sinal há 30 s ou
-// desligado), outro computador ligado da pessoa assume sozinho.
+// Arremate Auraxis: cada pessoa pode ter o robô em vários computadores (casa, empresa). Só um deles — o titular —
+// entra no portal pela pessoa (o mesmo login em dois lugares derruba a sessão do PCP): o ÚLTIMO em que o robô foi
+// ligado (robo_estacoes.ligado_em; pedido do dono 03/12/2026: "se ligar o robô naquele computador é o lugar que irá
+// participar"). Se ele desligar ou cair (sem sinal há 30 s), outro computador ligado da pessoa assume.
 const ONLINE_MS = 30000;
 async function titularDe(C: string, pessoa: string | null) {
-  const { data: lista } = await db.from("robo_estacoes").select("id,pessoa,principal,titular,parado,sinal_em,status,criado_em").eq("conta_id", C).order("criado_em");
+  const { data: lista } = await db.from("robo_estacoes").select("id,pessoa,principal,titular,parado,sinal_em,status,criado_em,ligado_em").eq("conta_id", C).order("criado_em");
   const minhas = (lista || []).filter((s: any) => (s.pessoa || null) === pessoa);
   const ligado = (s: any) => !s.parado && s.status !== "desligado" && s.sinal_em && Date.now() - Date.parse(s.sinal_em) < ONLINE_MS;
   const atual = minhas.find((s: any) => s.titular);
-  const novo = (atual && ligado(atual) ? atual : minhas.find(ligado)) || atual || null;
+  const t = (s: any) => Date.parse(s.ligado_em || s.criado_em || 0) || 0;
+  const novo = minhas.filter(ligado).sort((a: any, b: any) => t(b) - t(a))[0] || atual || null;
   if (novo && novo.id !== atual?.id) {
     await db.from("robo_estacoes").update({ titular: false }).eq("conta_id", C).in("id", minhas.map((s: any) => s.id));
     await db.from("robo_estacoes").update({ titular: true }).eq("id", novo.id);
@@ -73,7 +74,8 @@ async function titularDe(C: string, pessoa: string | null) {
 
 async function pulso(C: string, body: any, E: any) {
   const agora = new Date().toISOString();
-  const sinal = { no_portal: body.no_portal === true, versao: Number(body.versao) || null, sinal_em: agora, status: String(body.status || "").slice(0, 40), mensagem: String(body.mensagem || "").slice(0, 300), maquina: String(body.maquina || "").slice(0, 60) };
+  const ligadoEm = typeof body.ligado_em === "string" && !isNaN(Date.parse(body.ligado_em)) ? body.ligado_em : undefined;
+  const sinal = { ...(ligadoEm ? { ligado_em: ligadoEm } : {}), no_portal: body.no_portal === true, versao: Number(body.versao) || null, sinal_em: agora, status: String(body.status || "").slice(0, 40), mensagem: String(body.mensagem || "").slice(0, 300), maquina: String(body.maquina || "").slice(0, 60) };
   // Sinal de vida do robô desta pessoa (Arremate Auraxis: um robô por pessoa); o principal também no robo_estado antigo
   if (E.id) await db.from("robo_estacoes").update(sinal).eq("id", E.id);
   if (E.principal) await db.from("robo_estado").upsert({ conta_id: C, id: "pcp", ...sinal }, { onConflict: "conta_id,id" });

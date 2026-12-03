@@ -42,17 +42,18 @@ if exist config-novo.env (
   if errorlevel 1 (pause & exit /b 1)
 )
 echo.
-echo 3/5 Ligar sozinho quando o Windows entrar...
-set INICIO=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\LicitaPro-robo-lances.vbs
-> "%INICIO%" echo CreateObject("WScript.Shell").Run "wscript ""%~dp0ROBO-OCULTO.vbs""", 0, False
-echo     Feito.
+echo 3/5 Atalhos na area de trabalho: "Arremate - LIGAR robo" e "Arremate - DESLIGAR robo"...
+rem Arremate (03/12/2026, pedido do dono): o robo NAO liga sozinho com o Windows; liga-se na hora da sessao.
+rem O computador em que o robo foi ligado por ultimo e o que entra na sala de disputa.
+del "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\LicitaPro-robo-lances.vbs" >nul 2>nul
+schtasks /delete /tn "LicitaPro robo-lances (vigia)" /f >nul 2>nul
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$w=New-Object -ComObject WScript.Shell; $d=[Environment]::GetFolderPath('Desktop'); foreach($x in @(@('Arremate - LIGAR robo','LIGAR.bat'),@('Arremate - DESLIGAR robo','PARAR.bat'))){ $l=$w.CreateShortcut((Join-Path $d ($x[0]+'.lnk'))); $l.TargetPath=(Join-Path '%~dp0' $x[1]); $l.WorkingDirectory='%~dp0'; $l.Save() }" >nul 2>nul
+if errorlevel 1 (echo     Nao consegui criar os atalhos: use LIGAR.bat e PARAR.bat nesta pasta.) else (echo     Feito.)
 echo.
-echo 4/5 Vigia: a cada 5 minutos o Windows confere se o robo esta rodando e liga se nao estiver...
-schtasks /create /tn "LicitaPro robo-lances (vigia)" /tr "wscript.exe \"%~dp0ROBO-OCULTO.vbs\"" /sc minute /mo 5 /f >nul
-if errorlevel 1 (echo     Nao consegui criar o vigia. O robo ainda liga quando o Windows entrar.) else (echo     Feito.)
-echo     Energia na tomada: o computador nao suspende nem hiberna sozinho (o robo precisa ficar acordado).
+echo 4/5 Energia na tomada: o computador nao suspende nem hiberna sozinho enquanto o robo trabalha...
 powercfg /change standby-timeout-ac 0 >nul 2>nul
 powercfg /change hibernate-timeout-ac 0 >nul 2>nul
+echo     Feito.
 echo.
 echo 5/5 Ligando o robo agora (segundo plano)...
 if exist DESLIGADO.flag del DESLIGADO.flag
@@ -62,7 +63,9 @@ ping -n 8 127.0.0.1 >nul
 echo.
 echo ============================================================
 echo  Pronto. O robo esta rodando em segundo plano.
-echo  Acompanhe no Arremate Auraxis (computadores e lances ao vivo).
+echo  Nos dias de sessao: ligue pelo atalho "Arremate - LIGAR robo" no computador
+echo  de onde vai participar. Depois desligue pelo "Arremate - DESLIGAR robo".
+echo  Acompanhe no Arremate Auraxis (lances ao vivo).
 echo  Registro do dia: VER-LOG.bat
 echo ============================================================
 pause

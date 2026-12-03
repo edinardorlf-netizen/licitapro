@@ -102,7 +102,8 @@ function erro(chave, msg, extra = {}) {
 
 // ---------- Estado ----------
 let eraTitular = null;
-let sincEnviando = false;   // Arremate: este computador é o titular da pessoa?
+let sincEnviando = false;
+const LIGOU_EM = new Date().toISOString(); // Arremate: o último computador ligado da pessoa é o que entra na sala   // Arremate: este computador é o titular da pessoa?
 let ultimoPulso = null;      // resposta do último pulso
 let pulsoOkEm = 0;
 const salas = new Map();     // processo_id → estado da leitura
@@ -356,6 +357,22 @@ async function navegador() {
 const usarLogin = () => String(cfg.USAR_LOGIN || "").toLowerCase() === "sim";
 let avisouLogin = false;
 
+// Abre uma JANELA nova (não aba) para a sala de cada processo. Se não der, abre aba.
+async function novaJanela(ctx) {
+  const usadas = new Set([...salas.values()].map((s) => s.aba).filter(Boolean));
+  const livre = ctx.pages().find((p) => !usadas.has(p) && !p.isClosed());
+  if (!usadas.size && livre) return livre; // a 1ª sala usa a janela que o navegador já abriu
+  try {
+    const base = livre || ctx.pages()[0] || (await ctx.newPage());
+    const cdp = await ctx.newCDPSession(base);
+    const nova = ctx.waitForEvent("page", { timeout: 15000 });
+    await cdp.send("Target.createTarget", { url: "about:blank", newWindow: true });
+    const p = await nova;
+    await cdp.detach().catch(() => {});
+    return p;
+  } catch { return ctx.newPage(); }
+}
+
 async function cuidarDoNavegador(disputas) {
   if (!usarLogin()) {
     if (!avisouLogin && disputas.length) { avisouLogin = true; evento({ tipo: "aviso", motivo: "Login no portal desligado (USAR_LOGIN=nao no config.env): o robô acompanha só pelos dados públicos do portal, sem abrir a sala." }); }
@@ -384,7 +401,7 @@ async function cuidarDoNavegador(disputas) {
         if (loginTentativas.length >= 4) { erro("login-max", "Muitas tentativas de login na última hora. O robô parou de tentar: confira o portal e reinicie."); loginBloqueadoAte = Date.now() + 30 * 60e3; return; }
         loginTentativas.push(Date.now());
         await portal.garantirLogin(ctx, () => credenciais(d.empresa_id), log);
-        s.aba = await ctx.newPage();
+        s.aba = await novaJanela(ctx); // cada processo na sua janela (pedido do dono, 03/12/2026)
         await s.aba.goto(portal.urlSala(d.pcp_codigo), { waitUntil: "domcontentloaded", timeout: 45000 });
         evento({ tipo: "status", processo_id: d.processo_id, motivo: `Sala de disputa aberta no navegador do robô (${d.orgao || ""} ${d.numero || ""}).` });
         log(`Sala aberta: ${d.orgao} ${d.numero}`);
@@ -467,7 +484,7 @@ async function atualizarSePrecisar(versaoPublicada) {
 async function pulso() {
   const ativas = [...salas.values()].filter((s) => s.okEm && Date.now() - s.okEm < 60000).length;
   try {
-    const r = await api("pulso", { no_portal: !!ctxNav, versao: VERSAO, status: statusTxt, maquina: cfg.MAQUINA || os.hostname(), mensagem: `${ativas} disputa(s) sendo lida(s) · ${fila.length} evento(s) na fila` });
+    const r = await api("pulso", { ligado_em: LIGOU_EM, no_portal: !!ctxNav, versao: VERSAO, status: statusTxt, maquina: cfg.MAQUINA || os.hostname(), mensagem: `${ativas} disputa(s) sendo lida(s) · ${fila.length} evento(s) na fila` });
     if (!pulsoOkEm || Date.now() - pulsoOkEm > 30000) log(`Conectado ao LicitaPro. ${r.disputas.length} disputa(s) ligada(s).`);
     ultimoPulso = r; pulsoOkEm = Date.now();
     // A leitura do Acesso Rápido pediu a sessão deste robô (estamos no portal com o mesmo login): manda os cookies

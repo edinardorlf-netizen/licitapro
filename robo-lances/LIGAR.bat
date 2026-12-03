@@ -4,5 +4,5 @@ cd /d "%~dp0"
 if exist DESLIGADO.flag del DESLIGADO.flag
 if exist PARAR.flag del PARAR.flag
 wscript "%~dp0ROBO-OCULTO.vbs"
-echo Robo ligado em segundo plano. Acompanhe no LicitaPro (Robo ^> Ao vivo) ou em VER-LOG.bat.
+echo Robo ligado neste computador: e daqui que ele participa das sessoes. Acompanhe no Arremate (Lances ao vivo).
 ping -n 5 127.0.0.1 >nul

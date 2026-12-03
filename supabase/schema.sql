@@ -2919,3 +2919,8 @@ drop function if exists public.robo_usar_computador(uuid);
 
 -- Migração arremate_sinc_pela_sessao (03/12/2026)
 alter table public.robo_estacoes add column if not exists sinc_pedido_em timestamptz;
+
+-- Migração arremate_ligou_aqui (03/12/2026)
+alter table public.robo_estacoes add column if not exists ligado_em timestamptz;
+grant select (ligado_em) on public.robo_estacoes to authenticated;
+drop function if exists public.robo_participar(uuid, uuid);
