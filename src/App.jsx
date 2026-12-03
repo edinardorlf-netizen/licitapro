@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import Simulador from "./Simulador.jsx";
 import RoboAoVivo from "./RoboAoVivo.jsx";
-import { Computadores, MeusProcessos } from "./Arremate.jsx";
+import { Computadores, MeusProcessos, Metricas } from "./Arremate.jsx";
 
 // Arremate Auraxis (03/12/2026, pedido do dono): o robô de lances é um app separado (arremate.html), com o mesmo
 // login e o mesmo banco do LicitaPro. Aqui no LicitaPro a aba Lances só leva até ele.
@@ -367,13 +367,14 @@ const TABS_ARREMATE = [
   { id: "meus", nome: "Meus processos", curto: "Processos", icon: "folder" },
   { id: "robo", nome: "Lances ao vivo", curto: "Ao vivo", icon: "bot" },
   { id: "simulador", nome: "Simulador", icon: "scale", pc: true },
+  { id: "metricas", nome: "Métricas", icon: "scale" },
   { id: "computadores", nome: "Computadores", icon: "pc" },
 ];
 const TABS_APP = ARREMATE ? TABS_ARREMATE : TABS;
 // Celular: a barra de baixo mostra só estas (as outras ficam em "Mais")
 const BNAV_FIXAS = ["inicio", "processos", "radar", "orcamentos"];
 // Permissão que libera cada aba (Ajustes sempre aparece: conta e alertas)
-const PERM_ABA = { inicio: "processos", radar: "radar", processos: "processos", proposta: "proposta", contratos: "contratos", demandas: "demandas", catalogo: "catalogo", reequilibrio: "reequilibrio", agenda: "agenda", robo: "robo", orcamentos: "orcamentos", financeiro: "financeiro", simulador: "robo", computadores: "robo", meus: "robo", disputa: "robo" };
+const PERM_ABA = { inicio: "processos", radar: "radar", processos: "processos", proposta: "proposta", contratos: "contratos", demandas: "demandas", catalogo: "catalogo", reequilibrio: "reequilibrio", agenda: "agenda", robo: "robo", orcamentos: "orcamentos", financeiro: "financeiro", simulador: "robo", computadores: "robo", meus: "robo", disputa: "robo", metricas: "robo" };
 
 /* ============================================================
    Sessão
@@ -627,6 +628,7 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   else if (tab === "demandas") tela = <Demandas ctx={ctxDe("demandas")} />;
   else if (tab === "agenda") tela = <Agenda ctx={ctx} />;
   else if (ARREMATE && tab === "disputa" && inicial.disputa) tela = <RoboAoVivo ctx={ctxDe("robo")} foco={inicial.disputa} />;
+  else if (ARREMATE && tab === "metricas") tela = <Metricas ctx={ctxDe("robo")} />;
   else if (ARREMATE && tab === "meus") tela = <MeusProcessos ctx={ctxDe("robo")} />;
   else if (ARREMATE && tab === "robo") tela = <RoboAoVivo ctx={ctxDe("robo")} />;
   else if (ARREMATE && tab === "simulador") tela = <Simulador ctx={ctxDe("robo")} />;

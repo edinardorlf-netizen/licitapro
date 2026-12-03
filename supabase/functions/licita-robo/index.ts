@@ -184,7 +184,7 @@ async function login(C: string, body: any, E: any) {
   return { usuario: a.usuario, senha: String(senha) };
 }
 
-const TIPOS = new Set(["decisao", "erro", "aviso", "status", "proposta", "chat", "lance"]);
+const TIPOS = new Set(["decisao", "erro", "aviso", "status", "proposta", "chat", "lance", "leitura"]);
 async function eventos(C: string, body: any) {
   const lista = (Array.isArray(body.lista) ? body.lista : []).slice(0, 200).filter((e: any) => TIPOS.has(e.tipo) && e.motivo).map((e: any) => ({
     conta_id: C,

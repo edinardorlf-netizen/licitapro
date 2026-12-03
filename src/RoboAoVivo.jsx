@@ -84,7 +84,7 @@ export default function RoboAoVivo({ ctx, foco = null }) {
       } catch { /* mantém o que já estava na tela */ }
     }
     // Eventos novos desde o último lido
-    let q = sb.from("robo_eventos").select("*").order("id", { ascending: false }).limit(300);
+    let q = sb.from("robo_eventos").select("*").neq("tipo", "leitura").order("id", { ascending: false }).limit(300);
     if (ultimoId.current) q = q.gt("id", ultimoId.current);
     const { data: ev } = await q;
     if (ev && ev.length) {
@@ -164,6 +164,26 @@ export default function RoboAoVivo({ ctx, foco = null }) {
       if (t == null) return;
       if (erroOu(await sb.rpc("robo_lance_real", { p_processo: d.processo_id, p_ligar: true, p_confirmacao: t }))) { ctx.notify("Lance real ligado. Agora libere item a item na coluna “Lance real”."); carregar(); }
     } else if (erroOu(await sb.rpc("robo_lance_real", { p_processo: d.processo_id, p_ligar: false }))) { ctx.notify("Lance real desligado: o robô volta a só observar."); carregar(); }
+  };
+  // "🔴 Iniciar valendo" (pedido do dono, 03/12/2026): num clique só, inicia a disputa, liga o lance real e libera
+  // todos os itens "Vamos disputar" que têm valor mínimo. Item sem mínimo fica fora (o robô nunca lança sem ele).
+  const iniciarValendo = async (d) => {
+    const { data: its, error } = await sb.from("itens").select("numero,valor_minimo").eq("processo_id", d.processo_id).eq("participar", true).order("numero");
+    if (error) return ctx.notify(error.message);
+    const com = (its || []).filter((i) => Number(i.valor_minimo) > 0), sem = (its || []).length - com.length;
+    if (!com.length) return ctx.notify("Nenhum item “Vamos disputar” com valor mínimo: defina os mínimos antes de iniciar valendo.");
+    const t = prompt(`INICIAR VALENDO: o robô vai dar lances DE VERDADE no portal em ${com.length} item(ns) (${com.map((i) => i.numero).join(", ")}), nunca abaixo do valor mínimo de cada um.${sem ? `
+${sem} item(ns) sem valor mínimo ficam de fora.` : ""}
+O regulamento do Portal de Compras Públicas proíbe robô sem autorização da ECUSTOMIZE: o risco é da empresa.
+
+Para confirmar, digite LANCE REAL:`);
+    if (t == null) return;
+    if (!erroOu(await sb.rpc("robo_iniciar_disputa", { p_processo: d.processo_id }))) return;
+    if (!erroOu(await sb.rpc("robo_lance_real", { p_processo: d.processo_id, p_ligar: true, p_confirmacao: t }))) return;
+    let ok = 0;
+    for (const i of com) if (erroOu(await sb.rpc("robo_liberar_item", { p_processo: d.processo_id, p_numero: i.numero, p_liberar: true }))) ok++;
+    ctx.notify(`Disputa iniciada VALENDO: lance real em ${ok} item(ns). Para parar na hora: 🛑 Parar processo.`);
+    carregar();
   };
   const liberarItem = async (pid, numero, liberar) => {
     if (erroOu(await sb.rpc("robo_liberar_item", { p_processo: pid, p_numero: numero, p_liberar: liberar }))) carregar();
@@ -322,7 +342,8 @@ export default function RoboAoVivo({ ctx, foco = null }) {
                       : <button className="btn danger" onClick={() => lanceReal(d, true)}>🔴 Ligar lance real</button>)}
                   </div>
                   {pode && !ctx.celular && <div className="row-inline" style={{ flexWrap: "wrap" }}>
-                    {(!d.pessoa || d.pessoa === quem) && <button className="btn" onClick={() => iniciarDisputa(d)}>{d.pessoa === quem && d.iniciada_em ? "↻ Iniciar de novo" : "▶ Iniciar a disputa"}</button>}
+                    {ctx.admin && !ctx.celular && !lr && (!d.pessoa || d.pessoa === quem) && <button className="btn danger" onClick={() => iniciarValendo(d)}>🔴 Iniciar valendo</button>}
+                    {(!d.pessoa || d.pessoa === quem) && <button className="btn" onClick={() => iniciarDisputa(d)}>{d.pessoa === quem && d.iniciada_em ? "↻ Iniciar de novo" : lr ? "▶ Iniciar a disputa" : "▶ Iniciar só observando"}</button>}
                     {d.pessoa && <span className="hint">▶ Disputa com <b>{nomePessoa(ctx.equipe, d.pessoa)}</b>{titularDe(d.pessoa) ? <> · robô de <b>{titularDe(d.pessoa).nome}</b>{titularDe(d.pessoa).no_portal ? " · 🔐 na sala" : ""}</> : <> · <b style={{ color: "#B45309" }}>robô desligado</b></>}</span>}
                     {d.pessoa && (d.pessoa === quem || ctx.admin) && <button className="btn danger" onClick={() => pararDisputa(d)}>⏹ Parar a disputa</button>}
                     {ctx.admin && <select className="input mini" style={{ width: 150 }} value="" onChange={(e) => e.target.value && escolher(d.processo_id, e.target.value)} aria-label="Passar o processo para outra pessoa">

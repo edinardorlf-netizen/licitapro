@@ -1,0 +1,1 @@
+-- Migração arremate_metricas (03/12/2026): aplicada no Supabase; texto completo da função robo_metricas na migração robo_eventos_tipo_leitura

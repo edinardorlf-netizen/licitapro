@@ -19,7 +19,7 @@ import { decidir, CONFIG_PADRAO } from "./cerebro.js";
 import * as portal from "./portal.js";
 import { preencherProposta } from "./proposta.js";
 
-export const VERSAO = 12;
+export const VERSAO = 13;
 // v11 (03/12/2026, Arremate Auraxis): cada computador tem a sua chave (baixada no app Arremate pela pessoa logada).
 // A nuvem manda os processos só para o computador "titular" de cada pessoa; os outros ficam na reserva (sem processos)
 // e assumem sozinhos se o titular desligar. O login do portal é o da pessoa dona do robô.
@@ -160,7 +160,9 @@ async function lerDisputa(d) {
   const ident = portal.identificacao(d.empresa);
   try {
     const [itens, chat] = await Promise.all([portal.lerItensPublicos(d.pcp_codigo), portal.lerChat(d.pcp_codigo)]);
-    s.okEm = Date.now();
+    const agoraOk = Date.now();
+    if (s.okEm && quente(d, s)) { const m = (s.met ||= { n: 0, maior: 0, sala: 0, desde: agoraOk }); m.n++; m.maior = Math.max(m.maior, agoraOk - s.okEm); }
+    s.okEm = agoraOk;
     if (s.problema) { evento({ tipo: "aviso", processo_id: d.processo_id, motivo: "Leitura do portal voltou ao normal." }); s.problema = null; }
     let mudou = false;
     for (const [n, it] of itens) {
@@ -194,6 +196,18 @@ async function lerDisputa(d) {
     erro(`ler-${d.processo_id}`, `${d.orgao || ""} ${d.numero || ""}: ${e.message}`.trim(), { processo_id: d.processo_id });
   }
   decidirItens(d, s);
+  registrarLeitura(d, s);
+}
+
+// Métricas (03/12/2026, pedido do dono): durante a sessão, a cada minuto grava quantas leituras foram feitas e o maior
+// intervalo entre elas — o painel Métricas do Arremate avisa se o robô ficou "cego" (leitura lenta ou parada).
+function registrarLeitura(d, s) {
+  const m = s.met;
+  if (!m || Date.now() - m.desde < 60000) return;
+  const emLances = [...s.itens.values()].some((i) => ["aberto", "reta_final", "aleatorio"].includes(portal.faseDe(i.situacao)));
+  evento({ tipo: "leitura", processo_id: d.processo_id, motivo: `${m.n} leitura(s) em ${Math.round((Date.now() - m.desde) / 1000)} s; maior intervalo ${Math.round(m.maior / 1000)} s; sala lida ${m.sala}x.`,
+    dados: { leituras: m.n, segundos: Math.round((Date.now() - m.desde) / 1000), maior_intervalo_s: Math.round(m.maior / 100) / 10, sala_lidas: m.sala, em_lances: emLances, na_sala: !!(s.aba && !s.aba.isClosed()) } });
+  s.met = { n: 0, maior: 0, sala: 0, desde: Date.now() };
 }
 
 // Sala logada (só com USAR_LOGIN=sim e a aba aberta): quem está na frente e o nosso lance em cada item.
@@ -206,6 +220,7 @@ async function lerSala(d, s) {
     const r = await portal.lerSalaLogada(s.aba);
     if (!s.sala) s.sala = { linhas: new Map() };
     for (const l of r.linhas) s.sala.linhas.set(l.numero, { ...l, em: Date.now() });
+    if (s.met) s.met.sala++;
     s.sala.em = Date.now();
     if (!(r.paginas > 1)) s.sala.pagina = 1;
     if (emLances && r.paginas > 1) { s.sala.pagina = ((s.sala.pagina || 1) % r.paginas) + 1; await portal.irParaPagina(s.aba, s.sala.pagina); }

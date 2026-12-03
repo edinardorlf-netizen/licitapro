@@ -2964,3 +2964,8 @@ begin
 end $$;
 revoke execute on function public.robo_iniciar_disputa(uuid) from public, anon;
 grant execute on function public.robo_iniciar_disputa(uuid) to authenticated;
+
+-- Migração arremate_metricas + robo_eventos_tipo_leitura (03/12/2026)
+alter table public.robo_eventos drop constraint if exists robo_eventos_tipo_check;
+alter table public.robo_eventos add constraint robo_eventos_tipo_check check (tipo = any (array['decisao','erro','aviso','status','proposta','chat','lance','leitura']));
+-- robo_metricas(p_desde timestamptz) returns jsonb: métricas e alertas do robô (texto completo na migração aplicada no Supabase)

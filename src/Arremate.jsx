@@ -226,3 +226,106 @@ export function MeusProcessos({ ctx }) {
     </div>
   );
 }
+
+// ---------- Métricas do robô (pedido do dono, 03/12/2026): ver se algo está fora do normal ----------
+// Números vêm da função robo_metricas (banco); os limites de alerta ficam aqui.
+const brl2 = (v) => Number(v || 0).toLocaleString("pt-BR");
+function alertasDe(m, comps) {
+  const a = [];
+  const crit = (t, d) => a.push({ n: "🔴", t, d }); const aten = (t, d) => a.push({ n: "🟡", t, d });
+  if (m.lances_abaixo_minimo) crit(`${m.lances_abaixo_minimo} lance(s) abaixo do valor mínimo`, "Nunca deveria acontecer. Pare o robô e me chame.");
+  if (m.lances_sem_minimo) crit(`${m.lances_sem_minimo} lance(s) sem valor mínimo registrado`, "Nunca deveria acontecer. Pare o robô e me chame.");
+  if (m.itens_acima_limite) crit(`${m.itens_acima_limite} item(ns) passaram do limite de lances`, "Confira o limite nas regras da disputa.");
+  if (m.leitura_maior_intervalo_s > 30) crit(`Robô ficou ${m.leitura_maior_intervalo_s} s sem ler a disputa com item aberto`, "Internet, portal lento ou computador sobrecarregado: nesse tempo ele não reage aos lances.");
+  else if (m.leitura_lenta) aten(`Leitura lenta em ${m.leitura_lenta} minuto(s) de disputa (intervalo acima de 10 s)`, `Maior intervalo: ${m.leitura_maior_intervalo_s} s. O normal é 3 a 5 s.`);
+  if (m.sala_sem_leitura) aten(`Sala logada sem leitura em ${m.sala_sem_leitura} minuto(s)`, "Sem a sala, o robô não sabe quem está na frente e não cobre.");
+  if (m.erros_sala) aten(`${m.erros_sala} erro(s) ao ler a sala logada`, "Veja os últimos erros abaixo.");
+  if (m.lances_nao_enviados) aten(`${m.lances_nao_enviados} lance(s) decididos e não enviados`, "O portal recusou ou o robô teve dúvida e travou o item. Veja o registro.");
+  if (m.lances_intervalo_curto) aten(`${m.lances_intervalo_curto} lance(s) com intervalo menor que o configurado`, "Confira o intervalo entre nossos lances.");
+  if (m.login_captcha) aten(`${m.login_captcha} aviso(s) de login, sessão ou captcha`, "Captcha o robô não resolve: alguém precisa entrar no portal.");
+  if ((m.reinicios || 0) - (m.atualizacoes || 0) > 3) aten(`Robô reiniciou ${m.reinicios - m.atualizacoes} vez(es) sem ser atualização`, "Computador desligando, falta de energia ou o robô caindo.");
+  if (m.erros_portal > 3) aten(`${m.erros_portal} erro(s) do portal`, "Portal instável (ex.: erro 502).");
+  if (m.erros_nuvem > 5) aten(`${m.erros_nuvem} falha(s) de contato com a nuvem`, "Internet do computador do robô instável.");
+  (m.situacoes_novas || []).forEach((x) => aten(`Situação nova no portal: “${x}”`, "O robô espera nessa situação até aprendermos o que fazer nela."));
+  const off = (comps || []).filter((s) => !ligadoAgora(s) && !s.parado);
+  if ((comps || []).length && !(comps || []).some(ligadoAgora)) crit("Nenhum robô ligado agora", "Ligue o computador da empresa (o robô liga com o Windows).");
+  else if (off.length) aten(`${off.length} computador(es) com o robô desligado`, off.map((s) => s.nome).join(", "));
+  return a;
+}
+
+export function Metricas({ ctx }) {
+  const [periodo, setPeriodo] = useState("hoje");
+  const [m, setM] = useState(null);
+  const [err, setErr] = useState("");
+  const [comps] = useComputadores();
+  const carregar = useCallback(async () => {
+    const d = new Date(); d.setHours(0, 0, 0, 0);
+    if (periodo === "7") d.setDate(d.getDate() - 6);
+    if (periodo === "30") d.setDate(d.getDate() - 29);
+    const { data, error } = await sb.rpc("robo_metricas", { p_desde: d.toISOString() });
+    if (error) setErr(error.message); else { setErr(""); setM(data); }
+  }, [periodo]);
+  useEffect(() => { carregar(); const t = setInterval(carregar, 30000); return () => clearInterval(t); }, [carregar]);
+  const al = m ? alertasDe(m, comps) : [];
+  const Num = ({ v, t, cor }) => <div className="card" style={{ padding: 12, minWidth: 130, flex: 1 }}><div style={{ fontSize: 24, fontWeight: 700, color: cor || "inherit" }}>{v}</div><div className="hint">{t}</div></div>;
+  const dec = (m && m.decisoes) || {};
+  return (
+    <div className="stack">
+      <div className="top"><div><h1>Métricas do robô</h1><p>Mostra se o robô está funcionando normal: se lê a disputa no ritmo certo, se algum lance saiu fora das regras, erros do portal, da internet e do login. Atualiza a cada 30 s.</p></div></div>
+      <div className="row-inline">
+        {[["hoje", "Hoje"], ["7", "7 dias"], ["30", "30 dias"]].map(([k, t]) => <button key={k} className={`btn sm ${periodo === k ? "" : "ghost"}`} onClick={() => setPeriodo(k)}>{t}</button>)}
+      </div>
+      {err && <div className="banner err"><span>{err}</span></div>}
+      {!m && !err && <div className="card empty">Carregando…</div>}
+      {m && (
+        <>
+          <div className="card">
+            <div className="card-h"><h2>{al.some((x) => x.n === "🔴") ? "🔴 Precisa de atenção agora" : al.length ? "🟡 Pontos para conferir" : "🟢 Tudo normal"}</h2></div>
+            {!al.length && <p className="hint" style={{ margin: 0 }}>Nenhum sinal fora do normal no período.</p>}
+            {al.map((x, i) => <div key={i} style={{ padding: "6px 0", borderTop: i ? "1px solid #E5E7EB" : 0 }}><b>{x.n} {x.t}</b><div className="hint">{x.d}</div></div>)}
+          </div>
+          <div className="card"><div className="card-h"><h2>Lances</h2><small>Travas que nunca podem falhar ficam em vermelho se aparecerem</small></div>
+            <div className="row-inline" style={{ flexWrap: "wrap", alignItems: "stretch" }}>
+              <Num v={brl2(m.lances)} t="lances enviados" />
+              <Num v={brl2(dec.daria_lance)} t="vezes que daria lance (item não liberado)" />
+              <Num v={brl2(m.lances_nao_enviados)} t="decididos e não enviados" cor={m.lances_nao_enviados ? "#B45309" : null} />
+              <Num v={brl2(m.lances_abaixo_minimo)} t="abaixo do mínimo (tem que ser 0)" cor={m.lances_abaixo_minimo ? "#B91C1C" : "#15803D"} />
+              <Num v={brl2(m.itens_acima_limite)} t="itens acima do limite de lances" cor={m.itens_acima_limite ? "#B91C1C" : "#15803D"} />
+            </div>
+          </div>
+          <div className="card"><div className="card-h"><h2>Leitura da disputa</h2><small>Com item aberto, o normal é ler a cada 3 a 5 s</small></div>
+            <div className="row-inline" style={{ flexWrap: "wrap", alignItems: "stretch" }}>
+              <Num v={brl2(m.leitura_minutos_em_lances)} t="minutos de disputa acompanhados" />
+              <Num v={brl2(m.leitura_por_minuto)} t="leituras por minuto (média)" />
+              <Num v={`${m.leitura_maior_intervalo_s || 0} s`} t="maior intervalo sem ler" cor={m.leitura_maior_intervalo_s > 30 ? "#B91C1C" : m.leitura_maior_intervalo_s > 10 ? "#B45309" : "#15803D"} />
+              <Num v={brl2(m.sala_sem_leitura)} t="minutos sem ler a sala logada" cor={m.sala_sem_leitura ? "#B45309" : null} />
+            </div>
+            {!m.leitura_minutos && <p className="hint" style={{ margin: "8px 0 0" }}>Ainda sem medição no período: o robô v13 passa a medir a leitura a cada minuto durante as sessões.</p>}
+          </div>
+          <div className="card"><div className="card-h"><h2>Robô e conexões</h2></div>
+            <div className="row-inline" style={{ flexWrap: "wrap", alignItems: "stretch" }}>
+              <Num v={brl2(m.reinicios)} t={`vezes que ligou (${brl2(m.atualizacoes)} por atualização)`} />
+              <Num v={brl2(m.erros_portal)} t="erros do portal" />
+              <Num v={brl2(m.erros_nuvem)} t="falhas de contato com a nuvem" />
+              <Num v={brl2(m.login_captcha)} t="avisos de login/sessão/captcha" />
+            </div>
+          </div>
+          <div className="card"><div className="card-h"><h2>Por que o robô não deu lance</h2><small>As decisões “parar” mais comuns</small></div>
+            {(m.motivos_parar || []).map((x, i) => <div key={i} className="row-inline" style={{ justifyContent: "space-between" }}><span>{x.motivo.replace(/R\$ N/g, "R$ …")}</span><b>{brl2(x.n)}</b></div>)}
+            {!(m.motivos_parar || []).length && <p className="hint" style={{ margin: 0 }}>Nada no período.</p>}
+          </div>
+          {!!(m.processos || []).length && (
+            <div className="card"><div className="card-h"><h2>Por processo</h2></div>
+              <div style={{ overflowX: "auto" }}><table className="itab"><thead><tr><th>Processo</th><th>Itens lidos</th><th>Lances</th><th>Daria lance</th><th>Não enviados</th><th>Erros</th><th>Período</th></tr></thead>
+                <tbody>{m.processos.map((p) => <tr key={p.id}><td><b>{p.orgao}</b> {p.numero}</td><td>{p.itens_lidos}</td><td>{p.lances}</td><td>{p.daria}</td><td>{p.nao_enviados}</td><td>{p.erros}</td><td className="hint">{dataHora(p.de)} – {dataHora(p.ate)}</td></tr>)}</tbody></table></div>
+            </div>
+          )}
+          <div className="card"><div className="card-h"><h2>Últimos erros e avisos</h2></div>
+            {(m.ultimos_erros || []).map((x, i) => <div key={i} className="hint" style={{ padding: "3px 0" }}><b>{dataHora(x.em)}</b> · {x.tipo === "erro" ? "❌" : "⚠"} {x.motivo}</div>)}
+            {!(m.ultimos_erros || []).length && <p className="hint" style={{ margin: 0 }}>Nenhum.</p>}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
