@@ -1,0 +1,5 @@
+-- Lance real por pessoa (03/12/2026, pedido do dono). Aplicada no Supabase como "robo_lance_real_por_pessoa".
+-- Além do dono (is_admin), quem tem a permissão "robo_lance" (só a Auraxis libera) liga o lance real e libera itens,
+-- mas só nos processos no nome dela (iniciou a disputa) e só com o próprio login do PCP guardado (acessos.pessoa).
+-- Funções: pode_lance_real(uuid) nova; robo_lance_real, robo_liberar_item e robo_guarda_lance passam a usá-la.
+-- O texto completo está em supabase/schema.sql (bloco "Lance real por pessoa").

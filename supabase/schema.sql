@@ -2969,3 +2969,18 @@ grant execute on function public.robo_iniciar_disputa(uuid) to authenticated;
 alter table public.robo_eventos drop constraint if exists robo_eventos_tipo_check;
 alter table public.robo_eventos add constraint robo_eventos_tipo_check check (tipo = any (array['decisao','erro','aviso','status','proposta','chat','lance','leitura']));
 -- robo_metricas(p_desde timestamptz) returns jsonb: métricas e alertas do robô (texto completo na migração aplicada no Supabase)
+
+-- ===== Lance real por pessoa (migração robo_lance_real_por_pessoa, 03/12/2026) =====
+-- Dono ou quem tem a permissão "robo_lance" (Auraxis libera), só nos processos no nome da pessoa e com o login PCP dela.
+create or replace function public.pode_lance_real(p_processo uuid) returns boolean
+language sql stable security definer set search_path to 'public' as $$
+  select public.is_admin() or (
+    public.pode_alterar('robo') and public.tem_perm('robo_lance')
+    and exists (select 1 from robo_disputas d where d.processo_id = p_processo and d.conta_id = public.minha_conta()
+                and d.pessoa = lower(coalesce(auth.jwt()->>'email', '')))
+  );
+$$;
+-- robo_lance_real: troca "if not is_admin()" por "if not pode_lance_real(p_processo)" e, ao ligar sem ser o dono,
+--   exige acessos (portal 'pcp', pessoa = quem, senha_id não nulo).
+-- robo_liberar_item: troca "if not is_admin()" por "if not pode_lance_real(p_processo)".
+-- robo_guarda_lance: só muda a mensagem (painel do robô, dono ou permissão Lance real).

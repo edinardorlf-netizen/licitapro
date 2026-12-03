@@ -73,6 +73,7 @@ export const PERMISSOES = [
   { id: "processos", nome: "Início e Acompanhamento" },
   { id: "proposta", nome: "Proposta", pai: "processos" },
   { id: "robo", nome: "Lances (robô)" },
+  { id: "robo_lance", nome: "🔴 Lance real (o robô dá lance valendo nos processos da pessoa)", soVer: true, perigo: true },
   { id: "contratos", nome: "Contratos (itens ganhos)" },
   { id: "demandas", nome: "Compras (relatório de pendentes, cotação e pedidos)", pai: "contratos" },
   { id: "reequilibrio", nome: "Reequilíbrio de preços" },

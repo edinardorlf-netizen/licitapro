@@ -46,7 +46,8 @@ function TabelaPermissoes({ lista, notify, onSalvo }) {
     } catch (e) { notify(errMsg(e)); }
     setBusy(false);
   };
-  const tudo = (email, v, alterar = v) => setPerm({ ...perm, [email]: Object.fromEntries(PERMISSOES.flatMap((x) => [[x.id, v], ...(x.soVer ? [] : [[ka(x.id), alterar]])])) });
+  // "Tudo"/"Só ver" não mexem no lance real (perigo): ele só se marca um a um.
+  const tudo = (email, v, alterar = v) => setPerm({ ...perm, [email]: Object.fromEntries(PERMISSOES.flatMap((x) => [[x.id, x.perigo ? !!(perm[email] && perm[email][x.id]) && v !== false : v], ...(x.soVer ? [] : [[ka(x.id), alterar]])])) });
   // Altera liga o Ver; tirar o Ver tira o Altera
   const marcar = (email, id, campo, v) => {
     const atual = { ...perm[email] };

@@ -157,7 +157,9 @@ export default function RoboAoVivo({ ctx, foco = null }) {
     const r = await sb.from("robo_itens").update({ ...patch, atualizado_em: new Date().toISOString() }).eq("processo_id", pid).eq("numero", numero);
     if (erroOu(r)) carregar();
   };
-  // Lance real: só o dono da conta (o banco confere).
+  // Lance real: o dono, ou quem tem a permissão "Lance real" (Auraxis libera) nos processos no nome dela (o banco confere).
+  const temLance = ctx.admin || ctx.perm("robo_lance");
+  const podeLance = (d) => ctx.admin || (ctx.perm("robo_lance") && d.pessoa === quem);
   const lanceReal = async (d, ligar) => {
     if (ligar) {
       const t = prompt("LANCE REAL: o robô vai enviar lances de verdade no portal, neste processo, nos itens que você liberar (nunca abaixo do valor mínimo).\nO regulamento do Portal de Compras Públicas proíbe robô sem autorização da ECUSTOMIZE: o risco é da empresa.\n\nPara ligar, digite LANCE REAL:");
@@ -165,24 +167,24 @@ export default function RoboAoVivo({ ctx, foco = null }) {
       if (erroOu(await sb.rpc("robo_lance_real", { p_processo: d.processo_id, p_ligar: true, p_confirmacao: t }))) { ctx.notify("Lance real ligado. Agora libere item a item na coluna “Lance real”."); carregar(); }
     } else if (erroOu(await sb.rpc("robo_lance_real", { p_processo: d.processo_id, p_ligar: false }))) { ctx.notify("Lance real desligado: o robô volta a só observar."); carregar(); }
   };
-  // "🔴 Iniciar valendo" (pedido do dono, 03/12/2026): num clique só, inicia a disputa, liga o lance real e libera
+  // "🔴 Iniciar disputa" (pedido do dono, 03/12/2026; antes "Iniciar valendo"): num clique só, inicia a disputa, liga o lance real e libera
   // todos os itens "Vamos disputar" que têm valor mínimo. Item sem mínimo fica fora (o robô nunca lança sem ele).
   const iniciarValendo = async (d) => {
     const { data: its, error } = await sb.from("itens").select("numero,valor_minimo").eq("processo_id", d.processo_id).eq("participar", true).order("numero");
     if (error) return ctx.notify(error.message);
     const com = (its || []).filter((i) => Number(i.valor_minimo) > 0), sem = (its || []).length - com.length;
-    if (!com.length) return ctx.notify("Nenhum item “Vamos disputar” com valor mínimo: defina os mínimos antes de iniciar valendo.");
-    const t = prompt(`INICIAR VALENDO: o robô vai dar lances DE VERDADE no portal em ${com.length} item(ns) (${com.map((i) => i.numero).join(", ")}), nunca abaixo do valor mínimo de cada um.${sem ? `
+    if (!com.length) return ctx.notify("Nenhum item “Vamos disputar” com valor mínimo: defina os mínimos antes de iniciar a disputa.");
+    const t = prompt(`INICIAR DISPUTA (lance real): o robô vai dar lances DE VERDADE no portal em ${com.length} item(ns) (${com.map((i) => i.numero).join(", ")}), nunca abaixo do valor mínimo de cada um.${sem ? `
 ${sem} item(ns) sem valor mínimo ficam de fora.` : ""}
 O regulamento do Portal de Compras Públicas proíbe robô sem autorização da ECUSTOMIZE: o risco é da empresa.
 
 Para confirmar, digite LANCE REAL:`);
     if (t == null) return;
     if (!erroOu(await sb.rpc("robo_iniciar_disputa", { p_processo: d.processo_id }))) return;
-    if (!erroOu(await sb.rpc("robo_lance_real", { p_processo: d.processo_id, p_ligar: true, p_confirmacao: t }))) return;
+    if (!erroOu(await sb.rpc("robo_lance_real", { p_processo: d.processo_id, p_ligar: true, p_confirmacao: t }))) { ctx.notify("A disputa foi iniciada, mas SÓ OBSERVANDO: o lance real não ligou (veja o aviso acima)."); carregar(); return; }
     let ok = 0;
     for (const i of com) if (erroOu(await sb.rpc("robo_liberar_item", { p_processo: d.processo_id, p_numero: i.numero, p_liberar: true }))) ok++;
-    ctx.notify(`Disputa iniciada VALENDO: lance real em ${ok} item(ns). Para parar na hora: 🛑 Parar processo.`);
+    ctx.notify(`Disputa iniciada com lance real em ${ok} item(ns). Para parar na hora: 🛑 Parar processo.`);
     carregar();
   };
   const liberarItem = async (pid, numero, liberar) => {
@@ -337,12 +339,12 @@ Para confirmar, digite LANCE REAL:`);
                   <div className="hint">Sessão <b>{dataHora(p?.data_sessao)}</b> · {lr ? <b style={{ color: "#DC2626" }}>lance real</b> : "só observar"}</div>
                   <div className="row-inline" style={{ flexWrap: "wrap" }}>
                     <button className={`btn ${d.parado ? "" : "danger"}`} onClick={() => mudarDisputa(d.processo_id, { parado: !d.parado })}>{d.parado ? "▶ Retomar processo" : "🛑 Parar processo"}</button>
-                    {ctx.admin && !ctx.celular && (lr
+                    {podeLance(d) && !ctx.celular && (lr
                       ? <button className="btn" onClick={() => lanceReal(d, false)}>⚪ Desligar lance real</button>
                       : <button className="btn danger" onClick={() => lanceReal(d, true)}>🔴 Ligar lance real</button>)}
                   </div>
                   {pode && !ctx.celular && <div className="row-inline" style={{ flexWrap: "wrap" }}>
-                    {ctx.admin && !ctx.celular && !lr && (!d.pessoa || d.pessoa === quem) && <button className="btn danger" onClick={() => iniciarValendo(d)}>🔴 Iniciar valendo</button>}
+                    {temLance && !ctx.celular && !lr && (!d.pessoa || d.pessoa === quem) && <button className="btn danger" onClick={() => iniciarValendo(d)}>🔴 Iniciar disputa</button>}
                     {(!d.pessoa || d.pessoa === quem) && <button className="btn" onClick={() => iniciarDisputa(d)}>{d.pessoa === quem && d.iniciada_em ? "↻ Iniciar de novo" : lr ? "▶ Iniciar a disputa" : "▶ Iniciar só observando"}</button>}
                     {d.pessoa && <span className="hint">▶ Disputa com <b>{nomePessoa(ctx.equipe, d.pessoa)}</b>{titularDe(d.pessoa) ? <> · robô de <b>{titularDe(d.pessoa).nome}</b>{titularDe(d.pessoa).no_portal ? " · 🔐 na sala" : ""}</> : <> · <b style={{ color: "#B45309" }}>robô desligado</b></>}</span>}
                     {d.pessoa && (d.pessoa === quem || ctx.admin) && <button className="btn danger" onClick={() => pararDisputa(d)}>⏹ Parar a disputa</button>}
@@ -393,7 +395,7 @@ Para confirmar, digite LANCE REAL:`);
                               {pode && !ctx.celular && <input type="checkbox" checked={r.ativo} onChange={(e) => mudarItem(d.processo_id, r.numero, { ativo: e.target.checked })} aria-label={`Robô ligado no item ${r.numero}`} />}{" "}
                               <button className={`btn mini ${r.parado ? "" : "danger"}`} style={{ padding: "2px 8px" }} onClick={() => mudarItem(d.processo_id, r.numero, { parado: !r.parado })}>{r.parado ? "Retomar" : "Parar"}</button>
                             </td>
-                            {lr && <td style={{ whiteSpace: "nowrap" }}>{ctx.admin && !ctx.celular
+                            {lr && <td style={{ whiteSpace: "nowrap" }}>{podeLance(d) && !ctx.celular
                               ? <label style={{ display: "flex", gap: 4, alignItems: "center", color: r.lance_liberado ? "#DC2626" : undefined, fontWeight: r.lance_liberado ? 700 : 400 }}><input type="checkbox" checked={!!r.lance_liberado} disabled={!(Number(it.valor_minimo) > 0)} onChange={(e) => liberarItem(d.processo_id, r.numero, e.target.checked)} />{r.lance_liberado ? "liberado" : Number(it.valor_minimo) > 0 ? "liberar" : "sem mínimo"}</label>
                               : r.lance_liberado ? <b style={{ color: "#DC2626" }}>liberado</b> : <span className="hint">não</span>}</td>}
                             <td>{dd.situacao || <span className="hint">—</span>}</td>
