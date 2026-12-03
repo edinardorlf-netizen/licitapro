@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import Simulador from "./Simulador.jsx";
 import RoboAoVivo from "./RoboAoVivo.jsx";
-import { Computadores } from "./Arremate.jsx";
+import { Computadores, MeusProcessos } from "./Arremate.jsx";
 
 // Arremate Auraxis (03/12/2026, pedido do dono): o robô de lances é um app separado (arremate.html), com o mesmo
 // login e o mesmo banco do LicitaPro. Aqui no LicitaPro a aba Lances só leva até ele.
@@ -364,6 +364,7 @@ const TABS = [
   { id: "ajustes", nome: "Ajustes", icon: "cog" },
 ];
 const TABS_ARREMATE = [
+  { id: "meus", nome: "Meus processos", curto: "Processos", icon: "folder" },
   { id: "robo", nome: "Lances ao vivo", curto: "Ao vivo", icon: "bot" },
   { id: "simulador", nome: "Simulador", icon: "scale", pc: true },
   { id: "computadores", nome: "Computadores", icon: "pc" },
@@ -372,7 +373,7 @@ const TABS_APP = ARREMATE ? TABS_ARREMATE : TABS;
 // Celular: a barra de baixo mostra só estas (as outras ficam em "Mais")
 const BNAV_FIXAS = ["inicio", "processos", "radar", "orcamentos"];
 // Permissão que libera cada aba (Ajustes sempre aparece: conta e alertas)
-const PERM_ABA = { inicio: "processos", radar: "radar", processos: "processos", proposta: "proposta", contratos: "contratos", demandas: "demandas", catalogo: "catalogo", reequilibrio: "reequilibrio", agenda: "agenda", robo: "robo", orcamentos: "orcamentos", financeiro: "financeiro", simulador: "robo", computadores: "robo" };
+const PERM_ABA = { inicio: "processos", radar: "radar", processos: "processos", proposta: "proposta", contratos: "contratos", demandas: "demandas", catalogo: "catalogo", reequilibrio: "reequilibrio", agenda: "agenda", robo: "robo", orcamentos: "orcamentos", financeiro: "financeiro", simulador: "robo", computadores: "robo", meus: "robo", disputa: "robo" };
 
 /* ============================================================
    Sessão
@@ -500,6 +501,8 @@ function lerHash() {
   const h = (typeof location !== "undefined" ? location.hash : "").replace(/^#/, "");
   const m = h.match(/^p=([0-9a-f-]{36})$/i);
   if (m) return { tab: "processos", proc: m[1] };
+  const md = h.match(/^disputa=([0-9a-f-]{36})$/i);
+  if (ARREMATE && md) return { tab: "disputa", proc: null, disputa: md[1] };
   if (ARREMATE) return { tab: TABS_ARREMATE.some((t) => t.id === h) ? h : "robo", proc: null };
   if (TABS.some((t) => t.id === h)) return { tab: h, proc: null };
   return { tab: "inicio", proc: null };
@@ -607,7 +610,7 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   // Aba sem permissão (ex.: link antigo): vai para a primeira liberada
   useEffect(() => {
     if (!admin && !eu) return; // ainda carregando a equipe
-    if (!abas.some((t) => t.id === tab)) { setProcId(null); setTab(abas[0] ? abas[0].id : "ajustes"); }
+    if (!(tab === "disputa" && perm("robo")) && !abas.some((t) => t.id === tab)) { setProcId(null); setTab(abas[0] ? abas[0].id : "ajustes"); }
   }, [tab, admin, eu && JSON.stringify(eu.permissoes), celular]);
 
   // Cada tela recebe "pode" (computador) e "podeEquipe" (qualquer aparelho) da sua própria área
@@ -623,6 +626,8 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   else if (tab === "contratos") tela = <Contratos ctx={ctxDe("contratos")} />;
   else if (tab === "demandas") tela = <Demandas ctx={ctxDe("demandas")} />;
   else if (tab === "agenda") tela = <Agenda ctx={ctx} />;
+  else if (ARREMATE && tab === "disputa" && inicial.disputa) tela = <RoboAoVivo ctx={ctxDe("robo")} foco={inicial.disputa} />;
+  else if (ARREMATE && tab === "meus") tela = <MeusProcessos ctx={ctxDe("robo")} />;
   else if (ARREMATE && tab === "robo") tela = <RoboAoVivo ctx={ctxDe("robo")} />;
   else if (ARREMATE && tab === "simulador") tela = <Simulador ctx={ctxDe("robo")} />;
   else if (ARREMATE && tab === "computadores") tela = <Computadores ctx={ctxDe("robo")} />;

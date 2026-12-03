@@ -270,11 +270,18 @@ async function sincronizarPelaSessao(acessoId: string, cookies: any[], deadline:
   }
 }
 
-async function sincronizar(empresaId: string | undefined, deadline: number, quem: string, contaId?: string) {
-  let q = db.from("acessos").select("id,empresa_id,conta_id,portal,usuario,senha_id,contas!inner(ativa)").not("senha_id", "is", null).eq("portal", "pcp").eq("contas.ativa", true);
+// pessoa: "Buscar meus processos" do Arremate (pedido do dono, 03/12/2026) usa só o login do PCP de quem clicou
+// (o dono, sem login próprio, usa o da empresa).
+async function sincronizar(empresaId: string | undefined, deadline: number, quem: string, contaId?: string, pessoa?: { email: string; admin: boolean }) {
+  let q = db.from("acessos").select("id,empresa_id,conta_id,portal,usuario,senha_id,pessoa,contas!inner(ativa)").not("senha_id", "is", null).eq("portal", "pcp").eq("contas.ativa", true);
   if (contaId) q = q.eq("conta_id", contaId);
   if (empresaId) q = q.eq("empresa_id", empresaId);
-  const { data: acessos } = await q;
+  let { data: acessos } = await q;
+  if (pessoa) {
+    const meus = (acessos || []).filter((a: any) => a.pessoa === pessoa.email);
+    acessos = meus.length ? meus : pessoa.admin ? (acessos || []).filter((a: any) => !a.pessoa) : [];
+    if (!acessos.length) throw new Error("Você ainda não tem login do Portal de Compras Públicas no seu nome. O dono cadastra em LicitaPro → Ajustes → Empresas e acessos.");
+  }
   if (!acessos || !acessos.length) throw new Error("Não há login do Portal de Compras Públicas guardado. Cadastre em Ajustes → Empresas e acessos.");
   const resultados: any[] = [];
   for (const a of acessos) {
@@ -414,6 +421,7 @@ Deno.serve(async (req) => {
       const ano = Number(body.ano) >= 2020 && Number(body.ano) <= 2100 ? Number(body.ano) : new Date().getFullYear();
       return json(await historico(ano, emp, deadline, quem, String(body.desde || ""), membro.conta_id));
     }
+    if (body.acao === "meus") return json(await sincronizar(emp, deadline, quem, membro.conta_id, { email, admin: membro.papel === "admin" }));
     return json(await sincronizar(emp, deadline, quem, membro.conta_id));
   } catch (e) {
     return json({ erro: String((e as Error).message || e) }, 500);

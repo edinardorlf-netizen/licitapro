@@ -103,6 +103,7 @@ function erro(chave, msg, extra = {}) {
 // ---------- Estado ----------
 let eraTitular = null;
 let sincEnviando = false;
+let teveIniciada = false;
 const LIGOU_EM = new Date().toISOString(); // Arremate: o último computador ligado da pessoa é o que entra na sala   // Arremate: este computador é o titular da pessoa?
 let ultimoPulso = null;      // resposta do último pulso
 let pulsoOkEm = 0;
@@ -119,6 +120,7 @@ function sala(pid) {
 // A disputa está "quente" (ler a cada 3 s) perto da hora da sessão ou com item em disputa.
 function quente(d, s) {
   const ini = d.data_sessao ? Date.parse(d.data_sessao) : null;
+  if (d.iniciada) return true; // "Iniciar a disputa" no Arremate: sala aberta e leitura de 3 em 3 s já
   const perto = ini && Date.now() > ini - 20 * 60e3 && Date.now() < ini + 12 * 3600e3;
   const emDisputa = [...s.itens.values()].some((i) => ["aberto", "reta_final", "aleatorio", "fechado"].includes(portal.faseDe(i.situacao)));
   return !!(perto || emDisputa);
@@ -381,7 +383,7 @@ async function cuidarDoNavegador(disputas) {
   // Sala aberta com o login só onde a empresa tem proposta (etapa proposta/disputa) e na hora da sessão.
   // v11 (Arremate): só nos processos em que alguém clicou "Participar" (d.login). Sem disputa com login, o robô sai
   // do portal (fecha o navegador) depois de 10 min sem uso: não fica logado à toa (pedido do dono, 03/12/2026).
-  const precisam = disputas.filter((d) => d.login !== false && d.pcp_codigo && ["proposta", "disputa"].includes(d.etapa) && quente(d, sala(d.processo_id)));
+  const precisam = disputas.filter((d) => d.login !== false && d.pcp_codigo && (d.iniciada || (["proposta", "disputa"].includes(d.etapa) && quente(d, sala(d.processo_id)))));
   if (precisam.length) navUsadoEm = Date.now();
   else if (ctxNav && !pedidoEmAndamento && Date.now() - navUsadoEm > 10 * 60e3) {
     log("Nenhuma disputa com participante agora: saindo do portal (navegador fechado).");
@@ -532,6 +534,30 @@ function jaRodando() {
   } catch { return false; }
 }
 
+// arremate://iniciar/<processo_id>/<email da pessoa> — vem do botão "▶ Iniciar a disputa" do Arremate (ABRIR.vbs).
+// Acha a chave da pessoa neste computador, avisa a nuvem (este computador vira o que participa e a sala abre já)
+// e sai; o ABRIR.vbs liga o robô em seguida (se já estiver ligado, ele pega a disputa no próximo sinal).
+async function abrirPeloLink(url) {
+  const m = String(url).match(/^arremate:\/*iniciar\/([0-9a-f-]{36})(?:\/([^/?#]+))?/i);
+  if (!m) { log(`Link do Arremate não reconhecido: ${String(url).slice(0, 120)}`); process.exit(1); }
+  const pid = m[1]; const pessoa = m[2] ? decodeURIComponent(m[2]).toLowerCase() : "";
+  let escolhida = null;
+  for (const k of CHAVES) {
+    try {
+      cfg.CHAVE = k.chave;
+      const q = await api("quem", {});
+      if (!pessoa || (q.pessoa || "").toLowerCase() === pessoa) { escolhida = k; break; }
+    } catch { /* chave de outra conta ou sem internet */ }
+  }
+  if (!escolhida) { log(`Este computador não tem o robô de ${pessoa || "quem clicou"}. Baixe o robô no Arremate (Computadores).`); process.exit(1); }
+  cfg.CHAVE = escolhida.chave;
+  try {
+    const r = await api("iniciar", { processo_id: pid });
+    log(`Disputa iniciada neste computador: ${r.processo || pid}.`);
+    process.exit(0);
+  } catch (e) { log(`Não consegui iniciar a disputa: ${e.message}`); process.exit(1); }
+}
+
 async function ligado() {
   if (jaRodando()) { log("O robô já está rodando neste computador. Nada a fazer."); process.exit(2); }
   fs.writeFileSync(PIDARQ, String(process.pid));
@@ -547,6 +573,18 @@ async function ligado() {
   let n = 0;
   while (true) {
     if (fs.existsSync(FLAG)) { log("PARAR.bat acionado. Desligando…"); await sair(2); }
+    // Arremate (pedido do dono, 03/12/2026): o robô NUNCA se desliga por tempo parado (almoço no meio da disputa,
+    // itens que demoram a abrir). Só desliga quando a pessoa clica em "⏹ Parar a disputa" no Arremate e não sobra
+    // outra disputa iniciada neste computador (ou pelo PARAR.bat / 🛑 Parar em Computadores).
+    if (ultimoPulso && CHAVES.length === 1) {
+      const iniciadas = (ultimoPulso.disputas || []).filter((d) => d.iniciada).length;
+      if (iniciadas) teveIniciada = true;
+      else if (teveIniciada && !pedidoEmAndamento) {
+        log("Disputa parada no Arremate (botão Parar). O robô se desliga; liga de novo pelo “Iniciar a disputa”.");
+        try { fs.writeFileSync(path.join(AQUI, "DESLIGADO.flag"), "desligado pelo botão Parar a disputa"); } catch { /* */ }
+        await sair(2);
+      }
+    }
     if (n % 10 === 0) try { fs.writeFileSync(PIDARQ, String(process.pid)); } catch { /* */ }
     const disputas = ultimoPulso?.disputas || [];
     // Disputas desligadas no app saem da memória
@@ -670,7 +708,8 @@ async function chefe() {
   }
 }
 
-if (modo === "ligado" && CHAVES.length > 1 && !process.env.ROBO_EMPRESA) await chefe();
+if (modo === "abrir") await abrirPeloLink(process.argv[3] || "");
+else if (modo === "ligado" && CHAVES.length > 1 && !process.env.ROBO_EMPRESA) await chefe();
 else if (modo === "ligado") await ligado();
 else if (modo === "login") await testeLogin();
 else if (modo === "teste") await testePublico(Number(process.argv[3]));

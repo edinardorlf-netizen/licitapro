@@ -101,12 +101,16 @@ async function pulso(C: string, body: any, E: any) {
   const novos = [...doDia].filter((id) => !jaTem.has(id)).map((id) => ({ processo_id: id, ligado: true, criado_por: "automático" }));
   if (novos.length) await db.from("robo_disputas").upsert(novos, { onConflict: "processo_id", ignoreDuplicates: true });
 
-  const { data: dispTodas } = await db.from("robo_disputas").select("processo_id,ligado,modo,parado,config,criado_por,pessoa").eq("conta_id", C).eq("ligado", true);
+  const { data: dispTodas } = await db.from("robo_disputas").select("processo_id,ligado,modo,parado,config,criado_por,pessoa,iniciada_em").eq("conta_id", C).eq("ligado", true);
   // Processo com alguém participando (robo_disputas.pessoa): vai para o computador titular dessa pessoa, que entra
   // na sala com o login dela. Sem ninguém participando: o computador principal só acompanha pelos dados públicos
   // (sem login: "o robô não fica logado à toa", pedido do dono 03/12/2026).
   const meu = (d: any) => d.pessoa ? (souTitular && d.pessoa === E.pessoa) : !!E.principal;
-  const disp = (dispTodas || []).filter((d: any) => meu(d) && (d.criado_por !== "automático" || doDia.has(d.processo_id)));
+  // "Iniciar a disputa" hoje (pedido do dono, 03/12/2026): o robô abre a sala já, mesmo fora do horário da sessão
+  // Disputa iniciada no Arremate fica até a pessoa clicar em "Parar a disputa" (pedido do dono: nada para por tempo;
+  // a disputa pode virar a noite). Limite de 3 dias só para não ficar presa se esquecerem de parar.
+  const iniciadaHoje = (d: any) => !!d.iniciada_em && Date.now() - Date.parse(d.iniciada_em) < 3 * 864e5;
+  const disp = (dispTodas || []).filter((d: any) => meu(d) && (d.criado_por !== "automático" || doDia.has(d.processo_id) || iniciadaHoje(d)));
   const ids = disp.map((d: any) => d.processo_id);
   const disputas: any[] = [];
   if (ids.length) {
@@ -140,11 +144,11 @@ async function pulso(C: string, body: any, E: any) {
       if (!p) continue;
       const diaP = p.data_sessao ? new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(p.data_sessao)) : "";
       const ontemSP = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(Date.now() - 864e5));
-      if (!(diaP === hojeSP || (p.etapa === "disputa" && diaP >= ontemSP && diaP <= hojeSP))) continue;
+      if (!(diaP === hojeSP || (p.etapa === "disputa" && diaP >= ontemSP && diaP <= hojeSP) || iniciadaHoje(d))) continue;
       const e: any = porEmp.get(p.empresa_id);
       disputas.push({
         processo_id: p.id, pcp_codigo: p.pcp_codigo, pcp_path: p.pcp_path, portal: p.portal, orgao: p.orgao, numero: p.numero,
-        data_sessao: p.data_sessao, etapa: p.etapa, empresa_id: p.empresa_id, modo: d.modo, login: !!d.pessoa, pessoa: d.pessoa || null, parado: d.parado, config: d.config || {},
+        data_sessao: p.data_sessao, etapa: p.etapa, empresa_id: p.empresa_id, modo: d.modo, login: !!d.pessoa, pessoa: d.pessoa || null, iniciada: iniciadaHoje(d), parado: d.parado, config: d.config || {},
         empresa: { nome: e?.nome || cfgG?.empresa_nome || "", apelidos: e?.apelidos || "", cnpj: e?.cnpj || "" },
         itens: (rItens || []).filter((r: any) => r.processo_id === p.id).map((r: any) => {
           const i: any = porItem.get(`${p.id}:${r.numero}`) || {};
@@ -211,6 +215,26 @@ async function proposta(C: string, body: any) {
   if (!p) throw new Error("processo não encontrado");
   const { data: itens } = await db.from("itens").select("numero,descricao,quantidade,unidade,preco_unit,preco_total,marca,anvisa,participar").eq("processo_id", body.processo_id).order("numero");
   return { processo: p, itens: (itens || []).filter((i: any) => i.participar && i.preco_unit != null) };
+}
+
+// "▶ Iniciar a disputa" no app abriu o link arremate:// neste computador: o robô avisa aqui. O processo fica no nome
+// da pessoa dona do robô, este computador vira o titular dela (ligado_em = agora) e a sala abre na hora.
+async function iniciar(C: string, E: any, body: any) {
+  if (!E.id || !E.pessoa) throw new Error("Este robô não é de uma pessoa: baixe o robô de novo pelo Arremate.");
+  const pid = String(body.processo_id || "");
+  if (!UUID.test(pid)) throw new Error("processo inválido");
+  const { data: p } = await db.from("processos").select("id,orgao,numero,portal").eq("conta_id", C).eq("id", pid).maybeSingle();
+  if (!p) throw new Error("processo não encontrado");
+  const { data: d } = await db.from("robo_disputas").select("pessoa,modo").eq("processo_id", pid).maybeSingle();
+  if (d?.pessoa && d.pessoa !== E.pessoa) throw new Error("Este processo está com outra pessoa no Arremate.");
+  const agora = new Date().toISOString();
+  await db.from("robo_estacoes").update({ ligado_em: agora, sinal_em: agora, status: "iniciando" }).eq("id", E.id);
+  await db.from("robo_estacoes").update({ titular: false }).eq("conta_id", C).eq("pessoa", E.pessoa).neq("id", E.id);
+  await db.from("robo_estacoes").update({ titular: true }).eq("id", E.id);
+  const { error } = await db.from("robo_disputas").upsert({ conta_id: C, processo_id: pid, ligado: true, parado: false, pessoa: E.pessoa, escolhido_por: E.pessoa, escolhido_em: agora, iniciada_em: agora, criado_por: E.pessoa }, { onConflict: "processo_id" });
+  if (error) throw new Error(error.message);
+  await db.from("robo_eventos").insert({ conta_id: C, processo_id: pid, tipo: "status", motivo: `Disputa iniciada em ${E.nome} (${p.orgao || ""} ${p.numero || ""}).` });
+  return { ok: true, processo: `${p.orgao || ""} ${p.numero || ""}`.trim() };
 }
 
 // O robô está no portal e mandou os cookies da sessão dele: a leitura do Acesso Rápido (licita-sinc) roda com eles,
@@ -289,6 +313,8 @@ Deno.serve(async (req) => {
       case "lance_dado": return json(await lanceDado(C, body));
       case "verificar": return json(await verificar(C, body));
       case "sinc_sessao": return json(await sincSessao(E, body));
+      case "iniciar": return json(await iniciar(C, E, body));
+      case "quem": return json({ pessoa: E.pessoa || null, nome: E.nome || "" });
       default: return json({ erro: "ação desconhecida" }, 400);
     }
   } catch (e) {
