@@ -366,7 +366,7 @@ async function verificarProcesso(p: any, opts: { inicial?: boolean } = {}) {
       const codigo = p.pcp_codigo || pcpCodigoDe(p.pcp_path);
       if (!alvo && codigo) {
         const proc = await pcpGet(`/v2/licitacao/${p.pcp_path}`);
-        const pub = proc?.dataHoraPublicacao ? new Date(Date.parse(proc.dataHoraPublicacao) - 3 * 3600e3).toISOString().slice(0, 10) : null;
+        const pub = proc?.dataHoraPublicacao ? new Date(Date.parse(brt(proc.dataHoraPublicacao)!) - 3 * 3600e3).toISOString().slice(0, 10) : null;
         const uf = String(p.pcp_path).split("/")[0].toUpperCase();
         if (pub && /^[A-Z]{2}$/.test(uf)) alvo = await acharNoPncpPeloDia(codigo, pub, uf);
       }
@@ -509,9 +509,10 @@ async function verificarProcesso(p: any, opts: { inicial?: boolean } = {}) {
         add({ fonte: "portal", tipo: "situacao", titulo: `Situação no portal: ${status}`, ocorrido_em: new Date().toISOString(), importante: true, chave: `pcp-sit-${hash(status)}-${Date.now()}` });
       }
       upd.situacao_portal = status;
-      if (proc.dataHoraAbertura) upd.data_sessao = proc.dataHoraAbertura;
-      upd.prazo_impugnacao = proc.dataHoraLimiteImpugnacoes || null;
-      upd.prazo_esclarecimento = proc.dataHoraLimiteEsclarecimentos || proc.dataHoraLimiteEsclarecimento || null;
+      // O PCP manda data/hora de Brasília sem fuso ("2026-12-03T09:30:00"): brt() acrescenta -03:00.
+      if (proc.dataHoraAbertura) upd.data_sessao = brt(proc.dataHoraAbertura);
+      upd.prazo_impugnacao = brt(proc.dataHoraLimiteImpugnacoes);
+      upd.prazo_esclarecimento = brt(proc.dataHoraLimiteEsclarecimentos || proc.dataHoraLimiteEsclarecimento);
       if ((!p.orgao || inicial) && proc.razaoSocialComprador) upd.orgao = proc.razaoSocialComprador;
       if ((!p.numero || inicial) && proc.numeroProcesso) upd.numero = proc.numeroProcesso;
       if (!p.objeto) upd.objeto = proc.resumo;
