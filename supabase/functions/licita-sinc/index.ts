@@ -242,6 +242,15 @@ async function sincronizarAcesso(a: any, deadline: number, quem: string) {
 }
 
 // contaId: só os acessos daquela conta (chamada pelo app); sem conta (tarefa automática), todas as contas ativas.
+// Arremate (03/12/2026, pedido do dono): o mesmo login do PCP em dois lugares derruba a sessão. Se um robô está no
+// portal agora com este login (robo_estacoes.no_portal, sinal nos últimos 2 min), a leitura automática pula o login
+// e tenta na próxima rodada, para não derrubar a sala de disputa.
+async function loginEmUsoPeloRobo(acessoId: string) {
+  const desde = new Date(Date.now() - 120000).toISOString();
+  const { data } = await db.from("robo_estacoes").select("nome").eq("acesso_id", acessoId).eq("no_portal", true).gt("sinal_em", desde).limit(1);
+  return data && data[0] ? String(data[0].nome || "robô") : null;
+}
+
 async function sincronizar(empresaId: string | undefined, deadline: number, quem: string, contaId?: string) {
   let q = db.from("acessos").select("id,empresa_id,conta_id,portal,usuario,senha_id,contas!inner(ativa)").not("senha_id", "is", null).eq("portal", "pcp").eq("contas.ativa", true);
   if (contaId) q = q.eq("conta_id", contaId);
@@ -251,6 +260,8 @@ async function sincronizar(empresaId: string | undefined, deadline: number, quem
   const resultados: any[] = [];
   for (const a of acessos) {
     if (Date.now() > deadline - 15000) break;
+    const robo = await loginEmUsoPeloRobo(a.id);
+    if (robo) { await db.from("acessos").update({ sinc_em: new Date().toISOString(), sinc_ok: true, sinc_msg: `Pulado: o robô (${robo}) está no portal com este login agora (para não derrubar a sessão).` }).eq("id", a.id); continue; }
     try {
       const r = await sincronizarAcesso(a, deadline, quem);
       await db.from("acessos").update({ sinc_em: new Date().toISOString(), sinc_ok: true, sinc_msg: `${r.novos.length} novo(s), ${r.ja} já acompanhado(s), ${r.ignorados} sem proposta ou encerrado(s)${r.removidos.length ? `, ${r.removidos.length} removido(s)` : ""}` }).eq("id", a.id);
@@ -331,6 +342,8 @@ async function historico(ano: number, empresaId: string | undefined, deadline: n
   const resultados: any[] = [];
   for (const a of acessos) {
     if (Date.now() > deadline - 30000) break;
+    const robo = await loginEmUsoPeloRobo(a.id);
+    if (robo) { await db.from("acessos").update({ hist_em: new Date().toISOString(), hist_msg: `Pulado: o robô (${robo}) está no portal com este login agora.` }).eq("id", a.id); continue; }
     try {
       const r = await historicoAcesso(a, ano, deadline, quem, desde);
       const msg = r.pendentes || r.naoConferidos.length

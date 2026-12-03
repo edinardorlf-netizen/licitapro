@@ -54,16 +54,16 @@ async function verificar(C: string, body: any) {
 }
 
 // Arremate Auraxis: cada pessoa pode ter vários computadores ligados (casa, empresa). Só um deles — o titular —
-// entra no portal pela pessoa (o mesmo login em dois lugares derruba a sessão do PCP). O preferido manda quando está
-// ligado; se o titular sumir (sem sinal há 30 s ou desligado), outro computador ligado da pessoa assume sozinho.
+// entra no portal pela pessoa (o mesmo login em dois lugares derruba a sessão do PCP). O titular é o computador em
+// que a pessoa clicou "Participar deste computador" (RPC robo_participar); se ele sumir (sem sinal há 30 s ou
+// desligado), outro computador ligado da pessoa assume sozinho.
 const ONLINE_MS = 30000;
 async function titularDe(C: string, pessoa: string | null) {
-  const { data: lista } = await db.from("robo_estacoes").select("id,pessoa,principal,preferido,titular,parado,sinal_em,status,criado_em").eq("conta_id", C).order("criado_em");
+  const { data: lista } = await db.from("robo_estacoes").select("id,pessoa,principal,titular,parado,sinal_em,status,criado_em").eq("conta_id", C).order("criado_em");
   const minhas = (lista || []).filter((s: any) => (s.pessoa || null) === pessoa);
   const ligado = (s: any) => !s.parado && s.status !== "desligado" && s.sinal_em && Date.now() - Date.parse(s.sinal_em) < ONLINE_MS;
   const atual = minhas.find((s: any) => s.titular);
-  const pref = minhas.find((s: any) => s.preferido && ligado(s));
-  const novo = pref || (atual && ligado(atual) ? atual : minhas.find(ligado)) || atual || null;
+  const novo = (atual && ligado(atual) ? atual : minhas.find(ligado)) || atual || null;
   if (novo && novo.id !== atual?.id) {
     await db.from("robo_estacoes").update({ titular: false }).eq("conta_id", C).in("id", minhas.map((s: any) => s.id));
     await db.from("robo_estacoes").update({ titular: true }).eq("id", novo.id);
@@ -73,7 +73,7 @@ async function titularDe(C: string, pessoa: string | null) {
 
 async function pulso(C: string, body: any, E: any) {
   const agora = new Date().toISOString();
-  const sinal = { versao: Number(body.versao) || null, sinal_em: agora, status: String(body.status || "").slice(0, 40), mensagem: String(body.mensagem || "").slice(0, 300), maquina: String(body.maquina || "").slice(0, 60) };
+  const sinal = { no_portal: body.no_portal === true, versao: Number(body.versao) || null, sinal_em: agora, status: String(body.status || "").slice(0, 40), mensagem: String(body.mensagem || "").slice(0, 300), maquina: String(body.maquina || "").slice(0, 60) };
   // Sinal de vida do robô desta pessoa (Arremate Auraxis: um robô por pessoa); o principal também no robo_estado antigo
   if (E.id) await db.from("robo_estacoes").update(sinal).eq("id", E.id);
   if (E.principal) await db.from("robo_estado").upsert({ conta_id: C, id: "pcp", ...sinal }, { onConflict: "conta_id,id" });
@@ -100,10 +100,10 @@ async function pulso(C: string, body: any, E: any) {
   if (novos.length) await db.from("robo_disputas").upsert(novos, { onConflict: "processo_id", ignoreDuplicates: true });
 
   const { data: dispTodas } = await db.from("robo_disputas").select("processo_id,ligado,modo,parado,config,criado_por,pessoa").eq("conta_id", C).eq("ligado", true);
-  // Cada processo é de uma pessoa (sem escolha = do dono da conta, dono do computador principal) e vai só para o
-  // computador titular dessa pessoa.
-  const donoDe = (d: any) => d.pessoa || T.principalPessoa;
-  const meu = (d: any) => souTitular && !!E.pessoa && donoDe(d) === E.pessoa || (!E.id && E.principal && !d.pessoa);
+  // Processo com alguém participando (robo_disputas.pessoa): vai para o computador titular dessa pessoa, que entra
+  // na sala com o login dela. Sem ninguém participando: o computador principal só acompanha pelos dados públicos
+  // (sem login: "o robô não fica logado à toa", pedido do dono 03/12/2026).
+  const meu = (d: any) => d.pessoa ? (souTitular && d.pessoa === E.pessoa) : !!E.principal;
   const disp = (dispTodas || []).filter((d: any) => meu(d) && (d.criado_por !== "automático" || doDia.has(d.processo_id)));
   const ids = disp.map((d: any) => d.processo_id);
   const disputas: any[] = [];
@@ -142,7 +142,7 @@ async function pulso(C: string, body: any, E: any) {
       const e: any = porEmp.get(p.empresa_id);
       disputas.push({
         processo_id: p.id, pcp_codigo: p.pcp_codigo, pcp_path: p.pcp_path, portal: p.portal, orgao: p.orgao, numero: p.numero,
-        data_sessao: p.data_sessao, etapa: p.etapa, empresa_id: p.empresa_id, modo: d.modo, parado: d.parado, config: d.config || {},
+        data_sessao: p.data_sessao, etapa: p.etapa, empresa_id: p.empresa_id, modo: d.modo, login: !!d.pessoa, pessoa: d.pessoa || null, parado: d.parado, config: d.config || {},
         empresa: { nome: e?.nome || cfgG?.empresa_nome || "", apelidos: e?.apelidos || "", cnpj: e?.cnpj || "" },
         itens: (rItens || []).filter((r: any) => r.processo_id === p.id).map((r: any) => {
           const i: any = porItem.get(`${p.id}:${r.numero}`) || {};
@@ -153,7 +153,7 @@ async function pulso(C: string, body: any, E: any) {
   }
   const { data: pedTodos } = await db.from("robo_pedidos").select("id,processo_id,tipo,criado_em").eq("conta_id", C).eq("status", "pendente").order("criado_em").limit(20);
   const dono = new Map((dispTodas || []).map((d: any) => [d.processo_id, d]));
-  const pedidos = (pedTodos || []).filter((p: any) => { const d = dono.get(p.processo_id); return d ? meu(d) : souTitular && E.pessoa === T.principalPessoa; }).slice(0, 5);
+  const pedidos = (pedTodos || []).filter((p: any) => { const d = dono.get(p.processo_id); return d ? !!d.pessoa && meu(d) : false; }).slice(0, 5);
   const { data: est } = E.id ? await db.from("robo_estacoes").select("parado").eq("id", E.id).maybeSingle() : { data: null as any };
   return { agora, parado_geral: !!estado?.parado_geral || !!est?.parado, versao_publicada: ver && ver[0] ? ver[0].versao : null, disputas, pedidos, estacao: { nome: E.nome, pessoa: E.pessoa, titular: souTitular } };
 }
@@ -169,6 +169,8 @@ async function login(C: string, body: any, E: any) {
   const a = (lista || []).find((x: any) => E.pessoa && x.pessoa === E.pessoa) || (E.principal || (E.pessoa && E.pessoa === principalPessoa) ? (lista || []).find((x: any) => !x.pessoa) : null);
   if (!a) throw new Error(E.principal || (E.pessoa && E.pessoa === principalPessoa) ? "Não há login do Portal de Compras Públicas guardado para essa empresa. Cadastre em Ajustes → Empresas e acessos."
     : `Não há login do Portal de Compras Públicas de ${E.nome}. O dono cadastra em Ajustes → Empresas e acessos, no nome dessa pessoa.`);
+  // Guarda qual login este robô usa: a leitura automática (licita-sinc) não entra com ele enquanto o robô está no portal
+  if (E.id) await db.from("robo_estacoes").update({ acesso_id: a.id }).eq("id", E.id);
   const { data: senha, error } = await db.rpc("senha_acesso", { p_id: a.id });
   if (error || !senha) throw new Error("A senha desse acesso não está guardada. Cadastre de novo em Ajustes → Empresas.");
   return { usuario: a.usuario, senha: String(senha) };

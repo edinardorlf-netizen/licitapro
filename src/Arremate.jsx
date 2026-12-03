@@ -1,9 +1,9 @@
 // =====================================================================
 // Arremate Auraxis · robô de lances (app separado do LicitaPro, mesmo login e mesmo banco)
 // Pedido do dono (03/12/2026): cada pessoa baixa o robô no computador que quiser (casa, empresa…),
-// todos ficam ligados e nenhum derruba o outro. Em cada momento só UM computador da pessoa entra no
-// portal (o "titular"): o mesmo login em dois lugares derruba a sessão do PCP. O preferido manda quando
-// está ligado; se ele desligar ou cair, outro computador ligado da pessoa assume sozinho (função licita-robo).
+// todos ficam ligados e nenhum derruba o outro. A pessoa participa de qualquer computador: "Participar deste
+// computador" no processo faz o robô DESTE computador entrar na sala (só ele, porque o mesmo login em dois lugares
+// derruba a sessão do PCP). Sem ninguém participando, o robô não entra no portal: só acompanha os dados públicos.
 // Tudo fica na nuvem (banco): processos, valores mínimos, regras, registro. O computador só roda o programa.
 // =====================================================================
 import React, { useState, useEffect, useCallback } from "react";
@@ -23,12 +23,17 @@ export const ligadoAgora = (s) => !!s && !s.parado && s.status !== "desligado" &
 export function useComputadores() {
   const [lista, setLista] = useState(null);
   const carregar = useCallback(async () => {
-    const { data, error } = await sb.from("robo_estacoes").select("id,nome,pessoa,principal,versao,sinal_em,status,mensagem,maquina,parado,titular,preferido,criado_em").order("criado_em");
+    const { data, error } = await sb.from("robo_estacoes").select("id,nome,pessoa,principal,versao,sinal_em,status,mensagem,maquina,parado,titular,no_portal,criado_em").order("criado_em");
     if (!error) setLista(data || []);
   }, []);
   useEffect(() => { carregar(); const t = setInterval(carregar, 5000); return () => clearInterval(t); }, [carregar]);
   return [lista, carregar];
 }
+
+// Qual dos computadores é este (guardado no navegador ao baixar o robô ou ao marcar "É este computador")
+const CHAVE_LOCAL = "arremate.computador";
+export const computadorLocal = () => { try { return localStorage.getItem(CHAVE_LOCAL) || ""; } catch (e) { return ""; } };
+const marcarLocal = (id) => { try { localStorage.setItem(CHAVE_LOCAL, id); } catch (e) { /* sem armazenamento */ } };
 
 export const nomePessoa = (equipe, email) => {
   const p = (equipe || []).find((x) => x.email === email);
@@ -66,32 +71,36 @@ export function Computadores({ ctx }) {
   const erroOu = (r) => { if (r.error) ctx.notify(r.error.message); return !r.error; };
 
   const baixar = async () => {
-    const nome = prompt("Nome deste computador (ex.: Casa, Empresa, Notebook):", (lista || []).some((s) => s.pessoa === eu) ? "Casa" : "Empresa");
+    const nome = prompt("Nome do computador onde o robô vai ficar (ex.: Casa, Empresa, Notebook):", (lista || []).some((s) => s.pessoa === eu) ? "Casa" : "Empresa");
     if (nome == null) return;
     setBusy(true);
     try {
       const { data, error } = await sb.rpc("robo_minha_chave", { p_nome: nome, p_maquina: null });
       if (error) throw error;
       await montarZip(data, nomePessoa(ctx.equipe, eu));
+      // O novo computador costuma ser este: o navegador guarda para o botão "Participar deste computador"
+      const { data: novos } = await sb.from("robo_estacoes").select("id").eq("pessoa", eu).order("criado_em", { ascending: false }).limit(1);
+      if (novos && novos[0]) marcarLocal(novos[0].id);
       ctx.notify("Robô baixado. Leve o arquivo para o computador, extraia e dê dois cliques em INSTALAR.bat.");
       carregar();
     } catch (e) { ctx.notify(e.message || String(e)); }
     setBusy(false);
   };
-  const usar = async (s) => { if (erroOu(await sb.rpc("robo_usar_computador", { p_estacao: s.id }))) { ctx.notify(`${s.nome} é o seu computador preferido.`); carregar(); } };
+  const [local, setLocal] = useState(computadorLocal());
+  const ehEste = (s) => { marcarLocal(s.id); setLocal(s.id); ctx.notify(`Este navegador está no computador "${s.nome}".`); };
   const renomear = async (s) => { const n = prompt("Novo nome:", s.nome); if (n && erroOu(await sb.rpc("robo_renomear_computador", { p_estacao: s.id, p_nome: n }))) carregar(); };
   const remover = async (s) => {
     if (!confirm(`Remover "${s.nome}"? A chave desse computador para de funcionar na hora (o robô dele fica sem processos).`)) return;
     if (erroOu(await sb.rpc("robo_remover_estacao", { p_estacao: s.id }))) carregar();
   };
   const parar = async (s) => {
-    if (!s.parado && !confirm(`Parar o robô de "${s.nome}"? Se outro computador dessa pessoa estiver ligado, ele assume os processos. Para parar os lances de vez, use 🛑 Parar robô em Lances ao vivo.`)) return;
+    if (!s.parado && !confirm(`Parar o robô de "${s.nome}"? Se outro computador dessa pessoa estiver ligado, ele assume os processos em que ela participa. Para parar os lances de vez, use 🛑 Parar robô em Lances ao vivo.`)) return;
     if (erroOu(await sb.from("robo_estacoes").update({ parado: !s.parado, atualizado_por: eu }).eq("id", s.id))) carregar(); };
 
   const pessoas = [...new Set((lista || []).map((s) => s.pessoa || ""))].sort((a, b) => (a === eu ? -1 : b === eu ? 1 : a.localeCompare(b)));
   return (
     <div className="stack">
-      <div className="top"><div><h1>Computadores com o robô</h1><p>Baixe o robô em <b>quantos computadores quiser</b> (casa, empresa…). Todos ficam ligados; em cada momento só <b>um</b> computador de cada pessoa entra no portal com o login dela, porque o mesmo login em dois lugares derruba a sessão. O <b>preferido</b> manda quando está ligado; se ele desligar, outro computador seu assume sozinho.</p></div></div>
+      <div className="top"><div><h1>Computadores com o robô</h1><p>Baixe o robô em <b>quantos computadores quiser</b> (casa, empresa…) e participe de qualquer um: no processo, <b>“▶ Participar deste computador”</b>. O robô só entra no portal com o seu login quando você participa, e só por um computador de cada vez (o mesmo login em dois lugares derruba a sessão). Sem ninguém participando, ele só acompanha os dados públicos.</p></div></div>
       <div className="banner info"><span>☁️ Tudo fica guardado na nuvem: processos, valores mínimos, regras e o registro dos lances. Se um computador quebrar, é só baixar o robô em outro: nada se perde.</span></div>
       {podeRobo && !ctx.celular && (
         <div className="card form">
@@ -121,15 +130,15 @@ export function Computadores({ ctx }) {
                     const on = ligadoAgora(s);
                     return (
                       <tr key={s.id}>
-                        <td><b>{s.nome}</b>{s.preferido && <span className="hint"> · ⭐ preferido</span>}{s.principal && <span className="hint"> · principal</span>}<div className="hint">{s.maquina || ""}{s.versao ? ` · v${s.versao}` : ""}</div></td>
+                        <td><b>{s.nome}</b>{s.id === local && <span className="hint"> · 📍 este computador</span>}{s.principal && <span className="hint"> · principal</span>}<div className="hint">{s.maquina || ""}{s.versao ? ` · v${s.versao}` : ""}</div></td>
                         <td>
                           <b style={{ color: s.parado ? "#B91C1C" : on ? "#15803D" : "#64748B" }}>{s.parado ? "🛑 Parado" : on ? "● Ligado" : "○ Desligado"}</b>
-                          {on && s.titular && <div className="hint">É ele que entra no portal agora</div>}
-                          {on && !s.titular && <div className="hint">Na reserva (outro computador está no portal)</div>}
+                          {on && s.no_portal && <div className="hint">🔐 No portal agora (sala de disputa)</div>}
+                          {on && !s.no_portal && <div className="hint">Fora do portal (só acompanha)</div>}
                         </td>
                         <td className="hint">{dataHora(s.sinal_em)}{s.mensagem ? <div>{s.mensagem}</div> : null}</td>
                         <td style={{ whiteSpace: "nowrap" }}>
-                          {meu && !s.preferido && <button className="btn ghost sm" onClick={() => usar(s)}>⭐ Usar este</button>}{" "}
+                          {s.pessoa === eu && s.id !== local && <button className="btn ghost sm" onClick={() => ehEste(s)} title="Marque no navegador do computador onde este robô está instalado">📍 É este computador</button>}{" "}
                           {meu && <button className="btn ghost sm" onClick={() => renomear(s)}>Renomear</button>}{" "}
                           <button className={`btn sm ${s.parado ? "" : "danger"}`} onClick={() => parar(s)}>{s.parado ? "▶ Religar" : "🛑 Parar"}</button>{" "}
                           {meu && !s.principal && <button className="btn ghost sm" onClick={() => remover(s)}>Remover</button>}

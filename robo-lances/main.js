@@ -330,6 +330,8 @@ async function credenciais(empresaId) {
   return api("login", { empresa_id: empresaId });
 }
 let loginBloqueadoAte = 0;
+let navUsadoEm = 0;
+let pedidoEmAndamento = false;
 let loginTentativas = [];
 async function navegador() {
   if (ctxNav) return ctxNav;
@@ -359,7 +361,15 @@ async function cuidarDoNavegador(disputas) {
     return;
   }
   // Sala aberta com o login só onde a empresa tem proposta (etapa proposta/disputa) e na hora da sessão.
-  const precisam = disputas.filter((d) => d.pcp_codigo && ["proposta", "disputa"].includes(d.etapa) && quente(d, sala(d.processo_id)));
+  // v11 (Arremate): só nos processos em que alguém clicou "Participar" (d.login). Sem disputa com login, o robô sai
+  // do portal (fecha o navegador) depois de 10 min sem uso: não fica logado à toa (pedido do dono, 03/12/2026).
+  const precisam = disputas.filter((d) => d.login !== false && d.pcp_codigo && ["proposta", "disputa"].includes(d.etapa) && quente(d, sala(d.processo_id)));
+  if (precisam.length) navUsadoEm = Date.now();
+  else if (ctxNav && !pedidoEmAndamento && Date.now() - navUsadoEm > 10 * 60e3) {
+    log("Nenhuma disputa com participante agora: saindo do portal (navegador fechado).");
+    try { await ctxNav.close(); } catch { /* já fechado */ }
+    ctxNav = null;
+  }
   if (!precisam.length || Date.now() < loginBloqueadoAte) return;
   let ctx;
   try { ctx = await navegador(); }
@@ -413,6 +423,7 @@ async function atenderPedidos(pedidos) {
     pedidosFeitos.add(p.id);
     if (!usarLogin()) { await api("pedido", { id: p.id, status: "erro", mensagem: "Login no portal desligado no robô (USAR_LOGIN=nao no config.env). Ligue só depois de decidir sobre o regulamento do portal." }).catch(() => {}); continue; }
     await api("pedido", { id: p.id, status: "andamento", mensagem: "O robô está preenchendo…" }).catch(() => {});
+    pedidoEmAndamento = true; navUsadoEm = Date.now();
     try {
       const dados = await api("proposta", { processo_id: p.processo_id });
       const ctx = await navegador();
@@ -425,6 +436,9 @@ async function atenderPedidos(pedidos) {
       const msg = e.message.split("\n")[0];
       await api("pedido", { id: p.id, status: "erro", mensagem: msg }).catch(() => {});
       erro(`prop-${p.id}`, `Preencher proposta: ${msg}`, { processo_id: p.processo_id });
+    } finally {
+      // A pessoa confere e envia a proposta na janela do robô: o navegador fica aberto mais 30 min
+      pedidoEmAndamento = false; navUsadoEm = Date.now() + 20 * 60e3;
     }
   }
 }
@@ -452,7 +466,7 @@ async function atualizarSePrecisar(versaoPublicada) {
 async function pulso() {
   const ativas = [...salas.values()].filter((s) => s.okEm && Date.now() - s.okEm < 60000).length;
   try {
-    const r = await api("pulso", { versao: VERSAO, status: statusTxt, maquina: cfg.MAQUINA || os.hostname(), mensagem: `${ativas} disputa(s) sendo lida(s) · ${fila.length} evento(s) na fila` });
+    const r = await api("pulso", { no_portal: !!ctxNav, versao: VERSAO, status: statusTxt, maquina: cfg.MAQUINA || os.hostname(), mensagem: `${ativas} disputa(s) sendo lida(s) · ${fila.length} evento(s) na fila` });
     if (!pulsoOkEm || Date.now() - pulsoOkEm > 30000) log(`Conectado ao LicitaPro. ${r.disputas.length} disputa(s) ligada(s).`);
     ultimoPulso = r; pulsoOkEm = Date.now();
     const titular = r.estacao ? r.estacao.titular !== false : true;
