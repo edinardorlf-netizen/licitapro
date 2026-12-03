@@ -41,7 +41,8 @@ async function montarZip(chave, nome) {
   for (const a of ARQUIVOS) {
     const r = await fetch(base + a, { cache: "no-store" });
     if (!r.ok) throw new Error(`Não consegui baixar ${a} (${r.status}).`);
-    arquivos[`robo-lances/${a}`] = new Uint8Array(await r.arrayBuffer());
+    // .bat/.vbs/.txt com quebra de linha do Windows (o cmd se perde com rótulos em arquivo só com LF)
+    arquivos[`robo-lances/${a}`] = /\.(bat|vbs|txt)$/i.test(a) ? strToU8((await r.text()).replace(/\r?\n/g, "\r\n")) : new Uint8Array(await r.arrayBuffer());
   }
   const env = [
     "# Arremate Auraxis · chave do robô deste computador. NÃO mande por WhatsApp nem e-mail.",
