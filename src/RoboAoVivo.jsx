@@ -38,6 +38,7 @@ export default function RoboAoVivo({ ctx }) {
   const [novo, setNovo] = useState("");
   const [som, setSom] = useState(true);
   const [preparar, setPreparar] = useState("");
+  const [abertos, setAbertos] = useState({});
   const ultimoId = useRef(0);
   const somRef = useRef(som); somRef.current = som;
   const pode = ctx.pode;
@@ -170,20 +171,37 @@ export default function RoboAoVivo({ ctx }) {
   const candidatos = procs.filter((p) => p.portal === "pcp" && !ligados.has(p.id) && aindaNao(p))
     .sort((a, b) => String(a.data_sessao || "9").localeCompare(String(b.data_sessao || "9")));
   const ultimaDecisao = (pid, n) => eventos.find((e) => e.processo_id === pid && e.numero === n && (e.tipo === "decisao" || e.tipo === "lance"));
+  // Última leitura da sala do item (fase, melhor lance, posição): vem das decisões, não do evento de lance enviado
+  const ultimaLeitura = (pid, n) => eventos.find((e) => e.processo_id === pid && e.numero === n && e.tipo === "decisao" && e.dados && e.dados.situacao !== undefined);
   // Próximas sessões (7 dias) do Portal: o que vai entrar no robô no dia e o que ainda falta
   const naLista = new Set(lista.map((d) => d.processo_id));
   const proximas = procs.filter((p) => p.portal === "pcp" && !naLista.has(p.id) && ["analise", "participar", "proposta", "suspenso"].includes(p.etapa)
     && p.data_sessao && Date.parse(p.data_sessao) > Date.now() - 3600e3 && Date.parse(p.data_sessao) < Date.now() + 10 * 24 * 3600e3)
     .sort((a, b) => String(a.data_sessao).localeCompare(String(b.data_sessao)));
 
+  // Regras da disputa: mesmo quadro do simulador (editável por quem altera, no computador)
+  const editaRegras = pode && !ctx.celular;
+  const regra = (conf, setConf, k) => (editaRegras ? (
+    <div className="row-inline" style={{ gap: 6, flexWrap: "nowrap" }}>
+      <input key={`${k}-${conf[k].valor}`} className="input num mini" defaultValue={fmtIn(conf[k].valor)} onBlur={(e) => setConf(k, { ...conf[k], valor: parseNum(e.target.value) || 0 })} />
+      <select className="input mini" style={{ width: 70 }} value={conf[k].tipo} onChange={(e) => setConf(k, { ...conf[k], tipo: e.target.value })}><option value="valor">R$</option><option value="pct">%</option></select>
+    </div>
+  ) : <b>{conf[k].tipo === "pct" ? `${fmtIn(conf[k].valor)} %` : brl(conf[k].valor)}</b>);
+  const numero = (conf, setConf, k, min) => (editaRegras
+    ? <input key={`${k}-${conf[k]}`} className="input num" type="number" min={min} defaultValue={conf[k]} onBlur={(e) => setConf(k, Number(e.target.value) || min)} />
+    : <b>{conf[k]}</b>);
+
   return (
     <div className="stack">
       <div className="top">
-        <div><h1>Lances</h1><p>Só as <b>sessões de hoje</b>: o robô roda no computador da empresa, entra sozinho nas licitações do dia (Portal de Compras Públicas) com <b>itens com preço</b>, lê a sala de disputa e mostra aqui o que faria. O que acontece depois dos lances (julgamento, habilitação, item que passa para nós) é avisado na aba <b>Acompanhamento</b>. Ele <b>só observa</b>, a não ser no processo em que o dono ligou o <b>lance real</b> e nos itens que ele liberou.</p></div>
+        <div><h1>Robô de lances · ao vivo</h1><p>Só as <b>sessões de hoje</b> do Portal de Compras Públicas com <b>itens com preço</b>. O robô roda no computador da empresa, lê a sala de disputa e mostra aqui o que faz em cada item. Ele <b>só observa</b>, a não ser no processo em que o dono ligou o <b>lance real</b> e nos itens que ele liberou. O que vem depois dos lances fica na aba <b>Acompanhamento</b>.</p></div>
       </div>
 
-      <div className="card">
-        <div className="row-inline" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+      <div className="banner info"><span>O robô decide sozinho a cada instante: <b>dar lance</b>, <b>esperar</b> ou <b>parar</b>, sempre com o motivo. Ele nunca passa do valor mínimo do item, respeita a diferença mínima entre lances e os intervalos, e para na hora pelo botão vermelho.</span></div>
+
+      <div className="grid2">
+        <div className="card form">
+          <div className="card-h" style={{ marginBottom: 0 }}><h2>Robô</h2></div>
           <div>
             <b style={{ color: online ? "#15803D" : "#B91C1C" }}>{online ? "● Robô ligado" : "● Robô desligado ou sem sinal"}</b>
             <div className="hint">
@@ -192,31 +210,148 @@ export default function RoboAoVivo({ ctx }) {
             </div>
             {!online && <div className="hint">Para ligar: no computador da empresa, dois cliques em INICIAR.bat.</div>}
           </div>
-          <div className="row-inline" style={{ gap: 8 }}>
+          <div className="row-inline">
+            <button className={`btn ${estado?.parado_geral ? "" : "danger"}`} onClick={pararTudo}>{estado?.parado_geral ? "▶ Religar robô" : "🛑 Parar robô"}</button>
             <label className="hint" style={{ display: "flex", gap: 4, alignItems: "center" }}><input type="checkbox" checked={som} onChange={(e) => setSom(e.target.checked)} />Som</label>
-            <button className={`btn ${estado?.parado_geral ? "" : "danger"}`} onClick={pararTudo}>{estado?.parado_geral ? "▶ Retomar robô" : "🛑 Parar tudo"}</button>
           </div>
+          {estado?.parado_geral && <div className="hint">🛑 Robô parado pelo botão geral{estado.atualizado_por ? ` (${estado.atualizado_por})` : ""}. Nenhuma decisão vira lance.</div>}
+          <div className="hint">{lista.length ? `${lista.length} licitação(ões) no robô hoje.` : "Nenhuma licitação no robô hoje."}</div>
         </div>
-        {estado?.parado_geral && <div className="banner info" style={{ marginTop: 10 }}><span>🛑 Robô parado pelo botão geral{estado.atualizado_por ? ` (${estado.atualizado_por})` : ""}. Nenhuma decisão vira lance.</span></div>}
+        {pode && !ctx.celular ? (
+          <div className="card form">
+            <div className="card-h" style={{ marginBottom: 0 }}><h2>Ligar processo no robô</h2></div>
+            <div className="fgrid">
+              <div className="field"><label>Processo</label>
+                <select className="input" value={novo} onChange={(e) => setNovo(e.target.value)}>
+                  <option value="">Escolha o processo…</option>
+                  {candidatos.map((p) => <option key={p.id} value={p.id}>{dataHora(p.data_sessao)} · {p.orgao}{p.numero ? ` · ${p.numero}` : ""}</option>)}
+                </select></div>
+            </div>
+            <div className="row-inline"><button className="btn" disabled={!novo} onClick={ligar}>Ligar</button></div>
+            <p className="hint" style={{ margin: 0 }}>Só Portal de Compras Públicas, vários processos ao mesmo tempo. Os da sessão de hoje com itens com preço entram sozinhos.</p>
+          </div>
+        ) : <div />}
       </div>
 
-      {pode && !ctx.celular && (
-        <div className="card form">
-          <div className="card-h" style={{ marginBottom: 0 }}><h2>Ligar processo no robô</h2><small>Só Portal de Compras Públicas. Vários processos ao mesmo tempo.</small></div>
-          <div className="row-inline">
-            <select className="input" value={novo} onChange={(e) => setNovo(e.target.value)} style={{ flex: 1, minWidth: 0 }}>
-              <option value="">Escolha o processo…</option>
-              {candidatos.map((p) => <option key={p.id} value={p.id}>{dataHora(p.data_sessao)} · {p.orgao}{p.numero ? ` · ${p.numero}` : ""}</option>)}
-            </select>
-            <button className="btn" disabled={!novo} onClick={ligar}>Ligar</button>
-          </div>
-        </div>
-      )}
-
       {!lista.length && <div className="card empty"><b>Nenhuma licitação no robô hoje</b>Entram sozinhas as licitações com sessão hoje (Portal de Compras Públicas) que têm itens com preço na etapa Proposta.</div>}
-      {lista.length > 0 && <p className="hint" style={{ margin: 0 }}>{lista.length} licitação(ões) no robô hoje.</p>}
+
+      {lista.map((d) => {
+        const p = procs.find((x) => x.id === d.processo_id);
+        const its = rItens.filter((r) => r.processo_id === d.processo_id).sort((a, b) => a.numero - b.numero);
+        const dados = new Map(itens.filter((i) => i.processo_id === d.processo_id).map((i) => [i.numero, i]));
+        const semPiso = its.filter((r) => !(Number(dados.get(r.numero)?.valor_minimo) > 0)).length;
+        const conf = { ...CONFIG_PADRAO, ...(d.config || {}) };
+        const ped = pedidos.find((x) => x.processo_id === d.processo_id);
+        const setConf = (k, v) => mudarDisputa(d.processo_id, { config: { ...(d.config || {}), [k]: v } });
+        const aberto = abertos[d.processo_id] ?? perto(d.processo_id);
+        const lr = d.modo === "lance";
+        return (
+          <React.Fragment key={d.processo_id}>
+            <div className="card" style={{ cursor: "pointer" }} onClick={() => setAbertos({ ...abertos, [d.processo_id]: !aberto })}>
+              <div className="card-h" style={{ marginBottom: 0, flexWrap: "wrap", gap: 8 }}>
+                <h2 style={{ margin: 0 }}>{aberto ? "▾" : "▸"} {nomeProc(d.processo_id)}</h2>
+                <small>Sessão {dataHora(p?.data_sessao)} · {its.length} item(ns) no robô{semPiso ? ` · ${semPiso} sem valor mínimo` : ""}{d.criado_por === "automático" ? " · entrou sozinho" : ""} · modo: {lr ? <b style={{ color: "#DC2626" }}>🔴 LANCE REAL ({its.filter((r) => r.lance_liberado).length} item(ns) liberado(s))</b> : "só observar"}</small>
+              </div>
+            </div>
+            {aberto && <>
+              {lr && <div style={{ background: "#FEE2E2", border: "1px solid #DC2626", color: "#7F1D1D", padding: "8px 10px", borderRadius: 8 }}>🔴 <b>LANCE REAL LIGADO</b>{d.lance_por ? ` por ${d.lance_por}` : ""}{d.lance_em ? ` às ${hora(d.lance_em)}` : ""}. O robô envia lances de verdade nos itens marcados em “Lance real”, nunca abaixo do valor mínimo. Para parar na hora: 🛑 Parar processo (ou Parar robô).</div>}
+              <div className="grid2">
+                <div className="card form">
+                  <div className="card-h" style={{ marginBottom: 0 }}><h2>Regras da disputa</h2></div>
+                  <div className="fgrid">
+                    <div className="field"><label>Modo de disputa</label>
+                      {editaRegras ? <select className="input" value={conf.modo} onChange={(e) => setConf("modo", e.target.value)}>
+                        <option value="aberto">Aberto (prorrogação de 2 min)</option>
+                        <option value="aberto_fechado">Aberto e fechado (tempo aleatório + lance final)</option>
+                      </select> : <b>{conf.modo === "aberto" ? "Aberto" : "Aberto e fechado"}</b>}</div>
+                    <div className="field"><label>Diferença mínima entre lances (edital)</label>{regra(conf, setConf, "difMinima")}</div>
+                    <div className="field"><label>Desconto a cada lance do robô</label>{regra(conf, setConf, "decremento")}</div>
+                    <div className="field"><label>Intervalo entre nossos lances (s)</label>{numero(conf, setConf, "intervaloProprio", 0)}</div>
+                    <div className="field"><label>Espera após lance de outra empresa (s)</label>{numero(conf, setConf, "intervaloAposOutro", 0)}</div>
+                    <div className="field"><label>Limite de lances por item</label>{numero(conf, setConf, "maxLances", 1)}</div>
+                    {conf.modo === "aberto_fechado" && <div className="field"><label>Lance fechado final</label>
+                      {editaRegras ? <select className="input" value={conf.lanceFechado} onChange={(e) => setConf("lanceFechado", e.target.value)}>
+                        <option value="decremento">Melhor lance menos o desconto</option><option value="piso">Direto no valor mínimo</option>
+                      </select> : <b>{conf.lanceFechado === "piso" ? "Direto no valor mínimo" : "Melhor lance menos o desconto"}</b>}</div>}
+                    <div className="field"><label>“Reta final” para a estratégia guardar (s)</label>{numero(conf, setConf, "retaFinal", 0)}</div>
+                  </div>
+                  <p className="hint" style={{ margin: 0 }}>O intervalo mínimo mostrado na sala do portal manda, se for maior que o daqui.</p>
+                </div>
+                <div className="card form">
+                  <div className="card-h" style={{ marginBottom: 0 }}><h2>Disputa</h2></div>
+                  <div className="hint">Sessão <b>{dataHora(p?.data_sessao)}</b> · {lr ? <b style={{ color: "#DC2626" }}>lance real</b> : "só observar"}</div>
+                  <div className="row-inline" style={{ flexWrap: "wrap" }}>
+                    <button className={`btn ${d.parado ? "" : "danger"}`} onClick={() => mudarDisputa(d.processo_id, { parado: !d.parado })}>{d.parado ? "▶ Retomar processo" : "🛑 Parar processo"}</button>
+                    {ctx.admin && !ctx.celular && (lr
+                      ? <button className="btn" onClick={() => lanceReal(d, false)}>⚪ Desligar lance real</button>
+                      : <button className="btn danger" onClick={() => lanceReal(d, true)}>🔴 Ligar lance real</button>)}
+                  </div>
+                  {pode && !ctx.celular && <div className="row-inline" style={{ flexWrap: "wrap" }}>
+                    <button className="btn ghost" onClick={() => preencher(d.processo_id)}>📝 Preencher proposta no portal</button>
+                    <button className="btn ghost" onClick={() => todosItens(d.processo_id)}>＋ Incluir todos os itens</button>
+                    <button className="btn ghost" onClick={() => tirar(d.processo_id)}>Tirar do robô</button>
+                  </div>}
+                  {d.parado && <div className="hint">🛑 Processo parado: nenhuma decisão vira lance.</div>}
+                  {ped && <div className="hint">Proposta: <b>{ped.status}</b> {dataHora(ped.atualizado_em)}{ped.mensagem ? ` · ${ped.mensagem}` : ""}</div>}
+                </div>
+              </div>
+
+              <div className="card">
+                <div className="card-h"><h2>Itens e estratégia</h2><small>Defina o valor mínimo (piso) de cada item: sem ele, o robô não lança</small></div>
+                <div style={{ overflowX: "auto" }}>
+                  <table className="itab">
+                    <thead><tr><th>Item</th><th>Descrição</th><th className="n">Valor ref.</th><th className="n">Nosso mínimo</th><th>Estratégia</th><th>Robô</th>{lr && <th>Lance real</th>}
+                      <th>Fase</th><th className="n">Fecha</th><th className="n">Melhor lance</th><th>Quem</th><th className="n">Nossos lances</th><th>O robô agora</th></tr></thead>
+                    <tbody>
+                      {its.map((r) => {
+                        const it = dados.get(r.numero) || {};
+                        const dec = ultimaDecisao(d.processo_id, r.numero);
+                        const a = dec ? ACAO[dec.acao] || { t: dec.acao, c: "#475569" } : null;
+                        const dd = ultimaLeitura(d.processo_id, r.numero)?.dados || {};
+                        const nos = dd.ganhando === true || dd.posicao === 1;
+                        return (
+                          <tr key={r.numero} style={r.parado ? { background: "#FEF2F2" } : nos ? { background: "#DCFCE7" } : undefined}>
+                            <td>{r.numero}</td>
+                            <td style={{ minWidth: 180 }}><div className="clamp2">{it.descricao}</div></td>
+                            <td className="n">{it.valor_ref != null ? brl(it.valor_ref) : "—"}</td>
+                            <td className="n">
+                              {pode && !ctx.celular
+                                ? <input key={`${it.id}-${it.valor_minimo}`} className="input num mini" defaultValue={it.valor_minimo != null ? fmtIn(it.valor_minimo) : ""} placeholder="0,00" onBlur={(e) => salvarPiso(it, e.target.value)} aria-label={`Valor mínimo do item ${r.numero}`} />
+                                : it.valor_minimo != null ? brl(it.valor_minimo) : <span className="err-mini">sem mínimo</span>}
+                              {it.valor_minimo == null && it.piso_sugerido != null && <div className="hint">sugerido {brl(it.piso_sugerido)}</div>}
+                            </td>
+                            <td>{pode && !ctx.celular
+                              ? <select className="input mini" style={{ width: 150 }} value={r.estrategia} onChange={(e) => mudarItem(d.processo_id, r.numero, { estrategia: e.target.value })} title={ESTRATEGIAS[r.estrategia]?.desc}>
+                                  {Object.entries(ESTRATEGIAS).map(([k, v]) => <option key={k} value={k}>{v.nome}</option>)}</select>
+                              : ESTRATEGIAS[r.estrategia]?.nome}</td>
+                            <td style={{ whiteSpace: "nowrap" }}>
+                              {pode && !ctx.celular && <input type="checkbox" checked={r.ativo} onChange={(e) => mudarItem(d.processo_id, r.numero, { ativo: e.target.checked })} aria-label={`Robô ligado no item ${r.numero}`} />}{" "}
+                              <button className={`btn mini ${r.parado ? "" : "danger"}`} style={{ padding: "2px 8px" }} onClick={() => mudarItem(d.processo_id, r.numero, { parado: !r.parado })}>{r.parado ? "Retomar" : "Parar"}</button>
+                            </td>
+                            {lr && <td style={{ whiteSpace: "nowrap" }}>{ctx.admin && !ctx.celular
+                              ? <label style={{ display: "flex", gap: 4, alignItems: "center", color: r.lance_liberado ? "#DC2626" : undefined, fontWeight: r.lance_liberado ? 700 : 400 }}><input type="checkbox" checked={!!r.lance_liberado} disabled={!(Number(it.valor_minimo) > 0)} onChange={(e) => liberarItem(d.processo_id, r.numero, e.target.checked)} />{r.lance_liberado ? "liberado" : Number(it.valor_minimo) > 0 ? "liberar" : "sem mínimo"}</label>
+                              : r.lance_liberado ? <b style={{ color: "#DC2626" }}>liberado</b> : <span className="hint">não</span>}</td>}
+                            <td>{dd.situacao || <span className="hint">—</span>}</td>
+                            <td className="n">{dd.fecha || "—"}</td>
+                            <td className="n"><b>{dd.melhor != null ? brl(dd.melhor) : it.melhor_lance != null ? brl(it.melhor_lance) : "—"}</b></td>
+                            <td>{nos ? <span className="tag ok">Nós</span> : dd.posicao ? `Concorrente (nós ${dd.posicao}º)` : dd.ganhando === false ? "Concorrente" : <span className="hint">—</span>}{dd.nosso != null && !nos && <div className="hint">nosso {brl(dd.nosso)}</div>}</td>
+                            <td className="n">{r.lances_dados || 0}</td>
+                            <td style={{ minWidth: 220, fontSize: 12 }}>{a ? <><b style={{ color: a.c }}>{a.t}{dec.valor != null ? ` ${brl(dec.valor)}` : ""}</b> · {hora(dec.criado_em)}<div>{dec.motivo}</div></> : <span className="hint">sem leitura ainda</span>}</td>
+                          </tr>
+                        );
+                      })}
+                      {!its.length && <tr><td colSpan={lr ? 13 : 12} className="hint">Nenhum item. Marque os itens como “Vamos disputar” no processo: eles entram aqui sozinhos quando o robô estiver ligado.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>}
+          </React.Fragment>
+        );
+      })}
 
       {proximas.length > 0 && (
+
         <div className="card">
           <div className="card-h"><h2>Próximas sessões (10 dias)</h2><small>Prepare antes: valor mínimo de cada item e intervalo de lances do edital. No dia da sessão elas entram sozinhas no robô, se tiverem itens com preço.</small></div>
           <div className="stack" style={{ gap: 6 }}>
@@ -241,105 +376,15 @@ export default function RoboAoVivo({ ctx }) {
         </div>
       )}
 
-      {lista.map((d) => {
-        const p = procs.find((x) => x.id === d.processo_id);
-        const its = rItens.filter((r) => r.processo_id === d.processo_id).sort((a, b) => a.numero - b.numero);
-        const dados = new Map(itens.filter((i) => i.processo_id === d.processo_id).map((i) => [i.numero, i]));
-        const semPiso = its.filter((r) => !(Number(dados.get(r.numero)?.valor_minimo) > 0)).length;
-        const conf = { ...CONFIG_PADRAO, ...(d.config || {}) };
-        const ped = pedidos.find((x) => x.processo_id === d.processo_id);
-        const setConf = (k, v) => mudarDisputa(d.processo_id, { config: { ...(d.config || {}), [k]: v } });
-        return (
-          <details className="card" key={d.processo_id} open={perto(d.processo_id)}>
-            <summary className="card-h" style={{ flexWrap: "wrap", gap: 8, cursor: "pointer" }}>
-              <h2 style={{ margin: 0 }}>{nomeProc(d.processo_id)}</h2>
-              <small>Sessão {dataHora(p?.data_sessao)} · {its.length} item(ns) no robô{semPiso ? ` · ${semPiso} sem valor mínimo` : ""}{d.criado_por === "automático" ? " · entrou sozinho" : ""} · modo: {d.modo === "lance" ? <b style={{ color: "#DC2626" }}>🔴 LANCE REAL ({its.filter((r) => r.lance_liberado).length} item(ns) liberado(s))</b> : "só observar"}</small>
-            </summary>
-            <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
-              <button className={`btn ${d.parado ? "" : "danger"}`} onClick={() => mudarDisputa(d.processo_id, { parado: !d.parado })}>{d.parado ? "▶ Retomar processo" : "🛑 Parar processo"}</button>
-              {pode && !ctx.celular && <button className="btn ghost" onClick={() => preencher(d.processo_id)}>📝 Preencher proposta no portal</button>}
-              {pode && !ctx.celular && <button className="btn ghost" onClick={() => todosItens(d.processo_id)}>＋ Incluir todos os itens</button>}
-              {pode && !ctx.celular && <button className="btn ghost" onClick={() => tirar(d.processo_id)}>Tirar do robô</button>}
-              {ctx.admin && !ctx.celular && (d.modo === "lance"
-                ? <button className="btn" onClick={() => lanceReal(d, false)}>⚪ Desligar lance real</button>
-                : <button className="btn danger" onClick={() => lanceReal(d, true)}>🔴 Ligar lance real</button>)}
-            </div>
-            {d.modo === "lance" && <div style={{ marginTop: 8, background: "#FEE2E2", border: "1px solid #DC2626", color: "#7F1D1D", padding: "8px 10px", borderRadius: 8 }}>🔴 <b>LANCE REAL LIGADO</b>{d.lance_por ? ` por ${d.lance_por}` : ""}{d.lance_em ? ` às ${hora(d.lance_em)}` : ""}. O robô envia lances de verdade nos itens marcados em “Lance real”, nunca abaixo do valor mínimo. Para parar na hora: 🛑 Parar processo (ou Parar tudo).</div>}
-            {ped && <div className="hint" style={{ marginTop: 6 }}>Proposta: <b>{ped.status}</b> {dataHora(ped.atualizado_em)}{ped.mensagem ? ` · ${ped.mensagem}` : ""}</div>}
-            {d.parado && <div className="banner info" style={{ marginTop: 8 }}><span>🛑 Processo parado: nenhuma decisão vira lance.</span></div>}
-
-            {pode && !ctx.celular && (
-              <details style={{ marginTop: 8 }}>
-                <summary className="hint">Regras da disputa (do edital)</summary>
-                <div className="fgrid" style={{ marginTop: 8 }}>
-                  <div className="field"><label>Diferença mínima entre lances</label>
-                    <div className="row-inline" style={{ gap: 6, flexWrap: "nowrap" }}>
-                      <input className="input num mini" defaultValue={fmtIn(conf.difMinima.valor)} onBlur={(e) => setConf("difMinima", { ...conf.difMinima, valor: parseNum(e.target.value) || 0 })} />
-                      <select className="input mini" style={{ width: 70 }} value={conf.difMinima.tipo} onChange={(e) => setConf("difMinima", { ...conf.difMinima, tipo: e.target.value })}><option value="valor">R$</option><option value="pct">%</option></select>
-                    </div></div>
-                  <div className="field"><label>Desconto a cada lance</label>
-                    <div className="row-inline" style={{ gap: 6, flexWrap: "nowrap" }}>
-                      <input className="input num mini" defaultValue={fmtIn(conf.decremento.valor)} onBlur={(e) => setConf("decremento", { ...conf.decremento, valor: parseNum(e.target.value) || 0 })} />
-                      <select className="input mini" style={{ width: 70 }} value={conf.decremento.tipo} onChange={(e) => setConf("decremento", { ...conf.decremento, tipo: e.target.value })}><option value="valor">R$</option><option value="pct">%</option></select>
-                    </div></div>
-                  <div className="field"><label>Intervalo entre nossos lances (s)</label><input className="input num" type="number" min="0" defaultValue={conf.intervaloProprio} onBlur={(e) => setConf("intervaloProprio", Number(e.target.value) || 0)} /></div>
-                  <div className="field"><label>Espera após lance de outra (s)</label><input className="input num" type="number" min="0" defaultValue={conf.intervaloAposOutro} onBlur={(e) => setConf("intervaloAposOutro", Number(e.target.value) || 0)} /></div>
-                  <div className="field"><label>Limite de lances por item</label><input className="input num" type="number" min="1" defaultValue={conf.maxLances} onBlur={(e) => setConf("maxLances", Number(e.target.value) || 1)} /></div>
-                </div>
-              </details>
-            )}
-
-            <div style={{ overflowX: "auto", marginTop: 8 }}>
-              <table className="itab">
-                <thead><tr><th>Item</th><th>Descrição</th><th className="n">Mínimo (piso)</th><th>Estratégia</th><th>Robô</th>{d.modo === "lance" && <th>Lance real</th>}<th className="n">Melhor lance</th><th>O robô agora</th></tr></thead>
-                <tbody>
-                  {its.map((r) => {
-                    const it = dados.get(r.numero) || {};
-                    const dec = ultimaDecisao(d.processo_id, r.numero);
-                    const a = dec ? ACAO[dec.acao] || { t: dec.acao, c: "#475569" } : null;
-                    return (
-                      <tr key={r.numero} style={r.parado ? { background: "#FEF2F2" } : undefined}>
-                        <td>{r.numero}</td>
-                        <td style={{ minWidth: 160 }}><div className="clamp2">{it.descricao}</div></td>
-                        <td className="n">
-                          {pode && !ctx.celular
-                            ? <input key={`${it.id}-${it.valor_minimo}`} className="input num mini" defaultValue={it.valor_minimo != null ? fmtIn(it.valor_minimo) : ""} placeholder="sem piso" onBlur={(e) => salvarPiso(it, e.target.value)} aria-label={`Valor mínimo do item ${r.numero}`} />
-                            : it.valor_minimo != null ? brl(it.valor_minimo) : <span className="err-mini">sem mínimo</span>}
-                          {it.valor_minimo == null && it.piso_sugerido != null && <div className="hint">sugerido {brl(it.piso_sugerido)}</div>}
-                        </td>
-                        <td>{pode && !ctx.celular
-                          ? <select className="input mini" style={{ width: 140 }} value={r.estrategia} onChange={(e) => mudarItem(d.processo_id, r.numero, { estrategia: e.target.value })} title={ESTRATEGIAS[r.estrategia]?.desc}>
-                              {Object.entries(ESTRATEGIAS).map(([k, v]) => <option key={k} value={k}>{v.nome}</option>)}</select>
-                          : ESTRATEGIAS[r.estrategia]?.nome}</td>
-                        <td style={{ whiteSpace: "nowrap" }}>
-                          {pode && !ctx.celular && <input type="checkbox" checked={r.ativo} onChange={(e) => mudarItem(d.processo_id, r.numero, { ativo: e.target.checked })} aria-label={`Robô ligado no item ${r.numero}`} />}{" "}
-                          <button className={`btn mini ${r.parado ? "" : "danger"}`} style={{ padding: "2px 8px" }} onClick={() => mudarItem(d.processo_id, r.numero, { parado: !r.parado })}>{r.parado ? "Retomar" : "Parar"}</button>
-                        </td>
-                        {d.modo === "lance" && <td style={{ whiteSpace: "nowrap" }}>{ctx.admin && !ctx.celular
-                          ? <label style={{ display: "flex", gap: 4, alignItems: "center", color: r.lance_liberado ? "#DC2626" : undefined, fontWeight: r.lance_liberado ? 700 : 400 }}><input type="checkbox" checked={!!r.lance_liberado} disabled={!(Number(it.valor_minimo) > 0)} onChange={(e) => liberarItem(d.processo_id, r.numero, e.target.checked)} />{r.lance_liberado ? "liberado" : Number(it.valor_minimo) > 0 ? "liberar" : "sem mínimo"}</label>
-                          : r.lance_liberado ? <b style={{ color: "#DC2626" }}>liberado</b> : <span className="hint">não</span>}</td>}
-                        <td className="n">{dec?.dados?.melhor != null ? brl(dec.dados.melhor) : brl(it.melhor_lance)}{dec?.dados?.situacao && <div className="hint">{dec.dados.situacao}</div>}</td>
-                        <td style={{ minWidth: 220, fontSize: 12 }}>{a ? <><b style={{ color: a.c }}>{a.t}{dec.valor != null ? ` ${brl(dec.valor)}` : ""}</b> · {hora(dec.criado_em)}<div>{dec.motivo}</div></> : <span className="hint">sem leitura ainda</span>}</td>
-                      </tr>
-                    );
-                  })}
-                  {!its.length && <tr><td colSpan={d.modo === "lance" ? 8 : 7} className="hint">Nenhum item. Marque os itens como “Vamos disputar” no processo: eles entram aqui sozinhos quando o robô estiver ligado.</td></tr>}
-                </tbody>
-              </table>
-            </div>
-          </details>
-        );
-      })}
-
       <div className="card">
-        <div className="card-h"><h2>Registro do robô</h2><small>Erros, avisos e decisões, do mais novo para o mais antigo</small></div>
+        <div className="card-h"><h2>Registro da sessão</h2><small>Tudo o que aconteceu, do mais novo para o mais antigo</small></div>
         {!eventos.length ? <div className="empty">Nada registrado ainda.</div> : (
           <div className="simlog">
             {eventos.slice(0, 300).map((e) => (
               <div key={e.id} className="simrow" style={{ borderLeft: `3px solid ${e.tipo === "decisao" ? (ACAO[e.acao]?.c || "#94A3B8") : COR[e.tipo] || "#94A3B8"}`, paddingLeft: 6 }}>
                 <span className="hint">{dataHora(e.criado_em)}:{new Date(e.criado_em).getSeconds().toString().padStart(2, "0")}</span>
                 <span>{e.processo_id ? nomeProc(e.processo_id).slice(0, 40) : "Robô"}{e.numero != null ? ` · item ${e.numero}` : ""}</span>
-                <b style={{ color: e.tipo === "decisao" ? ACAO[e.acao]?.c : COR[e.tipo] }}>{e.tipo === "decisao" ? (ACAO[e.acao]?.t || e.acao) : e.tipo === "erro" ? "ERRO" : e.tipo === "chat" ? "Chat" : e.tipo === "aviso" ? "Aviso" : e.tipo === "proposta" ? "Proposta" : "Status"}</b>
+                <b style={{ color: e.tipo === "decisao" ? ACAO[e.acao]?.c : COR[e.tipo] }}>{e.tipo === "decisao" ? (ACAO[e.acao]?.t || e.acao) : e.tipo === "lance" ? "Lance enviado" : e.tipo === "erro" ? "ERRO" : e.tipo === "chat" ? "Chat" : e.tipo === "aviso" ? "Aviso" : e.tipo === "proposta" ? "Proposta" : "Status"}</b>
                 <span>{e.motivo}</span>
               </div>
             ))}

@@ -19,7 +19,7 @@ import { decidir, CONFIG_PADRAO } from "./cerebro.js";
 import * as portal from "./portal.js";
 import { preencherProposta } from "./proposta.js";
 
-export const VERSAO = 8;
+export const VERSAO = 9;
 // v6 (30/11/2026, pedido do dono): várias empresas no mesmo computador. Cada empresa é uma conta do LicitaPro
 // com a sua chave (CHAVE, CHAVE_2, CHAVE_3… no config.env). Com mais de uma chave, este programa vira o
 // "chefe": abre uma cópia do robô para cada empresa (cada uma com o seu navegador/perfil, o seu login no
@@ -260,8 +260,11 @@ function decidirItens(d, s) {
     const real = dec.acao === "lance" && d.modo === "lance" && it.lance_liberado === true;
     if (real) enviarLance(d, s, it, dec, conf);
     const obs = dec.acao === "lance" && !real;
-    const registro = { tipo: "decisao", processo_id: d.processo_id, numero: it.numero, acao: obs ? "daria_lance" : real ? "vai_lancar" : dec.acao, valor: dec.valor ?? null, motivo: obs ? `[Só observando] Daria lance de ${rs(dec.valor)}: ${dec.motivo}` : real ? `[LANCE REAL] Lance de ${rs(dec.valor)}: ${dec.motivo}` : dec.motivo, dados: { melhor: p?.melhor ?? null, situacao: p?.situacao ?? null, piso: it.piso } };
-    const chave = `${registro.acao}|${registro.valor}|${registro.motivo.replace(/\d+ s\b/g, "")}|${p?.melhor}`;
+    // Sala logada (quando lida há pouco): posição, nosso melhor lance e hora de fechamento, para o painel Ao vivo.
+    const lx = linhaSala(s, it.numero);
+    const registro = { tipo: "decisao", processo_id: d.processo_id, numero: it.numero, acao: obs ? "daria_lance" : real ? "vai_lancar" : dec.acao, valor: dec.valor ?? null, motivo: obs ? `[Só observando] Daria lance de ${rs(dec.valor)}: ${dec.motivo}` : real ? `[LANCE REAL] Lance de ${rs(dec.valor)}: ${dec.motivo}` : dec.motivo,
+      dados: { melhor: lx && lx.melhor != null ? lx.melhor : p?.melhor ?? null, situacao: p?.situacao ?? null, piso: it.piso, posicao: lx?.posicao ?? null, ganhando: lx?.ganhando ?? null, nosso: lx?.nosso ?? null, fecha: lx?.horaFechamento || null } };
+    const chave = `${registro.acao}|${registro.valor}|${registro.motivo.replace(/\d+ s\b/g, "")}|${registro.dados.melhor}|${registro.dados.posicao}|${registro.dados.nosso}`;
     if (s.decisoes.get(it.numero) !== chave) {
       s.decisoes.set(it.numero, chave);
       evento(registro);
