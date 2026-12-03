@@ -2250,7 +2250,7 @@ function Empresas({ ctx }) {
                     {admin && <button className="btn ghost sm" onClick={() => setForm(e)}>Editar</button>}
                   </div>
                 </div>
-                {open && <Acessos empresa={e} acessos={meus} admin={admin} notify={notify} recarregar={carregarAcessos} />}
+                {open && <Acessos empresa={e} acessos={meus} admin={admin} notify={notify} recarregar={carregarAcessos} equipe={ctx.equipe || []} />}
               </div>
             );
           })}
@@ -2296,21 +2296,26 @@ function EmpresaForm({ emp, notify, onClose, onSaved }) {
   );
 }
 
-function Acessos({ empresa, acessos, admin, notify, recarregar }) {
-  const vazio = { portal: "", usuario: "", senha: "", observacao: "" };
+// Arremate (03/12/2026): o login do portal pode ser de uma pessoa (o robô dela entra com ele) ou da empresa
+// (robô do dono). O mesmo login em dois computadores derruba a sessão: cada pessoa com o seu.
+function Acessos({ empresa, acessos, admin, notify, recarregar, equipe = [] }) {
+  const vazio = { portal: "", usuario: "", senha: "", observacao: "", pessoa: "" };
+  const nomeP = (e) => (equipe.find((x) => x.email === e) || {}).nome || (e ? e.split(".")[0] : "");
   const [f, setF] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const usados = acessos.map((a) => a.portal);
-  const editar = (a) => { setErr(""); setF({ portal: a.portal, usuario: a.usuario, senha: "", observacao: a.observacao || "", existente: true, tem_senha: a.tem_senha }); };
+  const chaveA = (portal, pessoa) => `${portal}|${pessoa || ""}`;
+  const usados = acessos.map((a) => chaveA(a.portal, a.pessoa));
+  const editar = (a) => { setErr(""); setF({ portal: a.portal, usuario: a.usuario, senha: "", observacao: a.observacao || "", pessoa: a.pessoa || "", existente: true, tem_senha: a.tem_senha }); };
   const salvar = async (ev) => {
     ev.preventDefault();
     if (!f.portal) return setErr("Escolha o portal.");
     if (!f.usuario.trim()) return setErr("Digite o usuário (login) do portal.");
     if (!f.existente && !f.senha) return setErr("Digite a senha do portal.");
+    if (!f.existente && usados.includes(chaveA(f.portal, f.pessoa))) return setErr("Já existe esse acesso para essa pessoa: use Alterar.");
     if (f.senha && f.senha.trim() === f.usuario.trim()) return setErr("A senha está igual ao login. Provavelmente o navegador preencheu o campo sozinho: apague e digite a senha do portal.");
     setBusy(true); setErr("");
-    const { error } = await sb.rpc("salvar_acesso", { p_empresa: empresa.id, p_portal: f.portal, p_usuario: f.usuario.trim(), p_senha: f.senha || null, p_obs: f.observacao || null });
+    const { error } = await sb.rpc("salvar_acesso", { p_empresa: empresa.id, p_portal: f.portal, p_usuario: f.usuario.trim(), p_senha: f.senha || null, p_obs: f.observacao || null, p_pessoa: f.pessoa || null });
     setBusy(false);
     if (error) return setErr(errMsg(error));
     notify(f.senha ? "Acesso salvo. A senha foi guardada criptografada." : "Acesso atualizado");
@@ -2328,7 +2333,7 @@ function Acessos({ empresa, acessos, admin, notify, recarregar }) {
           {acessos.map((a) => (
             <div key={a.id} className="lrow">
               <div className="lmain">
-                <span className="lt"><PortalTag k={a.portal} /> {portal(a.portal).nome}</span>
+                <span className="lt"><PortalTag k={a.portal} /> {portal(a.portal).nome} · {a.pessoa ? <>👤 {nomeP(a.pessoa)}</> : "🏢 da empresa"}</span>
                 <span className="ls">Usuário: <b>{a.usuario}</b> · {a.tem_senha ? "🔒 senha guardada" : "⚠ sem senha"}{a.observacao ? ` · ${a.observacao}` : ""}</span>
                 <span className="ls">Atualizado {fmtDH(a.atualizado_em)}{a.atualizado_por ? ` por ${a.atualizado_por.split("@")[0]}` : ""}</span>
                 {a.portal === "pcp" && (
@@ -2348,7 +2353,7 @@ function Acessos({ empresa, acessos, admin, notify, recarregar }) {
           ))}
         </div>
       )}
-      {admin && !f && usados.length < PORTAIS_ACESSO.length && (
+      {admin && !f && (
         <button className="btn ghost sm" style={{ alignSelf: "flex-start" }} onClick={() => { setErr(""); setF({ ...vazio }); }}><Icon name="plus" size={15} />Adicionar acesso</button>
       )}
       {admin && f && (
@@ -2357,7 +2362,12 @@ function Acessos({ empresa, acessos, admin, notify, recarregar }) {
             <div className="field"><label htmlFor={`ac-p-${empresa.id}`}>Portal</label>
               <select id={`ac-p-${empresa.id}`} className="input" value={f.portal} disabled={f.existente} onChange={(e) => setF({ ...f, portal: e.target.value })}>
                 <option value="">Escolha…</option>
-                {PORTAIS_ACESSO.filter((k) => f.existente ? k === f.portal : !usados.includes(k)).map((k) => <option key={k} value={k}>{portal(k).nome}</option>)}
+                {PORTAIS_ACESSO.filter((k) => f.existente ? k === f.portal : true).map((k) => <option key={k} value={k}>{portal(k).nome}</option>)}
+              </select></div>
+            <div className="field"><label htmlFor={`ac-pe-${empresa.id}`}>De quem é o login</label>
+              <select id={`ac-pe-${empresa.id}`} className="input" value={f.pessoa} disabled={f.existente} onChange={(e) => setF({ ...f, pessoa: e.target.value })}>
+                <option value="">Da empresa (robô do dono)</option>
+                {equipe.map((p) => <option key={p.email} value={p.email}>{p.nome} (o robô dele/dela usa este login)</option>)}
               </select></div>
             <div className="field"><label htmlFor={`ac-u-${empresa.id}`}>Usuário / login</label>
               <input id={`ac-u-${empresa.id}`} name={`licitapro-usuario-${empresa.id}`} className="input" autoComplete="off" value={f.usuario} onChange={(e) => setF({ ...f, usuario: e.target.value })} /></div>
