@@ -101,7 +101,8 @@ function erro(chave, msg, extra = {}) {
 }
 
 // ---------- Estado ----------
-let eraTitular = null;   // Arremate: este computador é o titular da pessoa?
+let eraTitular = null;
+let sincEnviando = false;   // Arremate: este computador é o titular da pessoa?
 let ultimoPulso = null;      // resposta do último pulso
 let pulsoOkEm = 0;
 const salas = new Map();     // processo_id → estado da leitura
@@ -469,6 +470,15 @@ async function pulso() {
     const r = await api("pulso", { no_portal: !!ctxNav, versao: VERSAO, status: statusTxt, maquina: cfg.MAQUINA || os.hostname(), mensagem: `${ativas} disputa(s) sendo lida(s) · ${fila.length} evento(s) na fila` });
     if (!pulsoOkEm || Date.now() - pulsoOkEm > 30000) log(`Conectado ao LicitaPro. ${r.disputas.length} disputa(s) ligada(s).`);
     ultimoPulso = r; pulsoOkEm = Date.now();
+    // A leitura do Acesso Rápido pediu a sessão deste robô (estamos no portal com o mesmo login): manda os cookies
+    // do portal para a nuvem ler com a mesma sessão, sem login novo (que derrubaria a sala). Nada fica guardado.
+    if (r.sinc && ctxNav && !sincEnviando) {
+      sincEnviando = true;
+      ctxNav.cookies().then((lista) => api("sinc_sessao", { cookies: lista.filter((c) => /portaldecompraspublicas\.com\.br$/i.test(String(c.domain || "").replace(/^\./, ""))).map((c) => ({ name: c.name, value: c.value, domain: c.domain })) }))
+        .then((x) => { if (x && x.ok) log("Leitura do Acesso Rápido feita com a sessão do robô (sem login novo)."); })
+        .catch((e) => erro("sinc", `Não consegui passar a sessão para a leitura do Acesso Rápido: ${e.message}`))
+        .finally(() => { sincEnviando = false; });
+    }
     const titular = r.estacao ? r.estacao.titular !== false : true;
     if (titular !== eraTitular) {
       eraTitular = titular;

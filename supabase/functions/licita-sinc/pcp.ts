@@ -29,6 +29,15 @@ class Cookies {
       else this.m.get(dom)!.set(nome, valor);
     }
   }
+  // Começa com os cookies de um navegador já logado (sessão do robô de lances): nada de login novo
+  semear(lista: { name: string; value: string; domain: string }[]) {
+    for (const c of lista) {
+      const dom = String(c.domain || "").replace(/^\./, "").toLowerCase();
+      if (!dom.endsWith("portaldecompraspublicas.com.br") || !c.name) continue;
+      if (!this.m.has(dom)) this.m.set(dom, new Map());
+      this.m.get(dom)!.set(String(c.name), String(c.value ?? ""));
+    }
+  }
   cabecalho(url: string) {
     const host = new URL(url).hostname;
     const out: string[] = [];
@@ -43,6 +52,9 @@ export class Sessao {
   private jar = new Cookies();
   private ultimo = 0;
   debug = false;
+  // Sessão emprestada do robô: não entra nem sai (sair derrubaria a sala de disputa do robô)
+  emprestada = false;
+  usarCookies(lista: { name: string; value: string; domain: string }[]) { this.jar.semear(lista); this.emprestada = true; }
 
   // Faz a requisição seguindo os redirecionamentos e guardando os cookies.
   async ir(url: string, init: { method?: string; body?: string; tipo?: string; extra?: Record<string, string> } = {}) {
@@ -113,6 +125,7 @@ export class Sessao {
   }
 
   async sair() {
+    if (this.emprestada) return;
     try { await this.ir(`${PCP_OP}/18/Logout/`); } catch (_) { /* tanto faz */ }
   }
 }

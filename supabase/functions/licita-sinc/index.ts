@@ -147,21 +147,25 @@ async function cadastrarDoPortal(s: Sessao, x: ProcPortal, a: any, criadoPor: st
   return { proc: criado, novo: true };
 }
 
-async function sincronizarAcesso(a: any, deadline: number, quem: string) {
+// cookies: sessão do robô de lances que está no portal com este login (Arremate). Com ela, nada de login novo:
+// o mesmo login entrando de novo derrubaria a sala de disputa do robô.
+async function sincronizarAcesso(a: any, deadline: number, quem: string, cookies?: any[]) {
   const r = { portal: a.portal, empresa_id: a.empresa_id, lidos: 0, novos: [] as any[], ja: 0, ignorados: 0, semProposta: [] as string[], naoConferidos: [] as string[], removidos: [] as string[], aviso: "" };
-  const { data: senha, error: eS } = await db.rpc("senha_acesso", { p_id: a.id });
-  if (eS || !senha) throw new Error("A senha desse acesso não está guardada. Cadastre de novo em Ajustes → Empresas.");
-
   const cnpj = await cnpjDaEmpresa(a.empresa_id);
   const s = new Sessao();
-  try {
+  if (cookies) s.usarCookies(cookies);
+  else {
+    const { data: senha, error: eS } = await db.rpc("senha_acesso", { p_id: a.id });
+    if (eS || !senha) throw new Error("A senha desse acesso não está guardada. Cadastre de novo em Ajustes → Empresas.");
     await s.entrar(a.usuario, String(senha));
+  }
+  try {
 
     // 1) Acesso Rápido do painel
     const painel = await s.texto(`${PCP_OP}/4/Dashboard/`);
     const mapa = new Map<number, ProcPortal>();
     for (const x of lerAcessoRapido(painel.html)) mapa.set(x.codigo, x);
-    if (!/linhasFornecimento/i.test(painel.html)) throw new Error("Não encontrei a tabela “Acesso Rápido” no painel do portal.");
+    if (!/linhasFornecimento/i.test(painel.html)) throw new Error(cookies ? "A sessão do robô não abriu o painel do portal (fica para a próxima leitura)." : "Não encontrei a tabela “Acesso Rápido” no painel do portal.");
 
     // 2) "Suas Propostas" com a mesma regra (o painel pode mostrar só os primeiros)
     for (let pg = 1; pg <= 6; pg++) {
@@ -243,12 +247,27 @@ async function sincronizarAcesso(a: any, deadline: number, quem: string) {
 
 // contaId: só os acessos daquela conta (chamada pelo app); sem conta (tarefa automática), todas as contas ativas.
 // Arremate (03/12/2026, pedido do dono): o mesmo login do PCP em dois lugares derruba a sessão. Se um robô está no
-// portal agora com este login (robo_estacoes.no_portal, sinal nos últimos 2 min), a leitura automática pula o login
-// e tenta na próxima rodada, para não derrubar a sala de disputa.
+// portal agora com este login (robo_estacoes.no_portal, sinal nos últimos 2 min), a leitura NÃO entra de novo:
+// pede ao robô a sessão dele (robo_estacoes.sinc_pedido_em). O robô responde em segundos pela licita-robo, que chama
+// esta função com ?tarefa=sessao_robo e os cookies; a leitura roda com a mesma sessão e não sai do portal.
 async function loginEmUsoPeloRobo(acessoId: string) {
   const desde = new Date(Date.now() - 120000).toISOString();
-  const { data } = await db.from("robo_estacoes").select("nome").eq("acesso_id", acessoId).eq("no_portal", true).gt("sinal_em", desde).limit(1);
-  return data && data[0] ? String(data[0].nome || "robô") : null;
+  const { data } = await db.from("robo_estacoes").select("id,nome").eq("acesso_id", acessoId).eq("no_portal", true).gt("sinal_em", desde).limit(1);
+  return data && data[0] ? { id: data[0].id as string, nome: String(data[0].nome || "robô") } : null;
+}
+
+async function sincronizarPelaSessao(acessoId: string, cookies: any[], deadline: number) {
+  const { data: a } = await db.from("acessos").select("id,empresa_id,conta_id,portal,usuario,senha_id").eq("id", acessoId).maybeSingle();
+  if (!a) throw new Error("acesso não encontrado");
+  try {
+    const r = await sincronizarAcesso(a, deadline, "robô · sessão do Arremate", cookies);
+    await db.from("acessos").update({ sinc_em: new Date().toISOString(), sinc_ok: true, sinc_msg: `Pela sessão do robô: ${r.novos.length} novo(s), ${r.ja} já acompanhado(s), ${r.ignorados} sem proposta ou encerrado(s)${r.removidos.length ? `, ${r.removidos.length} removido(s)` : ""}` }).eq("id", a.id);
+    return r;
+  } catch (e) {
+    const msg = String((e as Error).message || e);
+    await db.from("acessos").update({ sinc_em: new Date().toISOString(), sinc_ok: false, sinc_msg: `Pela sessão do robô: ${msg}`.slice(0, 300) }).eq("id", a.id);
+    return { erro: msg };
+  }
 }
 
 async function sincronizar(empresaId: string | undefined, deadline: number, quem: string, contaId?: string) {
@@ -261,7 +280,12 @@ async function sincronizar(empresaId: string | undefined, deadline: number, quem
   for (const a of acessos) {
     if (Date.now() > deadline - 15000) break;
     const robo = await loginEmUsoPeloRobo(a.id);
-    if (robo) { await db.from("acessos").update({ sinc_em: new Date().toISOString(), sinc_ok: true, sinc_msg: `Pulado: o robô (${robo}) está no portal com este login agora (para não derrubar a sessão).` }).eq("id", a.id); continue; }
+    if (robo) {
+      await db.from("robo_estacoes").update({ sinc_pedido_em: new Date().toISOString() }).eq("id", robo.id);
+      await db.from("acessos").update({ sinc_em: new Date().toISOString(), sinc_ok: true, sinc_msg: `O robô (${robo.nome}) está no portal com este login: a leitura usa a sessão dele, sem entrar de novo.` }).eq("id", a.id);
+      resultados.push({ pelo_robo: robo.nome });
+      continue;
+    }
     try {
       const r = await sincronizarAcesso(a, deadline, quem);
       await db.from("acessos").update({ sinc_em: new Date().toISOString(), sinc_ok: true, sinc_msg: `${r.novos.length} novo(s), ${r.ja} já acompanhado(s), ${r.ignorados} sem proposta ou encerrado(s)${r.removidos.length ? `, ${r.removidos.length} removido(s)` : ""}` }).eq("id", a.id);
@@ -343,7 +367,7 @@ async function historico(ano: number, empresaId: string | undefined, deadline: n
   for (const a of acessos) {
     if (Date.now() > deadline - 30000) break;
     const robo = await loginEmUsoPeloRobo(a.id);
-    if (robo) { await db.from("acessos").update({ hist_em: new Date().toISOString(), hist_msg: `Pulado: o robô (${robo}) está no portal com este login agora.` }).eq("id", a.id); continue; }
+    if (robo) { await db.from("acessos").update({ hist_em: new Date().toISOString(), hist_msg: `Fica para depois: o robô (${robo.nome}) está no portal com este login agora.` }).eq("id", a.id); continue; }
     try {
       const r = await historicoAcesso(a, ano, deadline, quem, desde);
       const msg = r.pendentes || r.naoConferidos.length
@@ -368,6 +392,11 @@ Deno.serve(async (req) => {
     if (tarefa) {
       const { data: seg } = await db.from("segredos").select("valor").eq("chave", "cron").maybeSingle();
       if (!seg || (req.headers.get("x-cron-key") || "") !== seg.valor) return json({ erro: "não autorizado" }, 401);
+      if (tarefa === "sessao_robo") {
+        const b = await req.json().catch(() => ({}));
+        if (!/^[0-9a-f-]{36}$/i.test(String(b.acesso_id || "")) || !Array.isArray(b.cookies)) return json({ erro: "pedido inválido" }, 400);
+        return json(await sincronizarPelaSessao(b.acesso_id, b.cookies.slice(0, 80), deadline));
+      }
       if (tarefa === "historico") return json(await historico(Number(new URL(req.url).searchParams.get("ano") || new Date().getFullYear()), undefined, deadline, "automático", new URL(req.url).searchParams.get("desde") || ""));
       return json(await sincronizar(undefined, deadline, "automático"));
     }

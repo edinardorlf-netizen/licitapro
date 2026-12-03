@@ -2916,3 +2916,6 @@ drop function if exists public.robo_usar_computador(uuid);
 -- robo_minha_chave: o 1º computador da pessoa já nasce titular (sem preferido)
 -- robo_participar(p_processo, p_estacao): processo no nome de quem clicou + este computador vira o titular da pessoa
 -- (o texto completo das funções está na migração aplicada no Supabase: arremate_participar_daqui)
+
+-- Migração arremate_sinc_pela_sessao (03/12/2026)
+alter table public.robo_estacoes add column if not exists sinc_pedido_em timestamptz;

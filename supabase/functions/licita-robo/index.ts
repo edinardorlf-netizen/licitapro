@@ -154,8 +154,10 @@ async function pulso(C: string, body: any, E: any) {
   const { data: pedTodos } = await db.from("robo_pedidos").select("id,processo_id,tipo,criado_em").eq("conta_id", C).eq("status", "pendente").order("criado_em").limit(20);
   const dono = new Map((dispTodas || []).map((d: any) => [d.processo_id, d]));
   const pedidos = (pedTodos || []).filter((p: any) => { const d = dono.get(p.processo_id); return d ? !!d.pessoa && meu(d) : false; }).slice(0, 5);
-  const { data: est } = E.id ? await db.from("robo_estacoes").select("parado").eq("id", E.id).maybeSingle() : { data: null as any };
-  return { agora, parado_geral: !!estado?.parado_geral || !!est?.parado, versao_publicada: ver && ver[0] ? ver[0].versao : null, disputas, pedidos, estacao: { nome: E.nome, pessoa: E.pessoa, titular: souTitular } };
+  const { data: est } = E.id ? await db.from("robo_estacoes").select("parado,sinc_pedido_em").eq("id", E.id).maybeSingle() : { data: null as any };
+  // A leitura do Acesso Rápido pediu a sessão deste robô (há menos de 10 min): o robô manda pela ação sinc_sessao
+  const sinc = !!est?.sinc_pedido_em && Date.now() - Date.parse(est.sinc_pedido_em) < 600000;
+  return { agora, parado_geral: !!estado?.parado_geral || !!est?.parado, versao_publicada: ver && ver[0] ? ver[0].versao : null, disputas, pedidos, sinc, estacao: { nome: E.nome, pessoa: E.pessoa, titular: souTitular } };
 }
 
 async function login(C: string, body: any, E: any) {
@@ -207,6 +209,28 @@ async function proposta(C: string, body: any) {
   if (!p) throw new Error("processo não encontrado");
   const { data: itens } = await db.from("itens").select("numero,descricao,quantidade,unidade,preco_unit,preco_total,marca,anvisa,participar").eq("processo_id", body.processo_id).order("numero");
   return { processo: p, itens: (itens || []).filter((i: any) => i.participar && i.preco_unit != null) };
+}
+
+// O robô está no portal e mandou os cookies da sessão dele: a leitura do Acesso Rápido (licita-sinc) roda com eles,
+// sem login novo (o mesmo login entrando de novo derrubaria a sala). Os cookies só passam, não ficam guardados.
+async function sincSessao(E: any, body: any) {
+  if (!E.id) throw new Error("robô sem computador cadastrado");
+  const { data: st } = await db.from("robo_estacoes").select("acesso_id,sinc_pedido_em").eq("id", E.id).maybeSingle();
+  await db.from("robo_estacoes").update({ sinc_pedido_em: null }).eq("id", E.id);
+  if (!st?.sinc_pedido_em || !st.acesso_id) return { ok: false, motivo: "nenhuma leitura pedida" };
+  const cookies = (Array.isArray(body.cookies) ? body.cookies : []).slice(0, 80)
+    .filter((c: any) => c && typeof c.name === "string" && String(c.domain || "").includes("portaldecompraspublicas.com.br"))
+    .map((c: any) => ({ name: String(c.name).slice(0, 200), value: String(c.value ?? "").slice(0, 8000), domain: String(c.domain).slice(0, 200) }));
+  if (!cookies.length) return { ok: false, motivo: "sem sessão do portal" };
+  const { data: seg } = await db.from("segredos").select("valor").eq("chave", "cron").maybeSingle();
+  const chamada = fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/licita-sinc?tarefa=sessao_robo`, {
+    method: "POST", headers: { "Content-Type": "application/json", "x-cron-key": String(seg?.valor || ""), Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}` },
+    body: JSON.stringify({ acesso_id: st.acesso_id, cookies }),
+  }).then((r) => r.text()).catch(() => "");
+  // deno-lint-ignore no-explicit-any
+  const er = (globalThis as any).EdgeRuntime;
+  if (er?.waitUntil) er.waitUntil(chamada); else await chamada;
+  return { ok: true };
 }
 
 async function arquivos() {
@@ -262,6 +286,7 @@ Deno.serve(async (req) => {
       case "captura": return json(await captura(C, body));
       case "lance_dado": return json(await lanceDado(C, body));
       case "verificar": return json(await verificar(C, body));
+      case "sinc_sessao": return json(await sincSessao(E, body));
       default: return json({ erro: "ação desconhecida" }, 400);
     }
   } catch (e) {
