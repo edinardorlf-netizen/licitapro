@@ -221,7 +221,7 @@ export async function lerSalaLogada(page) {
     l.posicao = pm ? Number(pm[1]) : null;
     l.ganhando = l.posicao != null ? l.posicao === 1 : /perdendo|concorrente|desclassific/i.test(t) ? false : /ganhando|vencendo/i.test(t) ? true : null;
     l.interMin = numeroBR(l.interMinTxt);
-    l.nosso = numeroBR((l.posTitulo.match(/melhor proposta:s*R?$?s*([d.,]+)/i) || [])[1]); // "Sua melhor proposta: R$ 7,98"
+    l.nosso = numeroBR((l.posTitulo.match(/melhor proposta:\s*R?\$?\s*([\d.,]+)/i) || [])[1]); // "Sua melhor proposta: R$ 7,98"
   }
   return linhas;
 }
