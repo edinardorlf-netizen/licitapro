@@ -303,6 +303,8 @@ function proxima(p: any): number {
   // Dia da disputa no Portal de Compras Públicas: chat e itens a cada 2 min (de 30 min antes até 12 h depois do início).
   if ((p.pcp_path || (licitarLigado && p.portal === "licitar")) && s && s - agora < 30 * 60e3 && agora - s < 12 * 3600e3) return 2;
   if (s && s - agora < 90 * 60e3 && agora - s < 3 * 24 * 3600e3) return p.pcp_path ? 10 : 20;
+  // Depois dos lances (julgamento, habilitação, recurso): item pode passar para nós se outra empresa cair → a cada 15 min
+  if (["julgamento", "habilitacao", "recurso"].includes(p.etapa) && s && agora - s < 60 * 24 * 3600e3) return 15;
   if (s && s - agora < 2 * 24 * 3600e3) return 60;
   if (s && agora - s < 30 * 24 * 3600e3) return 60;
   return 180;
@@ -579,6 +581,16 @@ async function verificarProcesso(p: any, opts: { inicial?: boolean } = {}) {
         if (!antiga && /inabilitad|desclassificad|recusad/i.test(texto) && ehNosso(texto, empresa)) {
           const n = Number((texto.match(/item\s+0*(\d+)/i) || [])[1] || 0);
           add({ fonte: "portal", tipo: "item", titulo: `⚠ ${n ? `Item ${n}: ` : ""}a empresa foi citada em inabilitação/desclassificação`, detalhe: texto, ocorrido_em: quando, importante: true, chave: `inab-${hash(texto)}-${quando}` });
+        }
+        // Depois dos lances (03/12/2026, pedido do dono): outra empresa inabilitada/desclassificada/recusada num item
+        // que disputamos → podemos assumir o item; e convocação que cita a empresa.
+        else if (!antiga && /inabilitad|desclassificad|recusad|n[aã]o aceit/i.test(texto)) {
+          const n = Number((texto.match(/item\s+0*(\d+)/i) || [])[1] || 0);
+          if (n && estado.get(n)?.participar) add({ fonte: "portal", tipo: "item", titulo: `📣 Item ${n}: outra empresa foi inabilitada/desclassificada — confira se vocês são os próximos`, detalhe: texto, ocorrido_em: quando, importante: true, chave: `inab-outra-${n}-${hash(texto)}` });
+        }
+        if (!antiga && /convoc|chamad[ao] para|anexar|envi[ae]r? (a )?proposta/i.test(texto) && ehNosso(texto, empresa)) {
+          const n = Number((texto.match(/item\s+0*(\d+)/i) || [])[1] || 0);
+          add({ fonte: "portal", tipo: "item", titulo: `📣 ${n ? `Item ${n}: ` : ""}a empresa foi convocada`, detalhe: texto, ocorrido_em: quando, importante: true, chave: `conv-${hash(texto)}-${quando}` });
         }
       }
       if (novoUlt) upd.pcp_chat_ult = novoUlt;
