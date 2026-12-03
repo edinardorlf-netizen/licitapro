@@ -19,7 +19,7 @@ import { decidir, CONFIG_PADRAO } from "./cerebro.js";
 import * as portal from "./portal.js";
 import { preencherProposta } from "./proposta.js";
 
-export const VERSAO = 9;
+export const VERSAO = 10;
 // v6 (30/11/2026, pedido do dono): várias empresas no mesmo computador. Cada empresa é uma conta do LicitaPro
 // com a sua chave (CHAVE, CHAVE_2, CHAVE_3… no config.env). Com mais de uma chave, este programa vira o
 // "chefe": abre uma cópia do robô para cada empresa (cada uma com o seu navegador/perfil, o seu login no
@@ -199,6 +199,7 @@ async function lerSala(d, s) {
     if (!s.sala) s.sala = { linhas: new Map() };
     for (const l of r.linhas) s.sala.linhas.set(l.numero, { ...l, em: Date.now() });
     s.sala.em = Date.now();
+    if (!(r.paginas > 1)) s.sala.pagina = 1;
     if (emLances && r.paginas > 1) { s.sala.pagina = ((s.sala.pagina || 1) % r.paginas) + 1; await portal.irParaPagina(s.aba, s.sala.pagina); }
   } catch (e) {
     erro(`sala-ler-${d.processo_id}`, `${d.orgao || ""} ${d.numero || ""}: não consegui ler a sala logada (${String(e.message).split("\n")[0]}).`, { processo_id: d.processo_id });

@@ -229,7 +229,11 @@ export async function lerSalaLogada(page) {
 /** Mostra a aba "Abertos" (só os itens em disputa). */
 export async function abrirAbaAbertos(page) {
   const marcada = await page.locator(".tabDataList li.tabDataMarked a[data-param='1']").count();
-  if (marcada) return;
+  const temLinhas = await page.locator("#tabTableSorter tbody tr[id^='item']").count();
+  if (marcada && temLinhas) return;
+  // A página da lista fica guardada ao trocar de aba (visto em 03/12/2026: "Abertos" na página 2 = "Sem Registros").
+  // Volta para a página 1 antes de abrir a aba.
+  await page.evaluate(() => { for (const el of document.querySelectorAll("input.numeroPaginaCorrente")) el.value = "1"; }).catch(() => {});
   await page.locator(".tabDataList a[data-param='1']").click({ timeout: 5000 });
   await page.waitForTimeout(1500);
 }
