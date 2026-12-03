@@ -2623,3 +2623,7 @@ revoke all on function public.robo_lance_real(uuid, boolean, text) from public, 
 revoke all on function public.robo_liberar_item(uuid, int, boolean) from public, anon;
 grant execute on function public.robo_lance_real(uuid, boolean, text) to authenticated;
 grant execute on function public.robo_liberar_item(uuid, int, boolean) to authenticated;
+
+-- Migração robo_eventos_tipo_lance (03/12/2026): eventos de lance enviado/não enviado
+alter table public.robo_eventos drop constraint if exists robo_eventos_tipo_check;
+alter table public.robo_eventos add constraint robo_eventos_tipo_check check (tipo = any (array['decisao','erro','aviso','status','proposta','chat','lance']));

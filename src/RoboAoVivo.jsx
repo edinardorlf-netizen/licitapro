@@ -4,7 +4,9 @@
 // o que ele faria em cada item, com horário e motivo, e os erros.
 // Botões: Parar tudo, Parar por processo, Parar por item, ligar/desligar processos,
 // valor mínimo (piso) digitado à mão e "Preencher proposta no portal".
-// VERSÃO SÓ OBSERVAR: o banco não aceita outro modo (robo_disputas.modo = 'observar').
+// Lance real (03/12/2026, autorização do dono): só o dono liga, por processo ("🔴 Ligar lance real", digitando
+// LANCE REAL) e item a item ("Lance real" na tabela, só com valor mínimo) — funções robo_lance_real/robo_liberar_item.
+// Sem isso o robô só observa.
 // =====================================================================
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { sb, brl, parseNum, fmtIn } from "./util.js";
@@ -13,8 +15,8 @@ import { ESTRATEGIAS, CONFIG_PADRAO } from "./robo.js";
 
 const hora = (iso) => (iso ? new Date(iso).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "");
 const dataHora = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
-const COR = { erro: "#B91C1C", aviso: "#B45309", chat: "#7C3AED", proposta: "#1D4ED8", status: "#475569" };
-const ACAO = { daria_lance: { t: "Daria lance", c: "#15803D" }, esperar: { t: "Esperar", c: "#475569" }, parar: { t: "Parado", c: "#B91C1C" } };
+const COR = { erro: "#B91C1C", aviso: "#B45309", chat: "#7C3AED", proposta: "#1D4ED8", status: "#475569", lance: "#DC2626" };
+const ACAO = { daria_lance: { t: "Daria lance", c: "#15803D" }, vai_lancar: { t: "🔴 Lançando", c: "#DC2626" }, lance: { t: "🔴 Lance enviado", c: "#DC2626" }, nao_enviado: { t: "Lance não enviado", c: "#B45309" }, esperar: { t: "Esperar", c: "#475569" }, parar: { t: "Parado", c: "#B91C1C" } };
 
 function bip(forte) {
   try {
@@ -120,6 +122,17 @@ export default function RoboAoVivo({ ctx }) {
     const r = await sb.from("robo_itens").update({ ...patch, atualizado_em: new Date().toISOString() }).eq("processo_id", pid).eq("numero", numero);
     if (erroOu(r)) carregar();
   };
+  // Lance real: só o dono da conta (o banco confere).
+  const lanceReal = async (d, ligar) => {
+    if (ligar) {
+      const t = prompt("LANCE REAL: o robô vai enviar lances de verdade no portal, neste processo, nos itens que você liberar (nunca abaixo do valor mínimo).\nO regulamento do Portal de Compras Públicas proíbe robô sem autorização da ECUSTOMIZE: o risco é da empresa.\n\nPara ligar, digite LANCE REAL:");
+      if (t == null) return;
+      if (erroOu(await sb.rpc("robo_lance_real", { p_processo: d.processo_id, p_ligar: true, p_confirmacao: t }))) { ctx.notify("Lance real ligado. Agora libere item a item na coluna “Lance real”."); carregar(); }
+    } else if (erroOu(await sb.rpc("robo_lance_real", { p_processo: d.processo_id, p_ligar: false }))) { ctx.notify("Lance real desligado: o robô volta a só observar."); carregar(); }
+  };
+  const liberarItem = async (pid, numero, liberar) => {
+    if (erroOu(await sb.rpc("robo_liberar_item", { p_processo: pid, p_numero: numero, p_liberar: liberar }))) carregar();
+  };
   const salvarPiso = async (it, texto) => {
     const v = parseNum(texto);
     const novoPiso = v && v > 0 ? v : null;
@@ -156,7 +169,7 @@ export default function RoboAoVivo({ ctx }) {
   const perto = (pid) => { const t = Date.parse(sessao(pid)); return Number.isFinite(t) && t - Date.now() < 36 * 3600e3 && Date.now() - t < 3 * 24 * 3600e3; };
   const candidatos = procs.filter((p) => p.portal === "pcp" && !ligados.has(p.id) && aindaNao(p))
     .sort((a, b) => String(a.data_sessao || "9").localeCompare(String(b.data_sessao || "9")));
-  const ultimaDecisao = (pid, n) => eventos.find((e) => e.processo_id === pid && e.numero === n && e.tipo === "decisao");
+  const ultimaDecisao = (pid, n) => eventos.find((e) => e.processo_id === pid && e.numero === n && (e.tipo === "decisao" || e.tipo === "lance"));
   // Próximas sessões (7 dias) do Portal: o que vai entrar no robô no dia e o que ainda falta
   const naLista = new Set(lista.map((d) => d.processo_id));
   const proximas = procs.filter((p) => p.portal === "pcp" && !naLista.has(p.id) && ["analise", "participar", "proposta", "suspenso"].includes(p.etapa)
@@ -166,7 +179,7 @@ export default function RoboAoVivo({ ctx }) {
   return (
     <div className="stack">
       <div className="top">
-        <div><h1>Lances</h1><p>Só as <b>sessões de hoje</b>: o robô roda no computador da empresa, entra sozinho nas licitações do dia (Portal de Compras Públicas) com <b>itens com preço</b>, lê a sala de disputa e mostra aqui o que faria. O que acontece depois dos lances (julgamento, habilitação, item que passa para nós) é avisado na aba <b>Acompanhamento</b>. <b>Versão só observar: ele não dá lance.</b></p></div>
+        <div><h1>Lances</h1><p>Só as <b>sessões de hoje</b>: o robô roda no computador da empresa, entra sozinho nas licitações do dia (Portal de Compras Públicas) com <b>itens com preço</b>, lê a sala de disputa e mostra aqui o que faria. O que acontece depois dos lances (julgamento, habilitação, item que passa para nós) é avisado na aba <b>Acompanhamento</b>. Ele <b>só observa</b>, a não ser no processo em que o dono ligou o <b>lance real</b> e nos itens que ele liberou.</p></div>
       </div>
 
       <div className="card">
@@ -240,14 +253,18 @@ export default function RoboAoVivo({ ctx }) {
           <details className="card" key={d.processo_id} open={perto(d.processo_id)}>
             <summary className="card-h" style={{ flexWrap: "wrap", gap: 8, cursor: "pointer" }}>
               <h2 style={{ margin: 0 }}>{nomeProc(d.processo_id)}</h2>
-              <small>Sessão {dataHora(p?.data_sessao)} · {its.length} item(ns) no robô{semPiso ? ` · ${semPiso} sem valor mínimo` : ""}{d.criado_por === "automático" ? " · entrou sozinho" : ""} · modo: só observar</small>
+              <small>Sessão {dataHora(p?.data_sessao)} · {its.length} item(ns) no robô{semPiso ? ` · ${semPiso} sem valor mínimo` : ""}{d.criado_por === "automático" ? " · entrou sozinho" : ""} · modo: {d.modo === "lance" ? <b style={{ color: "#DC2626" }}>🔴 LANCE REAL ({its.filter((r) => r.lance_liberado).length} item(ns) liberado(s))</b> : "só observar"}</small>
             </summary>
             <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
               <button className={`btn ${d.parado ? "" : "danger"}`} onClick={() => mudarDisputa(d.processo_id, { parado: !d.parado })}>{d.parado ? "▶ Retomar processo" : "🛑 Parar processo"}</button>
               {pode && !ctx.celular && <button className="btn ghost" onClick={() => preencher(d.processo_id)}>📝 Preencher proposta no portal</button>}
               {pode && !ctx.celular && <button className="btn ghost" onClick={() => todosItens(d.processo_id)}>＋ Incluir todos os itens</button>}
               {pode && !ctx.celular && <button className="btn ghost" onClick={() => tirar(d.processo_id)}>Tirar do robô</button>}
+              {ctx.admin && !ctx.celular && (d.modo === "lance"
+                ? <button className="btn" onClick={() => lanceReal(d, false)}>⚪ Desligar lance real</button>
+                : <button className="btn danger" onClick={() => lanceReal(d, true)}>🔴 Ligar lance real</button>)}
             </div>
+            {d.modo === "lance" && <div style={{ marginTop: 8, background: "#FEE2E2", border: "1px solid #DC2626", color: "#7F1D1D", padding: "8px 10px", borderRadius: 8 }}>🔴 <b>LANCE REAL LIGADO</b>{d.lance_por ? ` por ${d.lance_por}` : ""}{d.lance_em ? ` às ${hora(d.lance_em)}` : ""}. O robô envia lances de verdade nos itens marcados em “Lance real”, nunca abaixo do valor mínimo. Para parar na hora: 🛑 Parar processo (ou Parar tudo).</div>}
             {ped && <div className="hint" style={{ marginTop: 6 }}>Proposta: <b>{ped.status}</b> {dataHora(ped.atualizado_em)}{ped.mensagem ? ` · ${ped.mensagem}` : ""}</div>}
             {d.parado && <div className="banner info" style={{ marginTop: 8 }}><span>🛑 Processo parado: nenhuma decisão vira lance.</span></div>}
 
@@ -274,7 +291,7 @@ export default function RoboAoVivo({ ctx }) {
 
             <div style={{ overflowX: "auto", marginTop: 8 }}>
               <table className="itab">
-                <thead><tr><th>Item</th><th>Descrição</th><th className="n">Mínimo (piso)</th><th>Estratégia</th><th>Robô</th><th className="n">Melhor lance</th><th>O robô agora</th></tr></thead>
+                <thead><tr><th>Item</th><th>Descrição</th><th className="n">Mínimo (piso)</th><th>Estratégia</th><th>Robô</th>{d.modo === "lance" && <th>Lance real</th>}<th className="n">Melhor lance</th><th>O robô agora</th></tr></thead>
                 <tbody>
                   {its.map((r) => {
                     const it = dados.get(r.numero) || {};
@@ -298,12 +315,15 @@ export default function RoboAoVivo({ ctx }) {
                           {pode && !ctx.celular && <input type="checkbox" checked={r.ativo} onChange={(e) => mudarItem(d.processo_id, r.numero, { ativo: e.target.checked })} aria-label={`Robô ligado no item ${r.numero}`} />}{" "}
                           <button className={`btn mini ${r.parado ? "" : "danger"}`} style={{ padding: "2px 8px" }} onClick={() => mudarItem(d.processo_id, r.numero, { parado: !r.parado })}>{r.parado ? "Retomar" : "Parar"}</button>
                         </td>
+                        {d.modo === "lance" && <td style={{ whiteSpace: "nowrap" }}>{ctx.admin && !ctx.celular
+                          ? <label style={{ display: "flex", gap: 4, alignItems: "center", color: r.lance_liberado ? "#DC2626" : undefined, fontWeight: r.lance_liberado ? 700 : 400 }}><input type="checkbox" checked={!!r.lance_liberado} disabled={!(Number(it.valor_minimo) > 0)} onChange={(e) => liberarItem(d.processo_id, r.numero, e.target.checked)} />{r.lance_liberado ? "liberado" : Number(it.valor_minimo) > 0 ? "liberar" : "sem mínimo"}</label>
+                          : r.lance_liberado ? <b style={{ color: "#DC2626" }}>liberado</b> : <span className="hint">não</span>}</td>}
                         <td className="n">{dec?.dados?.melhor != null ? brl(dec.dados.melhor) : brl(it.melhor_lance)}{dec?.dados?.situacao && <div className="hint">{dec.dados.situacao}</div>}</td>
                         <td style={{ minWidth: 220, fontSize: 12 }}>{a ? <><b style={{ color: a.c }}>{a.t}{dec.valor != null ? ` ${brl(dec.valor)}` : ""}</b> · {hora(dec.criado_em)}<div>{dec.motivo}</div></> : <span className="hint">sem leitura ainda</span>}</td>
                       </tr>
                     );
                   })}
-                  {!its.length && <tr><td colSpan={7} className="hint">Nenhum item. Marque os itens como “Vamos disputar” no processo: eles entram aqui sozinhos quando o robô estiver ligado.</td></tr>}
+                  {!its.length && <tr><td colSpan={d.modo === "lance" ? 8 : 7} className="hint">Nenhum item. Marque os itens como “Vamos disputar” no processo: eles entram aqui sozinhos quando o robô estiver ligado.</td></tr>}
                 </tbody>
               </table>
             </div>

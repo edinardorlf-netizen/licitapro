@@ -7,8 +7,9 @@
 //   node main.js teste 518940 → lê uma vez os dados públicos de um processo e mostra
 //                                o que o robô faria (não precisa de login nem do app)
 //
-// VERSÃO SÓ OBSERVAR: lê a disputa, roda o cérebro (cerebro.js) e mostra no app o
-// que faria, com horário e motivo. Não existe código de clique em lance.
+// Lê a disputa, roda o cérebro (cerebro.js) e mostra no app o que faria, com horário e motivo.
+// v8 (03/12/2026, autorização do dono): LANCE REAL só no processo que o dono pôs em modo "lance"
+// e só nos itens que ele liberou (com valor mínimo). O resto continua só observando.
 // =====================================================================
 import fs from "node:fs";
 import path from "node:path";
@@ -18,7 +19,7 @@ import { decidir, CONFIG_PADRAO } from "./cerebro.js";
 import * as portal from "./portal.js";
 import { preencherProposta } from "./proposta.js";
 
-export const VERSAO = 7;
+export const VERSAO = 8;
 // v6 (30/11/2026, pedido do dono): várias empresas no mesmo computador. Cada empresa é uma conta do LicitaPro
 // com a sua chave (CHAVE, CHAVE_2, CHAVE_3… no config.env). Com mais de uma chave, este programa vira o
 // "chefe": abre uma cópia do robô para cada empresa (cada uma com o seu navegador/perfil, o seu login no
@@ -105,7 +106,7 @@ let statusTxt = "iniciando";
 
 function sala(pid) {
   // lidoEm inicial sorteado: as primeiras leituras dos processos fora de sessão se espalham pelos 5 minutos
-  if (!salas.has(pid)) salas.set(pid, { lidoEm: Date.now() - Math.random() * 300000, okEm: 0, itens: new Map(), arrem: new Map(), chatVisto: new Set(), decisoes: new Map(), situacoesNovas: new Set(), aba: null, conferidaEm: 0, capturas: 0, capturaEm: 0, problema: null, citadas: new Set() });
+  if (!salas.has(pid)) salas.set(pid, { lidoEm: Date.now() - Math.random() * 300000, okEm: 0, itens: new Map(), arrem: new Map(), chatVisto: new Set(), decisoes: new Map(), situacoesNovas: new Set(), aba: null, conferidaEm: 0, capturas: 0, capturaEm: 0, problema: null, citadas: new Set(), sala: null, enviando: false, enviadoEm: new Map(), lancesLocal: new Map(), travados: new Map() });
   return salas.get(pid);
 }
 
@@ -178,12 +179,36 @@ async function lerDisputa(d) {
       }
     }
     s.chatIniciado = true; // mensagens antigas (de antes do robô ligar) não tocam alerta
+    await lerSala(d, s);
   } catch (e) {
     if (e.tipo === "bloqueio") { s.bloqueioAte = Date.now() + 5 * 60e3; pausaGeralAte = Date.now() + 2 * 60e3; }
     s.problema = e.message;
     erro(`ler-${d.processo_id}`, `${d.orgao || ""} ${d.numero || ""}: ${e.message}`.trim(), { processo_id: d.processo_id });
   }
   decidirItens(d, s);
+}
+
+// Sala logada (só com USAR_LOGIN=sim e a aba aberta): quem está na frente e o nosso lance em cada item.
+// Com item aberto, mostra a aba "Abertos" e vai girando as páginas (10 itens por página).
+async function lerSala(d, s) {
+  if (!usarLogin() || !s.aba || s.aba.isClosed() || s.enviando) return;
+  try {
+    const emLances = [...s.itens.values()].some((i) => ["aberto", "reta_final", "aleatorio"].includes(portal.faseDe(i.situacao)));
+    if (emLances) await portal.abrirAbaAbertos(s.aba);
+    const r = await portal.lerSalaLogada(s.aba);
+    if (!s.sala) s.sala = { linhas: new Map() };
+    for (const l of r.linhas) s.sala.linhas.set(l.numero, { ...l, em: Date.now() });
+    s.sala.em = Date.now();
+    if (emLances && r.paginas > 1) { s.sala.pagina = ((s.sala.pagina || 1) % r.paginas) + 1; await portal.irParaPagina(s.aba, s.sala.pagina); }
+  } catch (e) {
+    erro(`sala-ler-${d.processo_id}`, `${d.orgao || ""} ${d.numero || ""}: não consegui ler a sala logada (${String(e.message).split("\n")[0]}).`, { processo_id: d.processo_id });
+  }
+}
+
+// Linha do item na sala logada lida há no máximo 10 s (senão, não serve para decidir lance).
+function linhaSala(s, numero) {
+  const l = s.sala?.linhas.get(Number(numero));
+  return l && Date.now() - l.em < 10000 ? l : null;
 }
 
 function decidirItens(d, s) {
@@ -212,10 +237,13 @@ function decidirItens(d, s) {
         // Só sabemos se somos o melhor quando o chat confirma o mesmo valor do melhor lance.
         let somosMelhor = null;
         if (a && p.melhor != null && Math.abs(a.valor - p.melhor) < 0.005) somosMelhor = a.nosso;
+        // Sala logada: o nosso último lance (precoItem) igual ao melhor lance da sala = estamos na frente.
+        const ls = linhaSala(s, it.numero);
+        if (ls && ls.melhor != null && ls.nosso != null) somosMelhor = Math.abs(ls.nosso - ls.melhor) < 0.005;
         const estado = {
           numero: it.numero, piso: it.piso, estrategia: it.estrategia, ativo: it.ativo, fase,
           melhor: p.melhor, somosMelhor: !!somosMelhor, elegivelFechado: false, lanceFechadoDado: false,
-          lancesDados: it.lances_dados || 0, ultimoNossoEm: null, ultimoOutroEm: a?.outroEm ?? null, restante: null,
+          lancesDados: Math.max(it.lances_dados || 0, s.lancesLocal.get(Number(it.numero)) || 0), ultimoNossoEm: s.enviadoEm.has(Number(it.numero)) ? s.enviadoEm.get(Number(it.numero)) / 1000 : null, ultimoOutroEm: a?.outroEm ?? null, restante: null,
         };
         dec = decidir(estado, conf, agora);
         if (somosMelhor === null && p.melhor != null && dec.acao === "lance" && fase !== "fechado") {
@@ -223,15 +251,64 @@ function decidirItens(d, s) {
         }
       }
     }
-    // Modo observar: "lance" vira "daria lance" (nunca clica).
-    const obs = dec.acao === "lance";
-    const registro = { tipo: "decisao", processo_id: d.processo_id, numero: it.numero, acao: obs ? "daria_lance" : dec.acao, valor: dec.valor ?? null, motivo: obs ? `[Só observando] Daria lance de ${rs(dec.valor)}: ${dec.motivo}` : dec.motivo, dados: { melhor: p?.melhor ?? null, situacao: p?.situacao ?? null, piso: it.piso } };
+    // Lance real só no processo em modo "lance" (o dono liga) e no item liberado por ele; o resto só observa.
+    if (dec.acao === "lance" && s.travados.has(Number(it.numero))) dec = { acao: "parar", motivo: `Item travado: ${s.travados.get(Number(it.numero))}` };
+    const real = dec.acao === "lance" && d.modo === "lance" && it.lance_liberado === true;
+    if (real) enviarLance(d, s, it, dec, conf);
+    const obs = dec.acao === "lance" && !real;
+    const registro = { tipo: "decisao", processo_id: d.processo_id, numero: it.numero, acao: obs ? "daria_lance" : real ? "vai_lancar" : dec.acao, valor: dec.valor ?? null, motivo: obs ? `[Só observando] Daria lance de ${rs(dec.valor)}: ${dec.motivo}` : real ? `[LANCE REAL] Lance de ${rs(dec.valor)}: ${dec.motivo}` : dec.motivo, dados: { melhor: p?.melhor ?? null, situacao: p?.situacao ?? null, piso: it.piso } };
     const chave = `${registro.acao}|${registro.valor}|${registro.motivo.replace(/\d+ s\b/g, "")}|${p?.melhor}`;
     if (s.decisoes.get(it.numero) !== chave) {
       s.decisoes.set(it.numero, chave);
       evento(registro);
-      if (obs || dec.acao === "parar") log(`Item ${it.numero}: ${registro.motivo}`);
+      if (obs || real || dec.acao === "parar") log(`Item ${it.numero}: ${registro.motivo}`);
     }
+  }
+}
+
+// ---------- Lance real ----------
+// Um lance por vez em cada sala. Antes de clicar: pulso e leitura do portal frescos, sala logada lida há ≤ 10 s,
+// intervalo mínimo entre os nossos lances, limite de lances do item. Dúvida ou erro = trava o item e avisa.
+async function enviarLance(d, s, it, dec, conf) {
+  const n = Number(it.numero);
+  if (s.enviando || !s.aba || s.aba.isClosed() || !usarLogin()) return;
+  if (Date.now() - pulsoOkEm > 15000 || !s.okEm || Date.now() - s.okEm > 10000 || !linhaSala(s, n)) return;
+  const ult = s.enviadoEm.get(n);
+  if (ult && Date.now() - ult < (Number(conf.intervaloProprio) || 20) * 1000) return;
+  const dados = Math.max(it.lances_dados || 0, s.lancesLocal.get(n) || 0);
+  if (dados >= (Number(conf.maxLances) || 60)) return;
+  if (ultimoPulso?.parado_geral || d.parado || it.parado) return;
+  s.enviando = true;
+  const difMin = conf.difMinima?.tipo === "pct" ? (dec.valor * Number(conf.difMinima.valor || 0)) / 100 : Number(conf.difMinima?.valor || 0.01);
+  try {
+    log(`Item ${n}: ENVIANDO lance de ${rs(dec.valor)} (${d.orgao || ""} ${d.numero || ""}).`);
+    const r = await portal.darLance(s.aba, n, dec.valor, { piso: it.piso, difMinima: difMin });
+    if (r.enviado) {
+      s.enviadoEm.set(n, Date.now());
+      s.lancesLocal.set(n, dados + 1);
+      api("lance_dado", { processo_id: d.processo_id, numero: n }).catch(() => {});
+      evento({ tipo: "lance", processo_id: d.processo_id, numero: n, acao: "lance", valor: dec.valor, motivo: `${r.motivo}${r.resposta ? ` Portal: ${r.resposta}` : ""}`, dados: { piso: it.piso, resposta: r.resposta || null } });
+      log(`Item ${n}: ${r.motivo} ${r.resposta || ""}`);
+      if (/n[aã]o (foi )?(aceit|permitid|registrad)|inv[aá]lid|erro|recusad|menor que|maior que|intervalo/i.test(r.resposta || "")) {
+        s.travados.set(n, `o portal respondeu "${r.resposta.slice(0, 120)}"`);
+        erro(`lance-${d.processo_id}-${n}`, `Item ${n}: o portal recusou ou reclamou do lance (${r.resposta.slice(0, 200)}). Item travado: confira na sala.`, { processo_id: d.processo_id, numero: n });
+      }
+    } else {
+      s.enviadoEm.set(n, Date.now()); // espera o intervalo antes de tentar de novo
+      evento({ tipo: "lance", processo_id: d.processo_id, numero: n, acao: "nao_enviado", valor: dec.valor, motivo: r.motivo });
+      log(`Item ${n}: ${r.motivo}`);
+      if (r.duvida || /muito (abaixo|acima)|diferente do esperado|não bate/i.test(r.motivo)) {
+        s.travados.set(n, r.motivo);
+        erro(`lance-${d.processo_id}-${n}`, `Item ${n}: ${r.motivo} Item travado: confira na sala.`, { processo_id: d.processo_id, numero: n });
+      }
+    }
+  } catch (e) {
+    s.travados.set(n, String(e.message).split("\n")[0]);
+    erro(`lance-${d.processo_id}-${n}`, `Item ${n}: erro ao enviar o lance (${String(e.message).split("\n")[0]}). Item travado: confira na sala.`, { processo_id: d.processo_id, numero: n });
+    if (e.tipo === "captcha") loginBloqueadoAte = Date.now() + 20000;
+  } finally {
+    s.enviando = false;
+    pedirVerificacao(d.processo_id);
   }
 }
 
@@ -398,9 +475,9 @@ function jaRodando() {
 async function ligado() {
   if (jaRodando()) { log("O robô já está rodando neste computador. Nada a fazer."); process.exit(2); }
   fs.writeFileSync(PIDARQ, String(process.pid));
-  log(`Robô de lances v${VERSAO} ligado (SÓ OBSERVAR: não dá lance). Para desligar use PARAR.bat.`);
+  log(`Robô de lances v${VERSAO} ligado (só observa; lance real só onde o dono ligou no app). Para desligar use PARAR.bat.`);
   statusTxt = "observando";
-  evento({ tipo: "status", motivo: `Robô ligado (v${VERSAO}, só observar) em ${cfg.MAQUINA || os.hostname()}.` });
+  evento({ tipo: "status", motivo: `Robô ligado (v${VERSAO}; lance real só nos processos e itens liberados pelo dono) em ${cfg.MAQUINA || os.hostname()}.` });
   // Sinal ao LicitaPro a cada 5 s, independente das leituras (uma por vez)
   let pulsando = false;
   const darPulso = () => { if (pulsando) return; pulsando = true; pulso().finally(() => { pulsando = false; }); };

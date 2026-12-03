@@ -6,7 +6,7 @@
 //    ("O item 0005 tem como novo arrematante EMPRESA com lance de R$ 6,00.").
 // 2) Navegador controlado (Playwright) com o login da empresa: mantém a sala
 //    aberta, confere se a sessão continua viva e guarda cópias da tela para
-//    calibrar a leitura da sala e o botão de lance (que NÃO existe nesta versão).
+//    calibrar a leitura da sala; no modo "lance" (só o dono liga) envia o lance pela própria sala.
 //
 // Nunca resolve captcha nem contorna bloqueio: se aparecer, para e avisa.
 // =====================================================================
@@ -161,4 +161,134 @@ export async function conferirSala(page) {
   const txt = (await page.locator("body").innerText({ timeout: 5000 }).catch(() => "")).slice(0, 4000);
   if (/sess[aã]o (expirou|expirada|encerrada por inatividade)|conectado em outro|acesso simult/i.test(txt)) return { ok: false, tipo: "sessao", msg: "O portal encerrou a sessão (expirada ou login usado em outro lugar)." };
   return { ok: true };
+}
+
+// ---------------------------------------------------------------------
+// Sala logada: leitura dos itens e envio do lance (03/12/2026, autorização do dono)
+// Estrutura vista na sala de Bocaiúva 107/2026 (página /4/SessaoPublica/ + script /4/lib/pregao.js):
+//   tabela #tabTableSorter, uma linha tr#item<CD> por item (número em td.td70 span, "0008");
+//   situação em [data-status]; melhor lance em td[id^=lstLances]; item aberto mostra um
+//   form.formInsertValue com o campo ttPRECO_UNITARIO (maskMoney) e input[name=precoItem];
+//   ao enviar, a sala abre a confirmação ".shadeBlock .infoModalBlock" ("Tem certeza que deseja
+//   submeter esse lance? Lance: R$ x" + OK/Cancelar) e depois mostra a resposta do portal.
+// Abas: Todos(0) Seus(10) Abertos(1) Fechados(2) Suspensos(3) Desempate(4) Encerrados(5) Outros(6).
+// ---------------------------------------------------------------------
+const reais = (v) => Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export function numeroBR(t) {
+  const m = String(t || "").replace(/\s/g, "").match(/\d[\d.]*,\d+|\d+(?:\.\d+)?/);
+  if (!m) return null;
+  const s = m[0];
+  const n = Number(s.includes(",") ? s.replace(/\./g, "").replace(",", ".") : s);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** Linhas visíveis da tabela de itens da sala: [{ numero, cd, status, titulo, melhor, temForm, precoItem, lancesTxt }]. */
+export async function lerSalaLogada(page) {
+  const linhas = await page.evaluate(() => {
+    const out = [];
+    for (const tr of document.querySelectorAll("#tabTableSorter tbody tr[id^='item']")) {
+      const num = Number(((tr.querySelector("td.td70 span") || {}).textContent || "").trim());
+      if (!num) continue;
+      const st = tr.querySelector("[data-status]");
+      const form = tr.querySelector("form.formInsertValue");
+      const pi = tr.querySelector("input[name=precoItem]");
+      out.push({
+        numero: num, cd: tr.id.replace("item", ""), status: st ? st.getAttribute("data-status") || "" : "", titulo: st ? st.getAttribute("title") || "" : "",
+        melhorTxt: ((tr.querySelector("td[id^='lstLances']") || {}).textContent || "").trim(), temForm: !!form, precoItem: pi ? pi.value : null,
+        lancesTxt: ((tr.querySelector("td.td150") || {}).textContent || "").replace(/\s+/g, " ").trim(), html: tr.outerHTML.length > 6000 ? "" : tr.outerHTML,
+      });
+    }
+    const pag = document.querySelectorAll("#tabTableSorter ul.paginacao a[title^='Ir para a página ']").length;
+    const aba = (document.querySelector(".tabDataList .tabDataMarked a") || {}).textContent || "";
+    return { linhas: out, paginas: pag, aba: aba.trim() };
+  });
+  for (const l of linhas.linhas) { l.melhor = numeroBR(l.melhorTxt); l.nosso = numeroBR(l.precoItem); }
+  return linhas;
+}
+
+/** Mostra a aba "Abertos" (só os itens em disputa). */
+export async function abrirAbaAbertos(page) {
+  const marcada = await page.locator(".tabDataList li.tabDataMarked a[data-param='1']").count();
+  if (marcada) return;
+  await page.locator(".tabDataList a[data-param='1']").click({ timeout: 5000 });
+  await page.waitForTimeout(1500);
+}
+
+/** Vai para a página N da lista de itens (paginação de 10 em 10). */
+export async function irParaPagina(page, n) {
+  const link = page.locator(`#tabTableSorter ul.paginacao a[title='Ir para a página ${n}']`).first();
+  if (!(await link.count())) return false;
+  await link.click({ timeout: 5000 });
+  await page.waitForTimeout(1200);
+  return true;
+}
+
+async function acharLinha(page, numero) {
+  const alvo = String(numero).padStart(4, "0");
+  const linha = () => page.locator("#tabTableSorter tbody tr[id^='item']").filter({ has: page.locator("td.td70 span", { hasText: new RegExp(`^\\s*${alvo}\\s*$`) }) }).first();
+  if (await linha().count()) return linha();
+  await abrirAbaAbertos(page).catch(() => {});
+  if (await linha().count()) return linha();
+  for (let pg = 1; pg <= 15; pg++) {
+    if (!(await irParaPagina(page, pg))) break;
+    if (await linha().count()) return linha();
+  }
+  return null;
+}
+
+async function modalAberto(page) {
+  const m = page.locator(".shadeBlock .infoModalBlock").last();
+  return (await m.count()) ? m : null;
+}
+
+/**
+ * Envia um lance no item. Travas aqui dentro (além das do cérebro): valor ≥ piso, valor < melhor lance
+ * da própria sala menos a diferença mínima, valor digitado conferido antes de enviar, texto da confirmação
+ * conferido (valor exato), captcha ou aviso "muito abaixo/acima" = cancela e não envia.
+ * Devolve { enviado, motivo, resposta }.
+ */
+export async function darLance(page, numero, valor, { piso, difMinima = 0.01 } = {}) {
+  const v = Math.round(Number(valor) * 100) / 100;
+  if (!(v > 0) || !(Number(piso) > 0) || v < Number(piso) - 1e-9) return { enviado: false, motivo: `Trava: ${reais(v)} abaixo do valor mínimo (${reais(piso)}). Não enviado.` };
+  if (await modalAberto(page)) return { enviado: false, motivo: "Há uma janela do portal aberta na sala; o robô não envia com ela aberta." };
+  const tr = await acharLinha(page, numero);
+  if (!tr) return { enviado: false, motivo: `Item ${numero} não aparece na sala logada (aba Abertos).` };
+  const form = tr.locator("form.formInsertValue").first();
+  if (!(await form.count())) return { enviado: false, motivo: `O campo de lance do item ${numero} não está aberto na sala.` };
+  const melhorSala = numeroBR(await tr.locator("td[id^='lstLances']").first().innerText().catch(() => ""));
+  if (melhorSala != null && v > melhorSala - difMinima + 1e-9) return { enviado: false, motivo: `Trava: ${reais(v)} não cobre o melhor lance da sala (${reais(melhorSala)}) com a diferença mínima (${reais(difMinima)}). Não enviado.` };
+  const campo = form.locator("input[name=ttPRECO_UNITARIO]").first();
+  await campo.click({ timeout: 3000 });
+  await campo.press("Control+A");
+  await campo.press("Backspace");
+  await campo.pressSequentially(String(Math.round(v * 100)), { delay: 25 });
+  const digitado = await campo.evaluate((el) => {
+    try { if (window.jQuery && window.jQuery(el).maskMoney) return Number(window.jQuery(el).maskMoney("unmasked")[0]); } catch (_) { /* segue */ }
+    return null;
+  }).catch(() => null);
+  const conferido = digitado != null ? digitado : numeroBR(await campo.inputValue().catch(() => ""));
+  if (conferido == null || Math.abs(conferido - v) > 0.001) {
+    await campo.fill("").catch(() => {});
+    return { enviado: false, motivo: `O valor no campo (${conferido == null ? "vazio" : reais(conferido)}) não bate com o lance (${reais(v)}). Não enviado.` };
+  }
+  await form.locator("input[type=submit]").first().click({ timeout: 3000 });
+  let modal = null;
+  for (let i = 0; i < 25 && !modal; i++) { await page.waitForTimeout(200); modal = await modalAberto(page); }
+  if (!modal) return { enviado: false, motivo: "A sala não mostrou a confirmação do lance. Não sei se foi enviado: confira na sala.", duvida: true };
+  const cancelar = async () => { await modal.locator("a.cancelLink").first().click({ timeout: 2000 }).catch(() => {}); };
+  const txt = (await modal.innerText().catch(() => "")).replace(/\s+/g, " ");
+  if (await modal.locator("#recaptchaContainer iframe, iframe[src*='recaptcha']").count()) { await cancelar(); throw new ErroPortal("O portal pediu captcha para confirmar o lance. O robô não contorna: lance cancelado.", "captcha"); }
+  if (/muito (abaixo|acima)/i.test(txt)) { await cancelar(); return { enviado: false, motivo: `O portal avisou: "${txt.slice(0, 160)}". O robô não confirma esse aviso: lance cancelado.` }; }
+  if (!/tem certeza/i.test(txt) || !txt.includes(reais(v))) { await cancelar(); return { enviado: false, motivo: `Confirmação diferente do esperado ("${txt.slice(0, 160)}"). Lance cancelado.` }; }
+  await modal.locator("a.confirmLink").first().click({ timeout: 2000 });
+  // Resposta do portal (janela com OK)
+  let resp = "";
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(250);
+    const m = await modalAberto(page);
+    if (!m) continue;
+    const t = (await m.innerText().catch(() => "")).replace(/\s+/g, " ").replace(/\bOK\b\s*$/, "").trim();
+    if (t && !/tem certeza/i.test(t)) { resp = t; await m.locator("a.confirmLink").first().click({ timeout: 2000 }).catch(() => {}); break; }
+  }
+  return { enviado: true, motivo: `Lance de ${reais(v)} enviado no item ${numero}.`, resposta: resp.replace(/^Aten[cç][aã]o\s*/i, "").slice(0, 300) };
 }
