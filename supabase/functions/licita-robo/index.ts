@@ -8,7 +8,10 @@
 //
 // Ações (POST JSON { acao, ... }):
 //   pulso    → sinal de vida; devolve disputas ligadas, itens, pisos, botões Parar e pedidos
-//   login    → usuário e senha do portal da empresa (cofre); só em memória no robô
+//   login    → usuário e senha do portal da PESSOA dona do robô (cofre); só em memória no robô
+//
+// Arremate Auraxis (03/12/2026): cada computador com o robô tem a sua chave (robo_estacoes, baixada no app pela pessoa
+// logada). O processo é de uma pessoa (robo_disputas.pessoa; vazio = dono da conta) e vai só para o computador titular dela.
 //   eventos  → grava decisões, avisos e erros
 //   pedido   → atualiza o andamento de um pedido (ex.: preencher proposta)
 //   proposta → itens cotados do processo (preço, marca, Anvisa) para preencher no portal
@@ -50,10 +53,32 @@ async function verificar(C: string, body: any) {
   return { ok: true, processos: ids.length };
 }
 
-async function pulso(C: string, body: any) {
+// Arremate Auraxis: cada pessoa pode ter vários computadores ligados (casa, empresa). Só um deles — o titular —
+// entra no portal pela pessoa (o mesmo login em dois lugares derruba a sessão do PCP). O preferido manda quando está
+// ligado; se o titular sumir (sem sinal há 30 s ou desligado), outro computador ligado da pessoa assume sozinho.
+const ONLINE_MS = 30000;
+async function titularDe(C: string, pessoa: string | null) {
+  const { data: lista } = await db.from("robo_estacoes").select("id,pessoa,principal,preferido,titular,parado,sinal_em,status,criado_em").eq("conta_id", C).order("criado_em");
+  const minhas = (lista || []).filter((s: any) => (s.pessoa || null) === pessoa);
+  const ligado = (s: any) => !s.parado && s.status !== "desligado" && s.sinal_em && Date.now() - Date.parse(s.sinal_em) < ONLINE_MS;
+  const atual = minhas.find((s: any) => s.titular);
+  const pref = minhas.find((s: any) => s.preferido && ligado(s));
+  const novo = pref || (atual && ligado(atual) ? atual : minhas.find(ligado)) || atual || null;
+  if (novo && novo.id !== atual?.id) {
+    await db.from("robo_estacoes").update({ titular: false }).eq("conta_id", C).in("id", minhas.map((s: any) => s.id));
+    await db.from("robo_estacoes").update({ titular: true }).eq("id", novo.id);
+  }
+  return { titular: novo?.id || null, principalPessoa: ((lista || []).find((s: any) => s.principal)?.pessoa) || null };
+}
+
+async function pulso(C: string, body: any, E: any) {
   const agora = new Date().toISOString();
-  const est = { conta_id: C, id: "pcp", versao: Number(body.versao) || null, sinal_em: agora, status: String(body.status || "").slice(0, 40), mensagem: String(body.mensagem || "").slice(0, 300), maquina: String(body.maquina || "").slice(0, 60) };
-  await db.from("robo_estado").upsert(est, { onConflict: "conta_id,id" });
+  const sinal = { versao: Number(body.versao) || null, sinal_em: agora, status: String(body.status || "").slice(0, 40), mensagem: String(body.mensagem || "").slice(0, 300), maquina: String(body.maquina || "").slice(0, 60) };
+  // Sinal de vida do robô desta pessoa (Arremate Auraxis: um robô por pessoa); o principal também no robo_estado antigo
+  if (E.id) await db.from("robo_estacoes").update(sinal).eq("id", E.id);
+  if (E.principal) await db.from("robo_estado").upsert({ conta_id: C, id: "pcp", ...sinal }, { onConflict: "conta_id,id" });
+  const T = await titularDe(C, E.pessoa || null);
+  const souTitular = !E.id || T.titular === E.id;
   const { data: estado } = await db.from("robo_estado").select("parado_geral").eq("conta_id", C).eq("id", "pcp").maybeSingle();
   const { data: ver } = await db.from("robo_arquivos").select("versao").order("versao", { ascending: false }).limit(1);
 
@@ -74,8 +99,12 @@ async function pulso(C: string, body: any) {
   const novos = [...doDia].filter((id) => !jaTem.has(id)).map((id) => ({ processo_id: id, ligado: true, criado_por: "automático" }));
   if (novos.length) await db.from("robo_disputas").upsert(novos, { onConflict: "processo_id", ignoreDuplicates: true });
 
-  const { data: dispTodas } = await db.from("robo_disputas").select("processo_id,ligado,modo,parado,config,criado_por").eq("conta_id", C).eq("ligado", true);
-  const disp = (dispTodas || []).filter((d: any) => d.criado_por !== "automático" || doDia.has(d.processo_id));
+  const { data: dispTodas } = await db.from("robo_disputas").select("processo_id,ligado,modo,parado,config,criado_por,pessoa").eq("conta_id", C).eq("ligado", true);
+  // Cada processo é de uma pessoa (sem escolha = do dono da conta, dono do computador principal) e vai só para o
+  // computador titular dessa pessoa.
+  const donoDe = (d: any) => d.pessoa || T.principalPessoa;
+  const meu = (d: any) => souTitular && !!E.pessoa && donoDe(d) === E.pessoa || (!E.id && E.principal && !d.pessoa);
+  const disp = (dispTodas || []).filter((d: any) => meu(d) && (d.criado_por !== "automático" || doDia.has(d.processo_id)));
   const ids = disp.map((d: any) => d.processo_id);
   const disputas: any[] = [];
   if (ids.length) {
@@ -122,16 +151,24 @@ async function pulso(C: string, body: any) {
       });
     }
   }
-  const { data: pedidos } = await db.from("robo_pedidos").select("id,processo_id,tipo,criado_em").eq("conta_id", C).eq("status", "pendente").order("criado_em").limit(5);
-  return { agora, parado_geral: !!estado?.parado_geral, versao_publicada: ver && ver[0] ? ver[0].versao : null, disputas, pedidos: pedidos || [] };
+  const { data: pedTodos } = await db.from("robo_pedidos").select("id,processo_id,tipo,criado_em").eq("conta_id", C).eq("status", "pendente").order("criado_em").limit(20);
+  const dono = new Map((dispTodas || []).map((d: any) => [d.processo_id, d]));
+  const pedidos = (pedTodos || []).filter((p: any) => { const d = dono.get(p.processo_id); return d ? meu(d) : souTitular && E.pessoa === T.principalPessoa; }).slice(0, 5);
+  const { data: est } = E.id ? await db.from("robo_estacoes").select("parado").eq("id", E.id).maybeSingle() : { data: null as any };
+  return { agora, parado_geral: !!estado?.parado_geral || !!est?.parado, versao_publicada: ver && ver[0] ? ver[0].versao : null, disputas, pedidos, estacao: { nome: E.nome, pessoa: E.pessoa, titular: souTitular } };
 }
 
-async function login(C: string, body: any) {
+async function login(C: string, body: any, E: any) {
   const emp = typeof body.empresa_id === "string" && UUID.test(body.empresa_id) ? body.empresa_id : null;
-  let q = db.from("acessos").select("id,usuario,senha_id,empresa_id").eq("conta_id", C).eq("portal", "pcp").not("senha_id", "is", null);
+  // O login do portal é o da pessoa dona do robô (acessos.pessoa). O robô principal também pode usar o login da empresa.
+  // Nunca o login de outra pessoa: o mesmo login em dois computadores derruba a sessão do portal.
+  const { principalPessoa } = await titularDe(C, E.pessoa || null);
+  let q = db.from("acessos").select("id,usuario,senha_id,empresa_id,pessoa").eq("conta_id", C).eq("portal", "pcp").not("senha_id", "is", null);
   if (emp) q = q.eq("empresa_id", emp);
-  const { data: a } = await q.limit(1).maybeSingle();
-  if (!a) throw new Error("Não há login do Portal de Compras Públicas guardado para essa empresa. Cadastre em Ajustes → Empresas e acessos.");
+  const { data: lista } = await q.limit(50);
+  const a = (lista || []).find((x: any) => E.pessoa && x.pessoa === E.pessoa) || (E.principal || (E.pessoa && E.pessoa === principalPessoa) ? (lista || []).find((x: any) => !x.pessoa) : null);
+  if (!a) throw new Error(E.principal || (E.pessoa && E.pessoa === principalPessoa) ? "Não há login do Portal de Compras Públicas guardado para essa empresa. Cadastre em Ajustes → Empresas e acessos."
+    : `Não há login do Portal de Compras Públicas de ${E.nome}. O dono cadastra em Ajustes → Empresas e acessos, no nome dessa pessoa.`);
   const { data: senha, error } = await db.rpc("senha_acesso", { p_id: a.id });
   if (error || !senha) throw new Error("A senha desse acesso não está guardada. Cadastre de novo em Ajustes → Empresas.");
   return { usuario: a.usuario, senha: String(senha) };
@@ -202,14 +239,20 @@ Deno.serve(async (req) => {
     const chave = req.headers.get("x-robo-key") || "";
     if (!chave) return json({ erro: "chave do robô inválida" }, 401);
     const hash = await sha256(chave);
-    const { data: contas } = await db.from("contas").select("id,robo_hash").eq("ativa", true).not("robo_hash", "is", null);
-    const conta = (contas || []).find((c: any) => iguais(hash, String(c.robo_hash)));
-    if (!conta) return json({ erro: "chave do robô inválida" }, 401);
-    const C: string = conta.id;
+    // Robô de cada pessoa (robo_estacoes); a chave antiga da conta (contas.robo_hash) é o robô principal.
+    const { data: ests } = await db.from("robo_estacoes").select("id,conta_id,nome,pessoa,principal,chave_hash,contas!inner(ativa)").eq("contas.ativa", true).not("chave_hash", "is", null);
+    let E: any = (ests || []).find((s: any) => iguais(hash, String(s.chave_hash)));
+    if (!E) {
+      const { data: contas } = await db.from("contas").select("id,robo_hash").eq("ativa", true).not("robo_hash", "is", null);
+      const conta = (contas || []).find((c: any) => iguais(hash, String(c.robo_hash)));
+      if (conta) E = (ests || []).find((s: any) => s.conta_id === conta.id && s.principal) || { id: null, conta_id: conta.id, nome: "Robô principal", pessoa: null, principal: true };
+    }
+    if (!E) return json({ erro: "chave do robô inválida" }, 401);
+    const C: string = E.conta_id;
     const body = await req.json().catch(() => ({}));
     switch (body.acao) {
-      case "pulso": return json(await pulso(C, body));
-      case "login": return json(await login(C, body));
+      case "pulso": return json(await pulso(C, body, E));
+      case "login": return json(await login(C, body, E));
       case "eventos": return json(await eventos(C, body));
       case "pedido": return json(await pedido(C, body));
       case "proposta": return json(await proposta(C, body));
