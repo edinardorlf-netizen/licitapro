@@ -6,7 +6,7 @@ import { Computadores, MeusProcessos } from "./Arremate.jsx";
 // Arremate Auraxis (03/12/2026, pedido do dono): o robô de lances é um app separado (arremate.html), com o mesmo
 // login e o mesmo banco do LicitaPro. Aqui no LicitaPro a aba Lances só leva até ele.
 const ARREMATE = typeof window !== "undefined" && !!window.ARREMATE;
-const linkArremate = () => new URL("arremate/", location.href).href;
+const linkArremate = () => "https://edinardorlf-netizen.github.io/arremate/";
 function LinkArremate() {
   return (
     <div className="stack">

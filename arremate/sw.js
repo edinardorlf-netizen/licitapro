@@ -1,4 +1,3 @@
-/* Arremate · rede primeiro (sempre a versão nova); existe para o app instalado ser só do Arremate. */
+/* O Arremate mudou para https://edinardorlf-netizen.github.io/arremate/ : este service worker antigo se remove. */
 self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
-self.addEventListener("fetch", () => {});
+self.addEventListener("activate", (e) => e.waitUntil(self.registration.unregister()));
