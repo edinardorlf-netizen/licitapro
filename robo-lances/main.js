@@ -18,7 +18,7 @@ import { decidir, CONFIG_PADRAO } from "./cerebro.js";
 import * as portal from "./portal.js";
 import { preencherProposta } from "./proposta.js";
 
-export const VERSAO = 6;
+export const VERSAO = 7;
 // v6 (30/11/2026, pedido do dono): várias empresas no mesmo computador. Cada empresa é uma conta do LicitaPro
 // com a sua chave (CHAVE, CHAVE_2, CHAVE_3… no config.env). Com mais de uma chave, este programa vira o
 // "chefe": abre uma cópia do robô para cada empresa (cada uma com o seu navegador/perfil, o seu login no
@@ -298,8 +298,10 @@ async function cuidarDoNavegador(disputas) {
         if (c.tipo === "fechada") s.aba = null;
         continue;
       }
-      // Cópia da sala para calibrar a leitura e o botão de lance (até 12 por execução, a cada 2 min)
-      if (s.capturas < 12 && Date.now() - s.capturaEm > 120000) {
+      // Cópia da sala para calibrar a leitura e o botão de lance (até 12 por execução, a cada 2 min;
+      // com item aberto para lances, até 60, a cada 45 s — é dela que sai o envio do lance)
+      const emLances = [...s.itens.values()].some((i) => /aberto|imin|aleat|prorrog|desempate/i.test(String(i.situacao || "")));
+      if (s.capturas < (emLances ? 60 : 12) && Date.now() - s.capturaEm > (emLances ? 45000 : 120000)) {
         s.capturaEm = Date.now(); s.capturas++;
         const html = await s.aba.content().catch(() => "");
         if (html) api("captura", { processo_id: d.processo_id, tipo: "sala", url: s.aba.url(), html }).catch(() => {});
