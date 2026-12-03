@@ -19,7 +19,10 @@ import { decidir, CONFIG_PADRAO } from "./cerebro.js";
 import * as portal from "./portal.js";
 import { preencherProposta } from "./proposta.js";
 
-export const VERSAO = 10;
+export const VERSAO = 11;
+// v11 (03/12/2026, Arremate Auraxis): cada computador tem a sua chave (baixada no app Arremate pela pessoa logada).
+// A nuvem manda os processos só para o computador "titular" de cada pessoa; os outros ficam na reserva (sem processos)
+// e assumem sozinhos se o titular desligar. O login do portal é o da pessoa dona do robô.
 // v6 (30/11/2026, pedido do dono): várias empresas no mesmo computador. Cada empresa é uma conta do LicitaPro
 // com a sua chave (CHAVE, CHAVE_2, CHAVE_3… no config.env). Com mais de uma chave, este programa vira o
 // "chefe": abre uma cópia do robô para cada empresa (cada uma com o seu navegador/perfil, o seu login no
@@ -98,6 +101,7 @@ function erro(chave, msg, extra = {}) {
 }
 
 // ---------- Estado ----------
+let eraTitular = null;   // Arremate: este computador é o titular da pessoa?
 let ultimoPulso = null;      // resposta do último pulso
 let pulsoOkEm = 0;
 const salas = new Map();     // processo_id → estado da leitura
@@ -451,6 +455,13 @@ async function pulso() {
     const r = await api("pulso", { versao: VERSAO, status: statusTxt, maquina: cfg.MAQUINA || os.hostname(), mensagem: `${ativas} disputa(s) sendo lida(s) · ${fila.length} evento(s) na fila` });
     if (!pulsoOkEm || Date.now() - pulsoOkEm > 30000) log(`Conectado ao LicitaPro. ${r.disputas.length} disputa(s) ligada(s).`);
     ultimoPulso = r; pulsoOkEm = Date.now();
+    const titular = r.estacao ? r.estacao.titular !== false : true;
+    if (titular !== eraTitular) {
+      eraTitular = titular;
+      const quem = r.estacao ? `${r.estacao.nome}` : "este computador";
+      if (!titular) { log(`Arremate: ${quem} está na RESERVA (outro computador da mesma pessoa está no portal). Assumo sozinho se ele desligar.`); statusTxt = "reserva"; }
+      else { log(`Arremate: ${quem} é o computador que entra no portal agora.`); if (statusTxt === "reserva") statusTxt = "observando"; }
+    }
     await atualizarSePrecisar(r.versao_publicada);
   } catch (e) {
     erro("pulso", e.message);
