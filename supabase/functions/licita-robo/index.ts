@@ -102,7 +102,11 @@ async function pulso(C: string, body: any) {
     const porItem = new Map((itens || []).map((i: any) => [`${i.processo_id}:${i.numero}`, i]));
     for (const d of disp || []) {
       const p: any = (procs || []).find((x: any) => x.id === d.processo_id);
+      // Só o que ainda não disputamos (03/12/2026): processo que já passou da disputa sai do robô, mesmo ligado à mão.
+      // (a sessão de hoje fica sempre: a etapa pode mudar no meio da disputa)
       if (!p) continue;
+      const sessaoHoje = p.data_sessao && new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(p.data_sessao)) === hojeSP;
+      if (!sessaoHoje && !["participar", "proposta", "suspenso", "disputa"].includes(p.etapa)) continue;
       const e: any = porEmp.get(p.empresa_id);
       disputas.push({
         processo_id: p.id, pcp_codigo: p.pcp_codigo, pcp_path: p.pcp_path, portal: p.portal, orgao: p.orgao, numero: p.numero,
