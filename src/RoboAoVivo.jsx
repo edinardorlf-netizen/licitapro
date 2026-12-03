@@ -147,14 +147,14 @@ export default function RoboAoVivo({ ctx }) {
   const diaSP = (iso) => (iso ? new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(iso)) : null);
   const doDia = (p) => !!p && (diaSP(p.data_sessao) === hojeSP || p.etapa === "disputa");
   const cotados = (pid) => (resumo[pid]?.cotados || 0);
-  // Só licitações que ainda não disputamos (03/12/2026, pedido do dono): sessão hoje ou depois, antes do julgamento.
-  // As que já passaram da disputa (julgamento, habilitação, recurso, homologação, ata…) não aparecem aqui.
-  const ANTES = ["analise", "participar", "proposta", "suspenso", "disputa"];
-  const aindaNao = (p) => !!p && (diaSP(p.data_sessao) === hojeSP || (ANTES.includes(p.etapa) && (p.etapa === "disputa" || !p.data_sessao || diaSP(p.data_sessao) > hojeSP)));
+  // O robô é só para os lances do DIA (03/12/2026, pedido do dono): aqui ficam só as sessões de hoje
+  // (ou a disputa que começou ontem e ainda está aberta). O que vem depois dos lances é na aba Acompanhamento.
+  const ontem = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(Date.now() - 864e5));
+  const aindaNao = (p) => !!p && (diaSP(p.data_sessao) === hojeSP || (p.etapa === "disputa" && diaSP(p.data_sessao) >= ontem && diaSP(p.data_sessao) <= hojeSP));
   const lista = disputas.filter((d) => d.ligado && aindaNao(procs.find((x) => x.id === d.processo_id)) && (d.criado_por !== "automático" || (doDia(procs.find((x) => x.id === d.processo_id)) && cotados(d.processo_id) > 0)))
     .sort((a, b) => String(sessao(a.processo_id)).localeCompare(String(sessao(b.processo_id))));
   const perto = (pid) => { const t = Date.parse(sessao(pid)); return Number.isFinite(t) && t - Date.now() < 36 * 3600e3 && Date.now() - t < 3 * 24 * 3600e3; };
-  const candidatos = procs.filter((p) => p.portal === "pcp" && !ligados.has(p.id) && aindaNao(p) && p.etapa !== "analise")
+  const candidatos = procs.filter((p) => p.portal === "pcp" && !ligados.has(p.id) && aindaNao(p))
     .sort((a, b) => String(a.data_sessao || "9").localeCompare(String(b.data_sessao || "9")));
   const ultimaDecisao = (pid, n) => eventos.find((e) => e.processo_id === pid && e.numero === n && e.tipo === "decisao");
   // Próximas sessões (7 dias) do Portal: o que vai entrar no robô no dia e o que ainda falta
@@ -166,7 +166,7 @@ export default function RoboAoVivo({ ctx }) {
   return (
     <div className="stack">
       <div className="top">
-        <div><h1>Lances</h1><p>O robô roda no computador da empresa e entra sozinho nas licitações <b>do dia</b> (Portal de Compras Públicas) que têm <b>itens com preço</b>. Ele lê a sala de disputa e mostra aqui o que faria. <b>Versão só observar: ele não dá lance.</b></p></div>
+        <div><h1>Lances</h1><p>Só as <b>sessões de hoje</b>: o robô roda no computador da empresa, entra sozinho nas licitações do dia (Portal de Compras Públicas) com <b>itens com preço</b>, lê a sala de disputa e mostra aqui o que faria. O que acontece depois dos lances (julgamento, habilitação, item que passa para nós) é avisado na aba <b>Acompanhamento</b>. <b>Versão só observar: ele não dá lance.</b></p></div>
       </div>
 
       <div className="card">
