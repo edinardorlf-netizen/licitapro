@@ -8,6 +8,7 @@
 // =====================================================================
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { sb, brl, parseNum, fmtIn } from "./util.js";
+import { todas } from "./dados.js";
 import { ESTRATEGIAS, CONFIG_PADRAO } from "./robo.js";
 
 const hora = (iso) => (iso ? new Date(iso).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "");
@@ -47,10 +48,20 @@ export default function RoboAoVivo({ ctx }) {
     ]);
     if (e.error) return;
     setEstado(e.data); setDisputas(d.data || []); setRItens(ri.data || []); setPedidos(pe.data || []);
-    const ids = (d.data || []).map((x) => x.processo_id);
+    // Só os itens dos processos que aparecem no painel (ligados à mão, ou com sessão hoje / em disputa).
+    // Antes vinham os itens de TODAS as disputas (mais de 12 mil) e o limite de 1.000 linhas cortava os do dia (03/12/2026).
+    const lig = (d.data || []).filter((x) => x.ligado);
+    let ids = lig.filter((x) => x.criado_por !== "automático").map((x) => x.processo_id);
+    const autos = lig.filter((x) => x.criado_por === "automático").map((x) => x.processo_id);
+    if (autos.length) {
+      const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+      const { data: ps } = await sb.from("processos").select("id,data_sessao,etapa").in("id", autos);
+      ids = ids.concat((ps || []).filter((p) => p.etapa === "disputa" || (p.data_sessao && new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(p.data_sessao)) === hoje)).map((p) => p.id));
+    }
     if (ids.length) {
-      const { data } = await sb.from("itens").select("id,processo_id,numero,descricao,quantidade,unidade,valor_ref,valor_minimo,piso_sugerido,melhor_lance,participar,preco_unit").in("processo_id", ids).order("numero");
-      setItens(data || []);
+      try {
+        setItens(await todas(() => sb.from("itens").select("id,processo_id,numero,descricao,quantidade,unidade,valor_ref,valor_minimo,piso_sugerido,melhor_lance,participar,preco_unit").in("processo_id", ids).order("processo_id").order("numero")));
+      } catch { /* mantém os itens já carregados */ }
     } else setItens([]);
     // Eventos novos desde o último lido
     let q = sb.from("robo_eventos").select("*").order("id", { ascending: false }).limit(300);
