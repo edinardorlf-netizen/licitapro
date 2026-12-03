@@ -42,20 +42,17 @@ if exist config-novo.env (
   if errorlevel 1 (pause & exit /b 1)
 )
 echo.
-echo 3/5 Ligando o Arremate a este computador (o botao "Iniciar a disputa" do app liga o robo daqui)...
-rem Arremate (03/12/2026, pedido do dono): o robo NAO liga sozinho com o Windows; o app liga pelo link arremate://
-rem e ele se desliga sozinho 15 min depois que nao houver disputa.
-del "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\LicitaPro-robo-lances.vbs" >nul 2>nul
-schtasks /delete /tn "LicitaPro robo-lances (vigia)" /f >nul 2>nul
-reg add "HKCU\Software\Classes\arremate" /ve /d "URL:Arremate Auraxis" /f >nul
-reg add "HKCU\Software\Classes\arremate" /v "URL Protocol" /d "" /f >nul
-reg add "HKCU\Software\Classes\arremate\shell\open\command" /ve /d "wscript.exe \"%~dp0ABRIR.vbs\" \"%%1\"" /f >nul
-if errorlevel 1 (echo     Nao consegui ligar o link do Arremate. Use LIGAR.bat nesta pasta.) else (echo     Feito.)
+echo 3/5 Ligar sozinho quando o Windows entrar...
+set INICIO=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\LicitaPro-robo-lances.vbs
+> "%INICIO%" echo CreateObject("WScript.Shell").Run "wscript ""%~dp0ROBO-OCULTO.vbs""", 0, False
+echo     Feito.
 echo.
-echo 4/5 Energia na tomada: o computador nao suspende nem hiberna sozinho enquanto o robo trabalha...
+echo 4/5 Vigia: a cada 5 minutos o Windows confere se o robo esta rodando e liga se nao estiver...
+schtasks /create /tn "LicitaPro robo-lances (vigia)" /tr "wscript.exe \"%~dp0ROBO-OCULTO.vbs\"" /sc minute /mo 5 /f >nul
+if errorlevel 1 (echo     Nao consegui criar o vigia. O robo ainda liga quando o Windows entrar.) else (echo     Feito.)
+echo     Energia na tomada: o computador nao suspende nem hiberna sozinho (o robo precisa ficar acordado).
 powercfg /change standby-timeout-ac 0 >nul 2>nul
 powercfg /change hibernate-timeout-ac 0 >nul 2>nul
-echo     Feito.
 echo.
 echo 5/5 Ligando o robo agora (segundo plano)...
 if exist DESLIGADO.flag del DESLIGADO.flag
@@ -65,8 +62,7 @@ ping -n 8 127.0.0.1 >nul
 echo.
 echo ============================================================
 echo  Pronto. O robo esta rodando em segundo plano.
-echo  No Arremate: abra o processo e clique em "Iniciar a disputa" neste computador.
-echo  Na 1a vez o navegador pergunta se pode abrir o Arremate: marque para sempre permitir.
+echo  Ele fica sempre ligado. No Arremate (de qualquer computador): abra o processo e clique em "Iniciar a disputa".
 echo  Registro do dia: VER-LOG.bat
 echo ============================================================
 pause

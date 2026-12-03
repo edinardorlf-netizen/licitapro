@@ -19,7 +19,7 @@ import { decidir, CONFIG_PADRAO } from "./cerebro.js";
 import * as portal from "./portal.js";
 import { preencherProposta } from "./proposta.js";
 
-export const VERSAO = 11;
+export const VERSAO = 12;
 // v11 (03/12/2026, Arremate Auraxis): cada computador tem a sua chave (baixada no app Arremate pela pessoa logada).
 // A nuvem manda os processos só para o computador "titular" de cada pessoa; os outros ficam na reserva (sem processos)
 // e assumem sozinhos se o titular desligar. O login do portal é o da pessoa dona do robô.
@@ -103,7 +103,7 @@ function erro(chave, msg, extra = {}) {
 // ---------- Estado ----------
 let eraTitular = null;
 let sincEnviando = false;
-let teveIniciada = false;
+
 const LIGOU_EM = new Date().toISOString(); // Arremate: o último computador ligado da pessoa é o que entra na sala   // Arremate: este computador é o titular da pessoa?
 let ultimoPulso = null;      // resposta do último pulso
 let pulsoOkEm = 0;
@@ -573,18 +573,8 @@ async function ligado() {
   let n = 0;
   while (true) {
     if (fs.existsSync(FLAG)) { log("PARAR.bat acionado. Desligando…"); await sair(2); }
-    // Arremate (pedido do dono, 03/12/2026): o robô NUNCA se desliga por tempo parado (almoço no meio da disputa,
-    // itens que demoram a abrir). Só desliga quando a pessoa clica em "⏹ Parar a disputa" no Arremate e não sobra
-    // outra disputa iniciada neste computador (ou pelo PARAR.bat / 🛑 Parar em Computadores).
-    if (ultimoPulso && CHAVES.length === 1) {
-      const iniciadas = (ultimoPulso.disputas || []).filter((d) => d.iniciada).length;
-      if (iniciadas) teveIniciada = true;
-      else if (teveIniciada && !pedidoEmAndamento) {
-        log("Disputa parada no Arremate (botão Parar). O robô se desliga; liga de novo pelo “Iniciar a disputa”.");
-        try { fs.writeFileSync(path.join(AQUI, "DESLIGADO.flag"), "desligado pelo botão Parar a disputa"); } catch { /* */ }
-        await sair(2);
-      }
-    }
+    // Arremate (decisão do dono, 03/12/2026): o robô fica SEMPRE ligado no computador da empresa (liga com o Windows).
+    // Nem o tempo parado nem o "⏹ Parar a disputa" o desligam: só o PARAR.bat ou o 🛑 Parar em Computadores.
     if (n % 10 === 0) try { fs.writeFileSync(PIDARQ, String(process.pid)); } catch { /* */ }
     const disputas = ultimoPulso?.disputas || [];
     // Disputas desligadas no app saem da memória

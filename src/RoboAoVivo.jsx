@@ -119,18 +119,18 @@ export default function RoboAoVivo({ ctx, foco = null }) {
   // por último (atalho "Arremate - LIGAR robo"). Sem lances automáticos ligados, o robô não entra na sala (só acompanha).
   const donoDe = (d) => d.pessoa || null;
   const meusComps = (comps || []).filter((s) => s.pessoa === quem);
-  // "▶ Iniciar a disputa": põe o processo no meu nome e abre o link arremate:// — o Windows liga o robô DESTE computador,
-  // que avisa a nuvem (este computador passa a participar) e abre a sala na hora. "⏹ Parar a disputa" solta o processo.
+  // "▶ Iniciar a disputa" (decisão do dono, 03/12/2026): o robô fica ligado no computador da empresa (liga com o Windows).
+  // O botão só avisa a nuvem (robo_iniciar_disputa); o robô dessa pessoa que já está ligado entra na sala em segundos.
+  // Pode clicar de qualquer computador ou celular: nada precisa ser instalado onde se clica.
   const iniciarDisputa = async (d) => {
-    if (!meusComps.length) return ctx.notify("Você ainda não tem o robô neste computador: baixe em Computadores e instale.");
-    if (!erroOu(await sb.rpc("robo_escolher", { p_processo: d.processo_id, p_pessoa: quem }))) return;
-    const f = document.createElement("iframe"); f.style.display = "none"; f.src = `arremate://iniciar/${d.processo_id}/${quem}`;
-    document.body.appendChild(f); setTimeout(() => f.remove(), 3000);
-    ctx.notify("Ligando o robô neste computador… Se o navegador perguntar, permita abrir o Arremate.");
+    const rob = titularDe(quem);
+    if (!rob && !confirm("O seu robô não está ligado agora (computador da empresa desligado ou sem internet). Iniciar mesmo assim? Ele entra na sala assim que ligar.")) return;
+    if (!erroOu(await sb.rpc("robo_iniciar_disputa", { p_processo: d.processo_id }))) return;
+    ctx.notify(rob ? `Disputa iniciada: o robô de "${rob.nome}" está entrando na sala.` : "Disputa iniciada: o robô entra na sala quando o computador ligar.");
     carregar();
   };
   const pararDisputa = async (d) => {
-    if (!confirm("Parar a disputa? O robô sai da sala deste processo e para de dar lances. Se não houver outra disputa iniciada neste computador, o robô se desliga.")) return;
+    if (!confirm("Parar a disputa? O robô sai da sala deste processo e para de dar lances (ele continua ligado para as próximas).")) return;
     if (erroOu(await sb.rpc("robo_escolher", { p_processo: d.processo_id, p_pessoa: null }))) { ctx.notify("Disputa parada."); carregar(); }
   };
   const titularDe = (pessoa) => (comps || []).find((s) => s.pessoa === pessoa && s.titular && ligadoAgora(s));
@@ -243,7 +243,7 @@ export default function RoboAoVivo({ ctx, foco = null }) {
               const t = titularDe(pe);
               return <div className="hint" key={pe || "-"}>👤 <b>{nomePessoa(ctx.equipe, pe)}</b>: {t ? <>no portal pelo <b>{t.nome}</b>{t.versao ? ` · v${t.versao}` : ""}{t.mensagem ? ` · ${t.mensagem}` : ""}</> : "trocando de computador…"}</div>;
             })}
-            {!online && <div className="hint">Para ligar: no computador, dois cliques em LIGAR.bat (ou baixe o robô em Computadores).</div>}
+            {!online && <div className="hint">O robô fica no computador da empresa e liga com o Windows. Se estiver desligado: ligue esse computador (ou dois cliques em LIGAR.bat na pasta do robô).</div>}
           </div>
           <div className="row-inline">
             <button className={`btn ${estado?.parado_geral ? "" : "danger"}`} onClick={pararTudo}>{estado?.parado_geral ? "▶ Religar robô" : "🛑 Parar robô"}</button>
@@ -322,7 +322,7 @@ export default function RoboAoVivo({ ctx, foco = null }) {
                       : <button className="btn danger" onClick={() => lanceReal(d, true)}>🔴 Ligar lance real</button>)}
                   </div>
                   {pode && !ctx.celular && <div className="row-inline" style={{ flexWrap: "wrap" }}>
-                    {(!d.pessoa || d.pessoa === quem) && <button className="btn" onClick={() => iniciarDisputa(d)}>{d.pessoa === quem && d.iniciada_em ? "↻ Iniciar de novo neste computador" : "▶ Iniciar a disputa"}</button>}
+                    {(!d.pessoa || d.pessoa === quem) && <button className="btn" onClick={() => iniciarDisputa(d)}>{d.pessoa === quem && d.iniciada_em ? "↻ Iniciar de novo" : "▶ Iniciar a disputa"}</button>}
                     {d.pessoa && <span className="hint">▶ Disputa com <b>{nomePessoa(ctx.equipe, d.pessoa)}</b>{titularDe(d.pessoa) ? <> · robô de <b>{titularDe(d.pessoa).nome}</b>{titularDe(d.pessoa).no_portal ? " · 🔐 na sala" : ""}</> : <> · <b style={{ color: "#B45309" }}>robô desligado</b></>}</span>}
                     {d.pessoa && (d.pessoa === quem || ctx.admin) && <button className="btn danger" onClick={() => pararDisputa(d)}>⏹ Parar a disputa</button>}
                     {ctx.admin && <select className="input mini" style={{ width: 150 }} value="" onChange={(e) => e.target.value && escolher(d.processo_id, e.target.value)} aria-label="Passar o processo para outra pessoa">

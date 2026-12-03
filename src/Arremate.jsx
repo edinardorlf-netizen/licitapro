@@ -1,8 +1,8 @@
 // =====================================================================
 // Arremate Auraxis · robô de lances (app separado do LicitaPro, mesmo login e mesmo banco)
 // Pedido do dono (03/12/2026): "Meus processos" busca no PCP (com o login de quem clicou) os processos com proposta;
-// escolher um abre a janela da disputa dele; ali se configura tudo e, na hora, "▶ Iniciar a disputa" liga o robô
-// DESTE computador (link arremate://, registrado pelo INSTALAR.bat). O robô só para no "⏹ Parar a disputa".
+// escolher um abre a janela da disputa dele; ali se configura tudo e, na hora, "▶ Iniciar a disputa" avisa a nuvem e o robô
+// que já está ligado no computador da empresa (liga com o Windows) entra na sala. Clica-se de qualquer computador, sem instalar nada.
 // Tudo fica na nuvem (banco): processos, valores mínimos, regras, registro. O computador só roda o programa.
 // =====================================================================
 import React, { useState, useEffect, useCallback } from "react";
@@ -12,7 +12,7 @@ import { sb, chamarRobo } from "./util.js";
 const URL_ROBO = "https://ginvqrnyvtpmorgvtcun.supabase.co/functions/v1/licita-robo";
 // Arquivos do programa (pasta robo-lances do site). main.js e portal.js se atualizam sozinhos depois pela nuvem.
 const ARQUIVOS = ["main.js", "portal.js", "cerebro.js", "proposta.js", "juntar-config.js", "package.json", "package-lock.json",
-  "INSTALAR.bat", "INICIAR.bat", "LIGAR.bat", "PARAR.bat", "TESTE-LOGIN.bat", "VER-LOG.bat", "REMOVER-INICIO-AUTOMATICO.bat", "ROBO-OCULTO.vbs", "ABRIR.vbs", "LEIA-ME.txt"];
+  "INSTALAR.bat", "INICIAR.bat", "LIGAR.bat", "PARAR.bat", "TESTE-LOGIN.bat", "VER-LOG.bat", "REMOVER-INICIO-AUTOMATICO.bat", "ROBO-OCULTO.vbs", "LEIA-ME.txt"];
 const ONLINE_MS = 30000;
 
 const dataHora = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—");
@@ -89,7 +89,7 @@ export function Computadores({ ctx }) {
   const pessoas = [...new Set((lista || []).map((s) => s.pessoa || ""))].sort((a, b) => (a === eu ? -1 : b === eu ? 1 : a.localeCompare(b)));
   return (
     <div className="stack">
-      <div className="top"><div><h1>Computadores com o robô</h1><p>Baixe o robô em <b>quantos computadores quiser</b> (casa, empresa…). Na hora da sessão, clique em <b>“▶ Iniciar a disputa”</b> no computador de onde vai participar: é por ele que o robô entra na sala com o seu login (se iniciar em outro computador depois, o último assume). O robô só para quando você clicar em <b>“⏹ Parar a disputa”</b>. Os processos você prepara aqui a qualquer hora, sem o robô.</p></div></div>
+      <div className="top"><div><h1>Computadores com o robô</h1><p>O <b>robô</b> é o programa que entra na sala do portal e dá os lances: ele fica instalado e <b>sempre ligado</b> no computador da empresa (liga sozinho com o Windows). Para participar você <b>não precisa instalar nada</b> no computador onde está: no Arremate, abra o processo e clique em <b>“▶ Iniciar a disputa”</b>. Só baixe o robô aqui para instalar num computador que vai ficar ligado fazendo os lances.</p></div></div>
       <div className="banner info"><span>☁️ Tudo fica guardado na nuvem: processos, valores mínimos, regras e o registro dos lances. Se um computador quebrar, é só baixar o robô em outro: nada se perde.</span></div>
       {podeRobo && !ctx.celular && (
         <div className="card form">
@@ -97,7 +97,7 @@ export function Computadores({ ctx }) {
           <ol className="hint" style={{ margin: 0, paddingLeft: 18 }}>
             <li>Clique em <b>Baixar o robô</b> (o arquivo já vai com a chave do seu robô).</li>
             <li>Leve o arquivo para o computador (pendrive ou AnyDesk). <b>Não mande por WhatsApp nem e-mail</b>: ele tem a sua chave.</li>
-            <li>Extraia e dê dois cliques em <b>robo-lances\INSTALAR.bat</b>. Pronto: não precisa ligar nada. O robô liga sozinho quando você clicar em <b>“▶ Iniciar a disputa”</b> neste computador (na primeira vez o navegador pergunta se pode abrir o Arremate: marque “sempre permitir” e confirme). Se o computador já tiver o robô de outra pessoa, os dois ficam juntos.</li>
+            <li>Extraia e dê dois cliques em <b>robo-lances\INSTALAR.bat</b>. Pronto: o robô liga agora e sempre que o Windows ligar. Se o computador já tiver o robô de outra pessoa, os dois ficam juntos.</li>
           </ol>
           <div className="row-inline"><button className="btn" disabled={busy} onClick={baixar}>{busy ? "Preparando…" : "⬇ Baixar o robô"}</button></div>
           <p className="hint" style={{ margin: 0 }}>O login do portal é o <b>seu</b>, cadastrado pelo dono no LicitaPro (Ajustes → Empresas e acessos, no seu nome). Sem ele, o seu robô não entra na sala.</p>
@@ -123,7 +123,7 @@ export function Computadores({ ctx }) {
                         <td>
                           <b style={{ color: s.parado ? "#B91C1C" : on ? "#15803D" : "#64748B" }}>{s.parado ? "🛑 Parado" : on ? "● Ligado" : "○ Desligado"}</b>
                           {on && s.titular && <div className="hint">É daqui que {s.pessoa === eu ? "você participa" : "participa"}{s.no_portal ? " · 🔐 na sala agora" : ""}</div>}
-                          {on && !s.titular && <div className="hint">Ligado, mas a disputa foi iniciada em outro computador</div>}
+                          {on && !s.titular && <div className="hint">Ligado, de reserva (outro computador dessa pessoa foi ligado depois)</div>}
                         </td>
                         <td className="hint">{dataHora(s.sinal_em)}{s.mensagem ? <div>{s.mensagem}</div> : null}</td>
                         <td style={{ whiteSpace: "nowrap" }}>
