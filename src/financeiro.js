@@ -95,9 +95,15 @@ export function lerBoleto(paginas, hoje) {
   if (pm) { pagador = pm[1].replace(/\b(CNPJ|CPF)\s*:?\s*$/i, "").replace(/[\s\-–:]+$/, "").trim(); doc = pm[2]; }
   else { const p2 = plano.match(/PAGADOR\s*:?\s*([A-ZÀ-Ú0-9 .&\-/]{3,80})/i); if (p2) pagador = p2[1].trim(); }
   const nosso = (plano.match(/NOSSO\s+N[ÚU]MERO\s*:?\s*([\d./\- ]{4,30}\d)/i) || [])[1];
+  // beneficiário (quem recebe: o fornecedor, nas contas a pagar)
+  let beneficiario = "", beneficiario_doc = "";
+  const bm = plano.match(/BENEFICI[ÁA]RIO\s*(?:FINAL)?\s*:?\s*(.{3,160}?)(?:\s*-\s*|\s+)?(?:CNPJ|CPF)?\s*:?\s*(\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2})/i);
+  if (bm) { beneficiario = bm[1].replace(/\b(CNPJ|CPF)\s*:?\s*$/i, "").replace(/[\s\-–:]+$/, "").trim(); beneficiario_doc = bm[2]; }
+  else { const b2 = plano.match(/BENEFICI[ÁA]RIO\s*:?\s*([A-ZÀ-Ú0-9 .&\-/]{3,80})/i); if (b2) beneficiario = b2[1].trim(); }
   return {
     linha_digitavel: ld ? ld.linha : null, banco: ld ? ld.banco : null, valor, vencimento,
     pagador: pagador.slice(0, 200), doc: doc || "", nosso_numero: nosso ? nosso.replace(/\s+/g, "") : null, avisos,
+    beneficiario: beneficiario.slice(0, 200), beneficiario_doc,
   };
 }
 
@@ -184,5 +190,179 @@ export function analisar(contas, orcamentos = [], hoje = hojeISO()) {
     inadimplencia: soma(abertas) > 0 ? soma(vencidas) / soma(abertas) : 0,
     prazoMedio, pontualidade: comPrazo.length ? pontuais / comPrazo.length : null,
     porMes, porCliente, faixas, semConta,
+  };
+}
+
+// =====================================================================
+// Financeiro completo (04/12/2026): plano de contas, DRE, fluxo de caixa e métricas
+// Decisões: despesa entra no DRE pelo mês de competência (se vazio, o do vencimento);
+// receita pelo mês de competência (se vazio, o da emissão da NF). Juros/multa pagos a mais
+// (valor pago > valor) entram como despesa financeira no mês do pagamento; desconto obtido reduz.
+// =====================================================================
+export const DRE_LINHAS = [
+  { id: "receita", nome: "Receita bruta (faturamento)" },
+  { id: "deducoes", nome: "(−) Impostos sobre vendas e deduções" },
+  { id: "cmv", nome: "(−) Custo das mercadorias (compras e frete de compra)" },
+  { id: "variaveis", nome: "(−) Despesas variáveis de vendas" },
+  { id: "fixas", nome: "(−) Despesas fixas" },
+  { id: "financeiras", nome: "(−) Despesas financeiras" },
+  { id: "receitas_financeiras", nome: "(+) Outras receitas e receitas financeiras" },
+  { id: "nao_resultado", nome: "Fora do resultado (empréstimos, investimentos, retiradas, transferências)" },
+];
+export const NOME_DRE = Object.fromEntries(DRE_LINHAS.map((l) => [l.id, l.nome]));
+
+const ativa = (c) => c.status !== "cancelado";
+export const mesCompetencia = (c, tipo) => mesDe(c.competencia || (tipo === "receber" ? c.emissao : c.vencimento));
+export const nomeCategoria = (cat) => (cat ? `${cat.codigo} · ${cat.nome}` : "Sem categoria");
+
+/** Linha do DRE de uma conta (receber sem categoria = receita; pagar sem categoria = fixas) */
+export function linhaDRE(c, tipo, cats) {
+  const cat = c.categoria_id && cats.get(c.categoria_id);
+  if (cat) return cat.dre;
+  return tipo === "receber" ? "receita" : "fixas";
+}
+
+/**
+ * DRE por mês. meses = ["2026-01", …]. Devolve { meses, linhas: {id: [v por mês]}, total por linha,
+ * detalhe: {linha: [{nome, valores, total}]}, resultado: {receita_liquida, lucro_bruto, mc, operacional, lucro} por mês }
+ */
+export function montarDRE(receber, pagar, cats, meses) {
+  const idx = new Map(meses.map((m, i) => [m, i]));
+  const zero = () => meses.map(() => 0);
+  const linhas = Object.fromEntries(DRE_LINHAS.map((l) => [l.id, zero()]));
+  const det = Object.fromEntries(DRE_LINHAS.map((l) => [l.id, new Map()]));
+  const somar = (linha, chave, nome, i, v) => {
+    if (i == null || !v) return;
+    linhas[linha][i] += v;
+    const d = det[linha].get(chave) || { nome, valores: zero() };
+    d.valores[i] += v; det[linha].set(chave, d);
+  };
+  for (const c of receber.filter(ativa)) {
+    const l = linhaDRE(c, "receber", cats), cat = c.categoria_id && cats.get(c.categoria_id);
+    const chave = l === "receita" ? (c.origem === "licitacao" ? "lic" : "priv") : c.categoria_id || "sem";
+    const nome = l === "receita" ? (c.origem === "licitacao" ? "Vendas em licitações" : "Vendas privadas") : nomeCategoria(cat);
+    somar(l, chave, nome, idx.get(mesCompetencia(c, "receber")), n(c.valor));
+    if (c.status === "pago" && c.valor_pago != null) {
+      const dif = r2(n(c.valor_pago) - n(c.valor));
+      if (dif > 0) somar("receitas_financeiras", "juros_rec", "Juros e multas recebidos", idx.get(mesDe(c.pago_em)), dif);
+      if (dif < 0) somar("deducoes", "desc_conc", "Descontos concedidos no recebimento", idx.get(mesDe(c.pago_em)), -dif);
+    }
+  }
+  for (const c of pagar.filter(ativa)) {
+    const l = linhaDRE(c, "pagar", cats), cat = c.categoria_id && cats.get(c.categoria_id);
+    somar(l, c.categoria_id || "sem", nomeCategoria(cat), idx.get(mesCompetencia(c, "pagar")), n(c.valor));
+    if (c.status === "pago" && c.valor_pago != null) {
+      const dif = r2(n(c.valor_pago) - n(c.valor));
+      if (dif > 0) somar("financeiras", "juros_pag", "Juros e multas pagos (pagou a mais que o valor)", idx.get(mesDe(c.pago_em)), dif);
+      if (dif < 0) somar("receitas_financeiras", "desc_obt", "Descontos obtidos (pagou a menos)", idx.get(mesDe(c.pago_em)), -dif);
+    }
+  }
+  const L = (id) => linhas[id].map(r2);
+  const res = meses.map((_, i) => {
+    const rl = linhas.receita[i] - linhas.deducoes[i];
+    const lb = rl - linhas.cmv[i];
+    const mc = lb - linhas.variaveis[i];
+    const op = mc - linhas.fixas[i];
+    const lucro = op - linhas.financeiras[i] + linhas.receitas_financeiras[i];
+    return { receita_liquida: r2(rl), lucro_bruto: r2(lb), mc: r2(mc), operacional: r2(op), lucro: r2(lucro) };
+  });
+  const detalhe = Object.fromEntries(Object.entries(det).map(([k, m]) => [k, [...m.values()].map((d) => ({ ...d, valores: d.valores.map(r2), total: r2(d.valores.reduce((s, v) => s + v, 0)) })).sort((a, b) => b.total - a.total)]));
+  const linhasR = Object.fromEntries(DRE_LINHAS.map((l) => [l.id, L(l.id)]));
+  const total = Object.fromEntries(DRE_LINHAS.map((l) => [l.id, r2(linhas[l.id].reduce((s, v) => s + v, 0))]));
+  const resTotal = Object.fromEntries(Object.keys(res[0] || {}).map((k) => [k, r2(res.reduce((s, x) => s + x[k], 0))]));
+  return { meses, linhas: linhasR, total, detalhe, resultado: res, resultadoTotal: resTotal };
+}
+
+/** Saldo de cada banco hoje: saldo inicial + recebido − pago desde a data do saldo inicial */
+export function saldosBancos(bancos, receber, pagar) {
+  const out = bancos.filter((b) => b.ativo !== false).map((b) => {
+    const ent = receber.filter((c) => c.status === "pago" && c.banco_id === b.id && c.pago_em >= b.saldo_em).reduce((s, c) => s + n(c.valor_pago ?? c.valor), 0);
+    const sai = pagar.filter((c) => c.status === "pago" && c.banco_id === b.id && c.pago_em >= b.saldo_em).reduce((s, c) => s + n(c.valor_pago ?? c.valor), 0);
+    return { ...b, entradas: r2(ent), saidas: r2(sai), saldo: r2(n(b.saldo_inicial) + ent - sai) };
+  });
+  return { bancos: out, total: r2(out.reduce((s, b) => s + b.saldo, 0)) };
+}
+
+const inicioSemana = (iso) => { const d = new Date(`${iso}T12:00:00Z`); const dow = (d.getUTCDay() + 6) % 7; return somaDiasISO(iso, -dow); };
+
+/**
+ * Fluxo de caixa projetado a partir de hoje: períodos (dia/semana/mês) com entradas (a receber) e saídas (a pagar)
+ * em aberto pelo vencimento e o saldo acumulado. Os atrasados ficam num bloco à parte (contarAtrasados = entram hoje).
+ */
+export function fluxoCaixa({ receber, pagar, saldoAtual, hoje = hojeISO(), dias = 90, por = "semana", contarAtrasados = false }) {
+  const fim = somaDiasISO(hoje, dias);
+  const abertosR = receber.filter((c) => c.status === "aberto"), abertosP = pagar.filter((c) => c.status === "aberto");
+  const atrasR = abertosR.filter((c) => c.vencimento < hoje), atrasP = abertosP.filter((c) => c.vencimento < hoje);
+  const atrasados = { receber: r2(atrasR.reduce((s, c) => s + n(c.valor), 0)), pagar: r2(atrasP.reduce((s, c) => s + n(c.valor), 0)), qtdR: atrasR.length, qtdP: atrasP.length };
+  const chave = (iso) => (por === "dia" ? iso : por === "semana" ? inicioSemana(iso) : mesDe(iso));
+  const periodos = new Map();
+  for (let d = hoje; d <= fim; d = somaDiasISO(d, 1)) { const k = chave(d); if (!periodos.has(k)) periodos.set(k, { k, de: d, ate: d, entradas: 0, saidas: 0, itensE: [], itensS: [] }); periodos.get(k).ate = d; }
+  const pegar = (c, tipo) => {
+    const venc = c.vencimento < hoje ? (contarAtrasados ? hoje : null) : c.vencimento;
+    if (!venc || venc > fim) return;
+    const p = periodos.get(chave(venc)); if (!p) return;
+    if (tipo === "r") { p.entradas += n(c.valor); p.itensE.push(c); } else { p.saidas += n(c.valor); p.itensS.push(c); }
+  };
+  abertosR.forEach((c) => pegar(c, "r")); abertosP.forEach((c) => pegar(c, "p"));
+  let saldo = n(saldoAtual), menor = null;
+  const lista = [...periodos.values()].map((p) => {
+    saldo += p.entradas - p.saidas;
+    const x = { ...p, entradas: r2(p.entradas), saidas: r2(p.saidas), liquido: r2(p.entradas - p.saidas), saldo: r2(saldo) };
+    if (!menor || x.saldo < menor.saldo) menor = x;
+    return x;
+  });
+  return { periodos: lista, atrasados, menor, saldoFinal: r2(saldo) };
+}
+
+/** Entradas e saídas realizadas (pelo dia do pagamento) por mês */
+export function realizadoPorMes(receber, pagar, meses) {
+  return meses.map((ym) => {
+    const e = receber.filter((c) => c.status === "pago" && mesDe(c.pago_em) === ym).reduce((s, c) => s + n(c.valor_pago ?? c.valor), 0);
+    const sd = pagar.filter((c) => c.status === "pago" && mesDe(c.pago_em) === ym).reduce((s, c) => s + n(c.valor_pago ?? c.valor), 0);
+    return { ym, nome: nomeMes(ym), entradas: r2(e), saidas: r2(sd), liquido: r2(e - sd) };
+  });
+}
+
+// Simples Nacional: receita bruta dos últimos 12 meses (RBT12). Sublimite do ICMS/ISS e teto do Simples.
+export const SIMPLES_SUBLIMITE = 3600000;
+export const SIMPLES_TETO = 4800000;
+
+/** Métricas mês a mês (12 meses até o atual) e termômetro do Simples */
+export function metricas(receber, pagar, cats, hoje = hojeISO()) {
+  const mesAtual = mesDe(hoje);
+  const meses = []; for (let i = -11; i <= 0; i++) meses.push(somaMes(mesAtual, i));
+  const dre = montarDRE(receber, pagar, cats, meses);
+  const real = realizadoPorMes(receber, pagar, meses);
+  const porMes = meses.map((ym, i) => ({
+    ym, nome: nomeMes(ym),
+    faturamento: dre.linhas.receita[i],
+    licitacao: (dre.detalhe.receita.find((d) => d.nome === "Vendas em licitações") || { valores: [] }).valores[i] || 0,
+    compras: dre.linhas.cmv[i],
+    despesas: r2(dre.linhas.deducoes[i] + dre.linhas.variaveis[i] + dre.linhas.fixas[i] + dre.linhas.financeiras[i]),
+    recebimentos: real[i].entradas, pagamentos: real[i].saidas, lucro: dre.resultado[i].lucro,
+  }));
+  const rbt12 = r2(porMes.reduce((s, m) => s + m.faturamento, 0));
+  const atual = porMes[porMes.length - 1], ant = porMes[porMes.length - 2];
+  const varia = (a, b) => (b ? (a - b) / b : null);
+  // compras por categoria e despesas por grupo nos 12 meses
+  const porGrupo = new Map();
+  for (const c of pagar.filter(ativa)) {
+    const ym = mesCompetencia(c, "pagar"); if (!meses.includes(ym)) continue;
+    const cat = c.categoria_id && cats.get(c.categoria_id);
+    const g = cat ? cat.grupo_nome : "SEM CATEGORIA";
+    porGrupo.set(g, r2((porGrupo.get(g) || 0) + n(c.valor)));
+  }
+  const fornecedores = new Map();
+  for (const c of pagar.filter(ativa)) {
+    const ym = mesCompetencia(c, "pagar"); if (!meses.includes(ym)) continue;
+    const k = String(c.fornecedor_nome || "").trim().toUpperCase();
+    fornecedores.set(k, r2((fornecedores.get(k) || 0) + n(c.valor)));
+  }
+  return {
+    meses, porMes, rbt12, atual, ant,
+    varFat: varia(atual.faturamento, ant.faturamento), varCompras: varia(atual.compras, ant.compras),
+    simples: { rbt12, sublimite: SIMPLES_SUBLIMITE, teto: SIMPLES_TETO, pctSub: rbt12 / SIMPLES_SUBLIMITE, pctTeto: rbt12 / SIMPLES_TETO },
+    porGrupo: [...porGrupo.entries()].map(([nome, valor]) => ({ nome, valor })).sort((a, b) => b.valor - a.valor),
+    fornecedores: [...fornecedores.entries()].map(([nome, valor]) => ({ nome, valor })).sort((a, b) => b.valor - a.valor).slice(0, 10),
   };
 }

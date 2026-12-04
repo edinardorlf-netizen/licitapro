@@ -2984,3 +2984,15 @@ $$;
 --   exige acessos (portal 'pcp', pessoa = quem, senha_id não nulo).
 -- robo_liberar_item: troca "if not is_admin()" por "if not pode_lance_real(p_processo)".
 -- robo_guarda_lance: só muda a mensagem (painel do robô, dono ou permissão Lance real).
+
+-- ===== Financeiro completo (migrações financeiro_completo e financeiro_plano_de_contas, 04/12/2026) =====
+-- Texto completo em supabase/migracoes/financeiro_completo.sql. Resumo:
+-- fin_plano_modelo: plano de contas do sistema de gestão (175 contas; código, grupo, linha do DRE, tipo pagar/receber/ambos).
+-- fin_categorias (conta_id, codigo, nome, grupo_codigo, grupo_nome, dre, tipo, ordem, ativo; unique conta_id+codigo):
+--   cópia do modelo por conta (fin_criar_plano(p_conta)). dre: receita, deducoes, cmv, variaveis, fixas, financeiras,
+--   receitas_financeiras, nao_resultado.
+-- fin_bancos (nome, saldo_inicial, saldo_em, ativo): ponto de partida do fluxo de caixa.
+-- fin_pagar: igual a fin_receber, com fornecedor_nome/doc, categoria_id, competencia, compra_pedido_id, banco_id;
+--   índice único pela linha digitável.
+-- fin_receber ganhou origem ('privado'|'licitacao'), processo_id, nota_fiscal, categoria_id, banco_id, competencia.
+-- RLS: minha conta + tem_perm('financeiro') para ver, pode_alterar('financeiro') para mudar.

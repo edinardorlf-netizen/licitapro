@@ -1,77 +1,125 @@
 // =====================================================================
-// LicitaPro · Financeiro (vendas privadas, fora das licitações) — 02/12/2026, pedido do dono
-// Sub-abas: 📊 Análises · 📋 Contas a receber · ➕ Lançar (à mão, de orçamento aprovado, PDF do boleto)
-// Tabela fin_receber (área de permissão "financeiro"). Regras em financeiro.js.
+// LicitaPro · Financeiro — v57 (02/12/2026) contas a receber do privado; completo desde 04/12/2026 (pedido do dono):
+// 📊 Métricas · 💵 Fluxo de caixa · 📈 DRE · 📥 Contas a receber (privado e licitações) · 📤 Contas a pagar ·
+// ➕ Lançar · ⚙ Plano de contas e bancos. Tabelas fin_receber, fin_pagar, fin_categorias (plano de contas do
+// sistema de gestão), fin_bancos; área de permissão "financeiro". Regras em financeiro.js; relatórios em FinRelatorios.jsx.
 // =====================================================================
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { sb, brl, errMsg } from "./util.js";
 import { todas } from "./dados.js";
 import { paginasPdf } from "./estoque.js";
 import { parcelas as parcelasDaCondicao, dataBR, nOrc } from "./orcamento.js";
-import { FORMAS, hojeISO, somaDiasISO, difDias, situacao, SITUACAO, analisar, lerBoleto, soDigitos } from "./financeiro.js";
+import { FORMAS, hojeISO, somaDiasISO, difDias, situacao, SITUACAO, analisar, lerBoleto, soDigitos, nomeCategoria } from "./financeiro.js";
+import { Metricas, Fluxo, DRE, PlanoBancos, Quadro, Cartao } from "./FinRelatorios.jsx";
 
 const quem = (email) => String(email || "").split("@")[0].split(".")[0] || null;
 const pct = (v) => (v == null ? "—" : `${(v * 100).toFixed(1).replace(".", ",")}%`);
 const parseNum = (s) => { if (typeof s === "number") return s; const t = String(s || "").trim(); if (!t) return null; const v = Number(t.replace(/\./g, "").replace(",", ".")); return Number.isFinite(v) ? v : null; };
 const fmtIn = (v) => (v == null || v === "" ? "" : Number(v).toFixed(2).replace(".", ","));
 const normal = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
+const numPC = (p) => `PC ${String(p.numero || 0).padStart(4, "0")}`;
 
-function Quadro({ titulo, children, acao }) {
-  return <div className="card stack" style={{ gap: 8 }}><div className="card-h" style={{ marginBottom: 0 }}><h2>{titulo}</h2>{acao || null}</div>{children}</div>;
+// Os dois tipos de conta usam a mesma tela; muda a tabela, quem é a outra parte e as palavras.
+const TIPO = {
+  receber: { tabela: "fin_receber", nome: (c) => c.cliente_nome, campoNome: "cliente_nome", campoDoc: "cliente_doc", pessoa: "Cliente", feito: "Recebido", fazer: "✅ Recebido", em: "Recebido em", aberto: "A receber" },
+  pagar: { tabela: "fin_pagar", nome: (c) => c.fornecedor_nome, campoNome: "fornecedor_nome", campoDoc: "fornecedor_doc", pessoa: "Fornecedor", feito: "Pago", fazer: "✅ Pago", em: "Pago em", aberto: "A pagar" },
+};
+const Situacao = ({ c, tipo }) => {
+  const k = situacao(c), s = SITUACAO[k];
+  const nome = k === "pago" ? TIPO[tipo].feito : k === "aberto" ? TIPO[tipo].aberto : s.nome;
+  return <span className="tag" style={{ background: "transparent", border: `1px solid ${s.cor}`, color: s.cor }}>{nome}</span>;
+};
+
+/** Seletor de conta do plano (só as ativas do tipo), agrupado por grupo */
+export function CampoCategoria({ cats, tipo, value, onChange, mini, rotulo = "Conta do plano" }) {
+  const lista = cats.filter((c) => (c.ativo || c.id === value) && (c.tipo === tipo || c.tipo === "ambos"));
+  const grupos = [];
+  for (const c of lista) { let g = grupos.find((x) => x.codigo === c.grupo_codigo); if (!g) grupos.push((g = { codigo: c.grupo_codigo, nome: c.grupo_nome, contas: [] })); g.contas.push(c); }
+  const sel = <select className={`input${mini ? " mini" : ""}`} value={value || ""} onChange={(e) => onChange(e.target.value || null)} aria-label={rotulo}>
+    <option value="">— escolha a conta —</option>
+    {grupos.map((g) => <optgroup key={g.codigo} label={`${g.codigo} · ${g.nome}`}>{g.contas.map((c) => <option key={c.id} value={c.id}>{c.codigo} · {c.nome}</option>)}</optgroup>)}
+  </select>;
+  if (mini) return sel;
+  return <label className="stack" style={{ gap: 2, flex: "1 1 260px" }}><span className="hint">{rotulo}</span>{sel}</label>;
 }
-function Cartao({ t, v, sub, cor, onClick }) {
-  return (
-    <button type="button" className="card" onClick={onClick} disabled={!onClick} style={{ padding: 12, textAlign: "left", cursor: onClick ? "pointer" : "default", border: cor ? `1px solid ${cor}` : undefined }}>
-      <div className="hint">{t}</div><div style={{ fontSize: 20, fontWeight: 800, color: cor }}>{v}</div>{sub && <div className="hint">{sub}</div>}
-    </button>
-  );
-}
-const Situacao = ({ c }) => { const s = SITUACAO[situacao(c)]; return <span className="tag" style={{ background: "transparent", border: `1px solid ${s.cor}`, color: s.cor }}>{s.nome}</span>; };
 
 export default function Financeiro({ ctx }) {
   const { notify } = ctx;
   const pode = ctx.pode;
-  const [sub, setSub] = useState("analises");
-  const [contas, setContas] = useState(null);
+  const [sub, setSub] = useState("metricas");
+  const [rec, setRec] = useState(null);
+  const [pag, setPag] = useState([]);
+  const [catsL, setCats] = useState([]);
+  const [bancos, setBancos] = useState([]);
   const [orcs, setOrcs] = useState([]);
   const [clientes, setClientes] = useState([]);
-  const [filtro, setFiltro] = useState("abertas");
+  const [pcs, setPcs] = useState([]);
+  const [procs, setProcs] = useState([]);
+  const [filtroR, setFiltroR] = useState("abertas");
+  const [filtroP, setFiltroP] = useState("abertas");
+  const [verRec, setVerRec] = useState("lista");
   const [erro, setErro] = useState("");
 
   const carregar = async () => {
     try {
-      const [c, o, cl] = await Promise.all([
+      const opc = async (f) => { try { return await f(); } catch { return []; } };
+      const [r, p, c, b, o, cl, pc, pr] = await Promise.all([
         todas(() => sb.from("fin_receber").select("*").order("vencimento")),
-        todas(() => sb.from("orcamentos").select("id,numero,data,data_resposta,cliente_id,cliente_nome,cliente_doc,condicao,status,total").order("numero", { ascending: false })),
-        todas(() => sb.from("clientes").select("id,codigo,nome,cnpj_cpf").order("nome")),
+        todas(() => sb.from("fin_pagar").select("*").order("vencimento")),
+        todas(() => sb.from("fin_categorias").select("*").order("ordem")),
+        todas(() => sb.from("fin_bancos").select("*").order("nome")),
+        opc(() => todas(() => sb.from("orcamentos").select("id,numero,data,data_resposta,cliente_id,cliente_nome,cliente_doc,condicao,status,total").order("numero", { ascending: false }))),
+        opc(() => todas(() => sb.from("clientes").select("id,codigo,nome,cnpj_cpf").order("nome"))),
+        opc(() => todas(() => sb.from("compras_pedidos").select("id,numero,fornecedor,status,total,condicao,aprovado_em").eq("status", "aprovado").order("numero", { ascending: false }))),
+        opc(() => todas(() => sb.from("processos").select("id,orgao,numero,etapa").order("data_sessao", { ascending: false }), 3000)),
       ]);
-      setContas(c); setOrcs(o); setClientes(cl); setErro("");
-    } catch (e) { setErro(errMsg(e)); setContas((x) => x || []); }
+      setRec(r); setPag(p); setCats(c); setBancos(b); setOrcs(o); setClientes(cl); setPcs(pc); setProcs(pr); setErro("");
+    } catch (e) { setErro(errMsg(e)); setRec((x) => x || []); }
   };
   useEffect(() => { carregar(); }, []);
 
-  const a = useMemo(() => (contas ? analisar(contas, orcs) : null), [contas, orcs]);
-  const cab = <div className="top"><div><h1>Financeiro</h1><p>Vendas privadas: contas a receber, boletos e análises</p></div></div>;
-  if (!contas) return <div className="stack">{cab}<div className="card empty">Carregando…</div></div>;
+  const cats = useMemo(() => new Map(catsL.map((c) => [c.id, c])), [catsL]);
+  const a = useMemo(() => (rec ? analisar(rec, orcs) : null), [rec, orcs]);
+  const hoje = hojeISO();
+  const pagVenc = useMemo(() => pag.filter((c) => c.status === "aberto" && c.vencimento < hoje), [pag, hoje]);
+  const pagSemana = useMemo(() => pag.filter((c) => c.status === "aberto" && c.vencimento >= hoje && difDias(c.vencimento, hoje) <= 7), [pag, hoje]);
+  const cab = <div className="top"><div><h1>Financeiro</h1><p>Contas a pagar e a receber, fluxo de caixa, DRE e métricas</p></div></div>;
+  if (!rec) return <div className="stack">{cab}<div className="card empty">Carregando…</div></div>;
 
-  const abrirLista = (f) => { setFiltro(f); setSub("contas"); };
-  const SUBS = [["analises", "📊 Análises"], ["contas", "📋 Contas a receber", a.qtdVencidas], ...(pode ? [["lancar", "➕ Lançar"]] : [])];
+  const abrirReceber = (f) => { setFiltroR(f); setVerRec("lista"); setSub("receber"); };
+  const abrirPagar = (f) => { setFiltroP(f); setSub("pagar"); };
+  const soma = (l) => l.reduce((s, c) => s + Number(c.valor || 0), 0);
+  const SUBS = [["metricas", "📊 Métricas"], ["fluxo", "💵 Fluxo de caixa"], ["dre", "📈 DRE"], ["receber", "📥 A receber", a.qtdVencidas], ["pagar", "📤 A pagar", pagVenc.length], ...(pode ? [["lancar", "➕ Lançar"]] : []), ["plano", "⚙ Plano de contas e bancos"]];
   return (
     <div className="stack">
       {cab}
       {erro && <div className="alerta-lance ruim">{erro}</div>}
+      {(pagVenc.length > 0 || pagSemana.length > 0) && (
+        <div className="alerta-lance ruim" role="alert" style={{ cursor: "pointer" }} onClick={() => abrirPagar(pagVenc.length ? "vencidas" : "semana")}>
+          {pagVenc.length > 0 && <>⚠ {pagVenc.length} conta(s) a pagar vencida(s): {brl(soma(pagVenc))}. </>}
+          {pagSemana.length > 0 && <>{pagSemana.length} a pagar nos próximos 7 dias: {brl(soma(pagSemana))}. </>}Clique para ver.
+        </div>
+      )}
       {(a.qtdVencidas > 0 || a.qtdEm7 > 0) && (
-        <div className="alerta-lance ruim" role="alert" style={{ cursor: "pointer" }} onClick={() => abrirLista(a.qtdVencidas ? "vencidas" : "semana")}>
-          {a.qtdVencidas > 0 && <>⚠ {a.qtdVencidas} conta(s) vencida(s): {brl(a.vencido)}. </>}
-          {a.qtdEm7 > 0 && <>{a.qtdEm7} vencem nos próximos 7 dias: {brl(a.em7)}. </>}Clique para ver.
+        <div className="alerta-lance" role="alert" style={{ cursor: "pointer", background: "var(--amber-soft)", color: "var(--amber)" }} onClick={() => abrirReceber(a.qtdVencidas ? "vencidas" : "semana")}>
+          {a.qtdVencidas > 0 && <>{a.qtdVencidas} conta(s) a receber vencida(s): {brl(a.vencido)}. </>}
+          {a.qtdEm7 > 0 && <>{a.qtdEm7} a receber nos próximos 7 dias: {brl(a.em7)}. </>}Clique para ver.
         </div>
       )}
       <div className="seg cats" role="tablist">
         {SUBS.map(([id, nome, c]) => <button key={id} type="button" role="tab" aria-selected={sub === id} className={sub === id ? "on" : ""} onClick={() => setSub(id)}>{nome}{c ? <span className="cnt">{c}</span> : null}</button>)}
       </div>
-      {sub === "analises" && <Analises a={a} abrirLista={abrirLista} irLancar={pode ? () => setSub("lancar") : null} />}
-      {sub === "contas" && <Contas ctx={ctx} pode={pode} contas={contas} setContas={setContas} filtro={filtro} setFiltro={setFiltro} orcs={orcs} />}
-      {sub === "lancar" && pode && <Lancar ctx={ctx} clientes={clientes} orcs={orcs} semConta={a.semConta} depois={async () => { await carregar(); }} />}
+      {sub === "metricas" && <Metricas rec={rec} pag={pag} cats={cats} />}
+      {sub === "fluxo" && <Fluxo rec={rec} pag={pag} bancos={bancos} irPlano={() => setSub("plano")} />}
+      {sub === "dre" && <DRE rec={rec} pag={pag} cats={cats} />}
+      {sub === "receber" && <>
+        <div className="seg">{[["lista", "📋 Lista"], ["analise", "📊 Análise do a receber"]].map(([k, t]) => <button key={k} type="button" className={verRec === k ? "on" : ""} onClick={() => setVerRec(k)}>{t}</button>)}</div>
+        {verRec === "analise" ? <Analises a={a} abrirLista={abrirReceber} irLancar={pode ? () => setSub("lancar") : null} />
+          : <Contas ctx={ctx} pode={pode} tipo="receber" contas={rec} setContas={setRec} filtro={filtroR} setFiltro={setFiltroR} orcs={orcs} cats={cats} catsL={catsL} bancos={bancos} procs={procs} pcs={pcs} />}
+      </>}
+      {sub === "pagar" && <Contas ctx={ctx} pode={pode} tipo="pagar" contas={pag} setContas={setPag} filtro={filtroP} setFiltro={setFiltroP} orcs={orcs} cats={cats} catsL={catsL} bancos={bancos} procs={procs} pcs={pcs} />}
+      {sub === "lancar" && pode && <Lancar ctx={ctx} clientes={clientes} orcs={orcs} semConta={a.semConta} catsL={catsL} procs={procs} pcs={pcs} pag={pag} depois={carregar} />}
+      {sub === "plano" && <PlanoBancos ctx={ctx} pode={pode} cats={catsL} setCats={setCats} bancos={bancos} recarregar={carregar} />}
       {!pode && <p className="hint">Seu perfil (ou este aparelho) só consulta o financeiro. Lançar e dar baixa é no computador, por quem tem “Altera” em Financeiro.</p>}
     </div>
   );
@@ -160,16 +208,21 @@ function Analises({ a, abrirLista, irLancar }) {
 }
 
 // ---------------------------------------------------------------------
-// 📋 Contas a receber
+// 📥 Contas a receber · 📤 Contas a pagar (mesma tela)
 // ---------------------------------------------------------------------
-const FILTROS = [["abertas", "Em aberto"], ["vencidas", "Vencidas"], ["semana", "Vencem em 7 dias"], ["pagas", "Recebidas"], ["canceladas", "Canceladas"], ["todas", "Todas"]];
+const FILTROS = [["abertas", "Em aberto"], ["vencidas", "Vencidas"], ["semana", "Vencem em 7 dias"], ["pagas", "Baixadas"], ["canceladas", "Canceladas"], ["todas", "Todas"]];
 
-function Contas({ ctx, pode, contas, setContas, filtro, setFiltro, orcs }) {
+function Contas({ ctx, pode, tipo, contas, setContas, filtro, setFiltro, orcs, cats, catsL, bancos, procs, pcs }) {
   const { notify } = ctx;
+  const T = TIPO[tipo];
   const [q, setQ] = useState("");
-  const [baixa, setBaixa] = useState(null); // { id, data, valor }
+  const [cat, setCat] = useState("");
+  const [baixa, setBaixa] = useState(null); // { id, data, valor, banco }
   const hoje = hojeISO();
   const orcPorId = useMemo(() => new Map(orcs.map((o) => [o.id, o])), [orcs]);
+  const procPorId = useMemo(() => new Map(procs.map((p) => [p.id, p])), [procs]);
+  const pcPorId = useMemo(() => new Map(pcs.map((p) => [p.id, p])), [pcs]);
+  const bancosAt = bancos.filter((b) => b.ativo !== false);
   const vis = contas.filter((c) => {
     const s = situacao(c, hoje);
     if (filtro === "abertas" && c.status !== "aberto") return false;
@@ -177,71 +230,98 @@ function Contas({ ctx, pode, contas, setContas, filtro, setFiltro, orcs }) {
     if (filtro === "semana" && !(s === "hoje" || s === "semana")) return false;
     if (filtro === "pagas" && c.status !== "pago") return false;
     if (filtro === "canceladas" && c.status !== "cancelado") return false;
-    if (q) { const t = normal(q); if (!normal([c.cliente_nome, c.descricao, c.nosso_numero, c.linha_digitavel, c.obs].join(" ")).includes(t)) return false; }
+    if (cat === "sem" ? c.categoria_id : cat && c.categoria_id !== cat) return false;
+    if (q) {
+      const p = c.processo_id && procPorId.get(c.processo_id);
+      const t = normal(q);
+      if (!normal([T.nome(c), c.descricao, c.documento, c.nota_fiscal, c.nosso_numero, c.linha_digitavel, c.obs, p && `${p.orgao} ${p.numero}`].join(" ")).includes(t)) return false;
+    }
     return true;
   });
   if (filtro === "pagas") vis.sort((x, y) => String(y.pago_em || "").localeCompare(String(x.pago_em || "")));
   const total = vis.reduce((s, c) => s + Number(c.status === "pago" ? c.valor_pago ?? c.valor : c.valor), 0);
+  const semCat = contas.filter((c) => c.status !== "cancelado" && !c.categoria_id).length;
 
   const salvar = async (id, patch) => {
-    const { data, error } = await sb.from("fin_receber").update({ ...patch, alterado_em: new Date().toISOString(), alterado_por: quem(ctx.email) }).eq("id", id).select().single();
+    const { data, error } = await sb.from(T.tabela).update({ ...patch, alterado_em: new Date().toISOString(), alterado_por: quem(ctx.email) }).eq("id", id).select().single();
     if (error) { notify(errMsg(error)); return false; }
     setContas((cs) => cs.map((c) => (c.id === id ? data : c)));
     return true;
   };
   const darBaixa = async () => {
     const v = parseNum(baixa.valor);
-    if (!baixa.data) return notify("Informe a data do recebimento.");
-    if (!(v > 0)) return notify("Informe o valor recebido.");
-    if (await salvar(baixa.id, { status: "pago", pago_em: baixa.data, valor_pago: v })) { notify("Recebimento registrado."); setBaixa(null); }
+    if (!baixa.data) return notify("Informe a data.");
+    if (!(v > 0)) return notify("Informe o valor.");
+    if (await salvar(baixa.id, { status: "pago", pago_em: baixa.data, valor_pago: v, banco_id: baixa.banco || null })) { notify(`${T.feito}: registrado.`); setBaixa(null); }
   };
   const apagar = async (c) => {
-    if (!window.confirm(`Apagar de vez a conta de ${c.cliente_nome} (${brl(c.valor)}, vencimento ${dataBR(c.vencimento)})? Prefira “Cancelar” se ela só não vale mais.`)) return;
-    const { error } = await sb.from("fin_receber").delete().eq("id", c.id);
+    if (!window.confirm(`Apagar de vez a conta de ${T.nome(c)} (${brl(c.valor)}, vencimento ${dataBR(c.vencimento)})? Prefira “Cancelar” se ela só não vale mais.`)) return;
+    const { error } = await sb.from(T.tabela).delete().eq("id", c.id);
     if (error) return notify(errMsg(error));
     setContas((cs) => cs.filter((x) => x.id !== c.id));
   };
   const copiar = async (t) => { try { await navigator.clipboard.writeText(soDigitos(t)); notify("Linha digitável copiada."); } catch { window.prompt("Copie a linha digitável:", soDigitos(t)); } };
+  const usadas = useMemo(() => { const ids = new Set(contas.map((c) => c.categoria_id).filter(Boolean)); return catsL.filter((c) => ids.has(c.id)); }, [contas, catsL]);
+  const cols = pode ? 9 : 8;
 
   return (
     <div className="stack">
+      {semCat > 0 && <div className="alerta-lance" style={{ background: "var(--amber-soft)", color: "var(--amber)", cursor: "pointer" }} onClick={() => { setCat("sem"); setFiltro("todas"); }}>{semCat} conta(s) sem conta do plano: escolha a conta na coluna “Conta do plano” para entrarem certo no DRE. Clique para ver.</div>}
       <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <select className="input" style={{ width: "auto" }} value={filtro} onChange={(e) => setFiltro(e.target.value)} aria-label="Filtro">{FILTROS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
-        <input className="input" style={{ flex: "1 1 240px", maxWidth: 360 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar cliente, descrição, nosso número…" aria-label="Buscar" />
+        <select className="input" style={{ width: "auto" }} value={filtro} onChange={(e) => setFiltro(e.target.value)} aria-label="Filtro">{FILTROS.map(([k, t]) => <option key={k} value={k}>{k === "pagas" ? `${T.feito}s` : t}</option>)}</select>
+        <select className="input" style={{ width: "auto", maxWidth: 280 }} value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Conta do plano">
+          <option value="">Todas as contas do plano</option><option value="sem">Sem conta do plano</option>
+          {usadas.map((c) => <option key={c.id} value={c.id}>{c.codigo} · {c.nome}</option>)}
+        </select>
+        <input className="input" style={{ flex: "1 1 240px", maxWidth: 360 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Buscar ${T.pessoa.toLowerCase()}, descrição, NF, documento…`} aria-label="Buscar" />
         <span className="hint">{vis.length} conta(s) · <b>{brl(total)}</b></span>
       </div>
       {!vis.length ? <div className="card empty">Nada com esse filtro.</div> : (
         <div className="card" style={{ padding: 0, overflowX: "auto" }}>
           <table className="itab">
-            <thead><tr><th>Vencimento</th><th>Cliente</th><th>Descrição</th><th className="n">Parcela</th><th className="n">Valor</th><th>Forma</th><th>Situação</th>{pode && <th>Ações</th>}</tr></thead>
+            <thead><tr><th>Vencimento</th><th>{T.pessoa}</th><th>Descrição</th><th>Conta do plano</th><th className="n">Parcela</th><th className="n">Valor</th><th>Forma</th><th>Situação</th>{pode && <th>Ações</th>}</tr></thead>
             <tbody>{vis.map((c) => {
               const o = c.orcamento_id && orcPorId.get(c.orcamento_id);
+              const p = c.processo_id && procPorId.get(c.processo_id);
+              const pc = c.compra_pedido_id && pcPorId.get(c.compra_pedido_id);
               const s = situacao(c, hoje);
+              const k = c.categoria_id && cats.get(c.categoria_id);
               return (
                 <React.Fragment key={c.id}>
                   <tr style={s === "vencido" ? { background: "#FEF2F2" } : undefined}>
                     <td style={{ whiteSpace: "nowrap" }}>{dataBR(c.vencimento)}{s === "vencido" && <div className="hint" style={{ color: "var(--red)" }}>{difDias(hoje, c.vencimento)} dias</div>}</td>
-                    <td style={{ minWidth: 160 }}>{c.cliente_nome}{c.cliente_doc && <div className="hint">{c.cliente_doc}</div>}</td>
-                    <td style={{ minWidth: 160 }}>{c.descricao || "—"}{o && <div className="hint">Orçamento nº {nOrc(o.numero)}</div>}{c.nosso_numero && <div className="hint">Nosso nº {c.nosso_numero}</div>}</td>
+                    <td style={{ minWidth: 160 }}>{T.nome(c)}{c[T.campoDoc] && <div className="hint">{c[T.campoDoc]}</div>}{tipo === "receber" && c.origem === "licitacao" && <div className="hint">🏛 licitação</div>}</td>
+                    <td style={{ minWidth: 160 }}>{c.descricao || "—"}
+                      {c.nota_fiscal && <div className="hint">NF {c.nota_fiscal}</div>}
+                      {c.documento && <div className="hint">Doc. {c.documento}</div>}
+                      {p && <div className="hint">{p.orgao} · {p.numero}</div>}
+                      {o && <div className="hint">Orçamento nº {nOrc(o.numero)}</div>}
+                      {pc && <div className="hint">{numPC(pc)} · {pc.fornecedor}</div>}
+                      {c.nosso_numero && <div className="hint">Nosso nº {c.nosso_numero}</div>}
+                    </td>
+                    <td style={{ minWidth: 190 }}>{pode
+                      ? <CampoCategoria mini cats={catsL} tipo={tipo} value={c.categoria_id} onChange={(v) => salvar(c.id, { categoria_id: v })} />
+                      : <span className="hint">{nomeCategoria(k)}</span>}</td>
                     <td className="n">{c.parcelas > 1 ? `${c.parcela}/${c.parcelas}` : "única"}</td>
-                    <td className="n">{brl(c.valor)}{c.status === "pago" && c.valor_pago != null && Number(c.valor_pago) !== Number(c.valor) && <div className="hint">recebido {brl(c.valor_pago)}</div>}</td>
+                    <td className="n">{brl(c.valor)}{c.status === "pago" && c.valor_pago != null && Number(c.valor_pago) !== Number(c.valor) && <div className="hint">{T.feito.toLowerCase()} {brl(c.valor_pago)}</div>}</td>
                     <td>{c.forma}{c.linha_digitavel && <div><button type="button" className="linklike hint" style={{ background: "none", border: 0, padding: 0, cursor: "pointer", textDecoration: "underline" }} onClick={() => copiar(c.linha_digitavel)} title={c.linha_digitavel}>copiar linha</button></div>}</td>
-                    <td style={{ whiteSpace: "nowrap" }}><Situacao c={c} />{c.status === "pago" && c.pago_em && <div className="hint">em {dataBR(c.pago_em)}</div>}</td>
+                    <td style={{ whiteSpace: "nowrap" }}><Situacao c={c} tipo={tipo} />{c.status === "pago" && c.pago_em && <div className="hint">em {dataBR(c.pago_em)}{c.banco_id && bancos.find((b) => b.id === c.banco_id) ? ` · ${bancos.find((b) => b.id === c.banco_id).nome}` : ""}</div>}</td>
                     {pode && <td style={{ whiteSpace: "nowrap" }}>
-                      {c.status === "aberto" && <button type="button" className="btn sm" onClick={() => setBaixa({ id: c.id, data: hoje, valor: fmtIn(c.valor) })}>✅ Recebido</button>}
+                      {c.status === "aberto" && <button type="button" className="btn sm" onClick={() => setBaixa({ id: c.id, data: hoje, valor: fmtIn(c.valor), banco: bancosAt.length === 1 ? bancosAt[0].id : "" })}>{T.fazer}</button>}
                       {c.status !== "aberto" && <button type="button" className="btn ghost sm" onClick={() => salvar(c.id, { status: "aberto", pago_em: null, valor_pago: null })}>Reabrir</button>}
                       {c.status === "aberto" && <button type="button" className="btn ghost sm" onClick={() => window.confirm("Cancelar esta conta? Ela sai do em aberto e das análises (dá para reabrir).") && salvar(c.id, { status: "cancelado" })}>Cancelar</button>}
                       {ctx.admin && <button type="button" className="btn ghost sm" onClick={() => apagar(c)} title="Apagar de vez">🗑</button>}
                     </td>}
                   </tr>
                   {baixa && baixa.id === c.id && (
-                    <tr><td colSpan={pode ? 8 : 7} style={{ background: "var(--green-soft)" }}>
+                    <tr><td colSpan={cols} style={{ background: "var(--green-soft)" }}>
                       <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
-                        <label className="stack" style={{ gap: 2 }}><span className="hint">Recebido em</span><input className="input mini" type="date" value={baixa.data} onChange={(e) => setBaixa({ ...baixa, data: e.target.value })} /></label>
-                        <label className="stack" style={{ gap: 2 }}><span className="hint">Valor recebido (R$)</span><input className="input mini" style={{ width: 110 }} inputMode="decimal" value={baixa.valor} onChange={(e) => setBaixa({ ...baixa, valor: e.target.value })} /></label>
-                        <button type="button" className="btn sm" onClick={darBaixa}>Gravar recebimento</button>
+                        <label className="stack" style={{ gap: 2 }}><span className="hint">{T.em}</span><input className="input mini" type="date" value={baixa.data} onChange={(e) => setBaixa({ ...baixa, data: e.target.value })} /></label>
+                        <label className="stack" style={{ gap: 2 }}><span className="hint">Valor (R$)</span><input className="input mini" style={{ width: 110 }} inputMode="decimal" value={baixa.valor} onChange={(e) => setBaixa({ ...baixa, valor: e.target.value })} /></label>
+                        <label className="stack" style={{ gap: 2 }}><span className="hint">Banco</span><select className="input mini" value={baixa.banco} onChange={(e) => setBaixa({ ...baixa, banco: e.target.value })}><option value="">— sem banco —</option>{bancosAt.map((b) => <option key={b.id} value={b.id}>{b.nome}</option>)}</select></label>
+                        <button type="button" className="btn sm" onClick={darBaixa}>Gravar</button>
                         <button type="button" className="btn ghost sm" onClick={() => setBaixa(null)}>Voltar</button>
-                        <span className="hint">Valor diferente = juros, multa ou desconto.</span>
+                        <span className="hint">Valor diferente = juros, multa ou desconto (entra no DRE).</span>
                       </div>
                     </td></tr>
                   )}
@@ -256,36 +336,49 @@ function Contas({ ctx, pode, contas, setContas, filtro, setFiltro, orcs }) {
 }
 
 // ---------------------------------------------------------------------
-// ➕ Lançar: à mão · de orçamento aprovado · PDF do boleto
+// ➕ Lançar
+//   a receber: de orçamento aprovado · à mão (privado ou licitação) · PDF do boleto
+//   a pagar:   à mão · PDF do boleto · de pedido de compra aprovado
 // ---------------------------------------------------------------------
-function Lancar({ ctx, clientes, orcs, semConta, depois }) {
-  const [modo, setModo] = useState(semConta.length ? "orcamento" : "mao");
+function Lancar({ ctx, clientes, orcs, semConta, catsL, procs, pcs, pag, depois }) {
+  const [tipo, setTipo] = useState("pagar");
+  const pcsSemConta = pcs.filter((p) => !pag.some((c) => c.compra_pedido_id === p.id && c.status !== "cancelado"));
+  const [modo, setModo] = useState("mao");
+  const modos = tipo === "receber"
+    ? [["orcamento", `🧾 De orçamento aprovado${semConta.length ? ` (${semConta.length})` : ""}`], ["boleto", "📄 PDF do boleto"], ["mao", "✍ À mão (privado ou licitação)"]]
+    : [["mao", "✍ À mão"], ["boleto", "📄 PDF do boleto"], ["pedido", `🛒 De pedido de compra${pcsSemConta.length ? ` (${pcsSemConta.length})` : ""}`]];
+  const fornecedores = useMemo(() => [...new Set(pag.map((c) => c.fornecedor_nome).concat(pcs.map((p) => p.fornecedor)).filter(Boolean))].sort(), [pag, pcs]);
   return (
     <div className="stack">
-      <div className="seg" role="tablist">
-        {[["orcamento", `🧾 De orçamento aprovado${semConta.length ? ` (${semConta.length})` : ""}`], ["boleto", "📄 PDF do boleto"], ["mao", "✍ À mão"]].map(([k, t]) => <button key={k} type="button" className={modo === k ? "on" : ""} onClick={() => setModo(k)}>{t}</button>)}
-      </div>
-      {modo === "orcamento" && <DeOrcamento ctx={ctx} semConta={semConta} depois={depois} />}
-      {modo === "mao" && <AMao ctx={ctx} clientes={clientes} depois={depois} />}
-      {modo === "boleto" && <DeBoleto ctx={ctx} clientes={clientes} orcs={orcs} depois={depois} />}
+      <div className="seg">{[["pagar", "📤 Conta a pagar"], ["receber", "📥 Conta a receber"]].map(([k, t]) => <button key={k} type="button" className={tipo === k ? "on" : ""} onClick={() => { setTipo(k); setModo("mao"); }}>{t}</button>)}</div>
+      <div className="seg" role="tablist">{modos.map(([k, t]) => <button key={k} type="button" className={modo === k ? "on" : ""} onClick={() => setModo(k)}>{t}</button>)}</div>
+      {tipo === "receber" && modo === "orcamento" && <DeOrcamento ctx={ctx} semConta={semConta} catsL={catsL} depois={depois} />}
+      {tipo === "receber" && modo === "mao" && <AMaoReceber ctx={ctx} clientes={clientes} catsL={catsL} procs={procs} depois={depois} />}
+      {modo === "boleto" && <DeBoleto ctx={ctx} tipo={tipo} clientes={clientes} fornecedores={fornecedores} orcs={orcs} catsL={catsL} depois={depois} />}
+      {tipo === "pagar" && modo === "mao" && <AMaoPagar ctx={ctx} fornecedores={fornecedores} catsL={catsL} depois={depois} />}
+      {tipo === "pagar" && modo === "pedido" && <DePedidoCompra ctx={ctx} pcs={pcsSemConta} catsL={catsL} depois={depois} />}
     </div>
   );
 }
 
-/** Grade de parcelas editável + gravação (usada por "à mão" e "de orçamento") */
-function Parcelas({ ctx, base, linhas, setLinhas, depois, limpar }) {
+const catPorCodigo = (catsL, cod) => (catsL.find((c) => c.codigo === cod) || {}).id || null;
+
+/** Grade de parcelas editável + gravação (usada por "à mão", "de orçamento" e "de pedido de compra") */
+function Parcelas({ ctx, tipo = "receber", base, linhas, setLinhas, depois, limpar }) {
+  const T = TIPO[tipo];
   const [busy, setBusy] = useState(false);
   const total = linhas.reduce((s, l) => s + (parseNum(l.valor) || 0), 0);
   const gravar = async () => {
-    if (!base.cliente_nome.trim()) return ctx.notify("Informe o cliente.");
+    if (!String(base[T.campoNome] || "").trim()) return ctx.notify(`Informe o ${T.pessoa.toLowerCase()}.`);
+    if (!base.categoria_id) return ctx.notify("Escolha a conta do plano de contas.");
     const ok = linhas.every((l) => l.vencimento && parseNum(l.valor) > 0);
     if (!linhas.length || !ok) return ctx.notify("Cada parcela precisa de vencimento e valor.");
     setBusy(true);
-    const rows = linhas.map((l, i) => ({ ...base, cliente_nome: base.cliente_nome.trim(), parcela: i + 1, parcelas: linhas.length, vencimento: l.vencimento, valor: parseNum(l.valor), criado_por: quem(ctx.email) }));
-    const { error } = await sb.from("fin_receber").insert(rows);
+    const rows = linhas.map((l, i) => ({ ...base, [T.campoNome]: String(base[T.campoNome]).trim(), parcela: i + 1, parcelas: linhas.length, vencimento: l.vencimento, valor: parseNum(l.valor), criado_por: quem(ctx.email) }));
+    const { error } = await sb.from(T.tabela).insert(rows);
     setBusy(false);
     if (error) return ctx.notify(errMsg(error));
-    ctx.notify(`${rows.length} conta(s) a receber lançada(s): ${brl(total)}.`);
+    ctx.notify(`${rows.length} conta(s) ${tipo === "pagar" ? "a pagar" : "a receber"} lançada(s): ${brl(total)}.`);
     limpar(); await depois();
   };
   return (
@@ -320,9 +413,10 @@ function SeletorForma({ forma, setForma }) {
   return <label className="stack" style={{ gap: 2 }}><span className="hint">Forma</span><select className="input mini" value={forma} onChange={(e) => setForma(e.target.value)}>{FORMAS.map((f) => <option key={f}>{f}</option>)}</select></label>;
 }
 
-function DeOrcamento({ ctx, semConta, depois }) {
+function DeOrcamento({ ctx, semConta, catsL, depois }) {
   const [id, setId] = useState("");
   const [forma, setForma] = useState("Boleto");
+  const [cat, setCat] = useState(() => catPorCodigo(catsL, "101"));
   const [linhas, setLinhas] = useState([]);
   const o = semConta.find((x) => x.id === id);
   useEffect(() => {
@@ -340,59 +434,150 @@ function DeOrcamento({ ctx, semConta, depois }) {
       </select>
       {o && <>
         <p className="hint" style={{ margin: 0 }}>Parcelas sugeridas pela condição “{o.condicao || "—"}”, contando da aprovação. Ajuste se precisar.</p>
-        <div className="row-inline" style={{ gap: 8 }}><SeletorForma forma={forma} setForma={setForma} /></div>
+        <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}><SeletorForma forma={forma} setForma={setForma} /><CampoCategoria cats={catsL} tipo="receber" value={cat} onChange={setCat} /></div>
         <Parcelas ctx={ctx} linhas={linhas} setLinhas={setLinhas} depois={depois} limpar={() => setId("")}
-          base={{ cliente_id: o.cliente_id, cliente_nome: o.cliente_nome, cliente_doc: o.cliente_doc || null, orcamento_id: o.id, descricao: `Orçamento nº ${nOrc(o.numero)}`, forma, emissao: o.data_resposta || o.data || hojeISO() }} />
+          base={{ cliente_id: o.cliente_id, cliente_nome: o.cliente_nome, cliente_doc: o.cliente_doc || null, orcamento_id: o.id, descricao: `Orçamento nº ${nOrc(o.numero)}`, forma, origem: "privado", categoria_id: cat, emissao: o.data_resposta || o.data || hojeISO() }} />
       </>}
     </Quadro>
   );
 }
 
-function CampoCliente({ clientes, nome, setNome, setCli }) {
+function CampoNome({ lista, rotulo, nome, setNome, id }) {
   return (
-    <label className="stack" style={{ gap: 2, flex: "1 1 260px" }}><span className="hint">Cliente</span>
-      <input className="input" list="fin-clientes" value={nome} onChange={(e) => { setNome(e.target.value); const c = clientes.find((x) => normal(x.nome) === normal(e.target.value)); setCli(c || null); }} placeholder="Nome do cliente" />
-      <datalist id="fin-clientes">{clientes.map((c) => <option key={c.id} value={c.nome} />)}</datalist>
+    <label className="stack" style={{ gap: 2, flex: "1 1 260px" }}><span className="hint">{rotulo}</span>
+      <input className="input" list={id} value={nome} onChange={(e) => setNome(e.target.value)} placeholder={rotulo} />
+      <datalist id={id}>{lista.map((n) => <option key={n} value={n} />)}</datalist>
     </label>
   );
 }
 
-function AMao({ ctx, clientes, depois }) {
-  const [nome, setNome] = useState("");
-  const [cli, setCli] = useState(null);
-  const [desc, setDesc] = useState("");
+/** Campos comuns de "à mão": valor total, parcelas, 1º vencimento, intervalo, forma */
+function useParcelamento() {
   const [total, setTotal] = useState("");
   const [qtd, setQtd] = useState("1");
   const [primeiro, setPrimeiro] = useState(somaDiasISO(hojeISO(), 30));
   const [intervalo, setIntervalo] = useState("30");
   const [forma, setForma] = useState("Boleto");
   const [linhas, setLinhas] = useState([]);
-  const gerar = () => { const t = parseNum(total); if (!(t > 0)) return ctx.notify("Informe o valor total."); setLinhas(dividir(t, qtd, primeiro, intervalo)); };
+  const campos = (ctx) => (
+    <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+      <label className="stack" style={{ gap: 2 }}><span className="hint">Valor total (R$)</span><input className="input mini" style={{ width: 120 }} inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} /></label>
+      <label className="stack" style={{ gap: 2 }}><span className="hint">Nº de parcelas</span><input className="input mini" style={{ width: 70 }} inputMode="numeric" value={qtd} onChange={(e) => setQtd(e.target.value.replace(/\D/g, ""))} /></label>
+      <label className="stack" style={{ gap: 2 }}><span className="hint">1º vencimento</span><input className="input mini" type="date" value={primeiro} onChange={(e) => setPrimeiro(e.target.value)} /></label>
+      <label className="stack" style={{ gap: 2 }}><span className="hint">A cada (dias)</span><input className="input mini" style={{ width: 70 }} inputMode="numeric" value={intervalo} onChange={(e) => setIntervalo(e.target.value.replace(/\D/g, ""))} /></label>
+      <SeletorForma forma={forma} setForma={setForma} />
+      <button type="button" className="btn ghost sm" onClick={() => { const t = parseNum(total); if (!(t > 0)) return ctx.notify("Informe o valor total."); setLinhas(dividir(t, qtd, primeiro, intervalo)); }}>Montar parcelas</button>
+    </div>
+  );
+  const zerar = () => { setTotal(""); setQtd("1"); setLinhas([]); };
+  return { forma, linhas, setLinhas, campos, zerar };
+}
+
+function AMaoReceber({ ctx, clientes, catsL, procs, depois }) {
+  const [origem, setOrigem] = useState("licitacao");
+  const [nome, setNome] = useState("");
+  const [proc, setProc] = useState("");
+  const [qProc, setQProc] = useState("");
+  const [nf, setNf] = useState("");
+  const [emissao, setEmissao] = useState(hojeISO());
+  const [desc, setDesc] = useState("");
+  const [cat, setCat] = useState(() => catPorCodigo(catsL, "101"));
+  const P = useParcelamento();
+  const cli = clientes.find((x) => normal(x.nome) === normal(nome));
+  const p = procs.find((x) => x.id === proc);
+  const achados = qProc.trim().length >= 2 ? procs.filter((x) => normal(`${x.orgao} ${x.numero}`).includes(normal(qProc))).slice(0, 30) : [];
   return (
-    <Quadro titulo="✍ Lançar à mão">
+    <Quadro titulo="✍ Lançar conta a receber à mão">
+      <div className="seg">{[["licitacao", "🏛 Venda em licitação (órgão público)"], ["privado", "🏪 Venda privada"]].map(([k, t]) => <button key={k} type="button" className={origem === k ? "on" : ""} onClick={() => setOrigem(k)}>{t}</button>)}</div>
+      {origem === "licitacao" && <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <label className="stack" style={{ gap: 2, flex: "1 1 260px" }}><span className="hint">Processo (busque pelo órgão ou nº)</span>
+          {p ? <div className="row-inline" style={{ gap: 6 }}><b>{p.orgao} · {p.numero}</b><button type="button" className="btn ghost sm" onClick={() => setProc("")}>trocar</button></div>
+            : <input className="input" value={qProc} onChange={(e) => setQProc(e.target.value)} placeholder="Ex.: Várzea da Palma 039" />}
+        </label>
+      </div>}
+      {origem === "licitacao" && !p && achados.length > 0 && <div className="card" style={{ padding: 6, maxHeight: 200, overflowY: "auto" }}>{achados.map((x) => <div key={x.id}><button type="button" className="btn ghost sm" style={{ textAlign: "left" }} onClick={() => { setProc(x.id); setQProc(""); if (!nome) setNome(x.orgao); }}>{x.orgao} · {x.numero}</button></div>)}</div>}
       <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
-        <CampoCliente clientes={clientes} nome={nome} setNome={setNome} setCli={setCli} />
-        <label className="stack" style={{ gap: 2, flex: "1 1 220px" }}><span className="hint">Descrição</span><input className="input" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Ex.: venda de material, NF 123" /></label>
+        <CampoNome lista={clientes.map((c) => c.nome)} rotulo={origem === "licitacao" ? "Órgão / cliente (quem paga)" : "Cliente"} nome={nome} setNome={setNome} id="fin-rec-cli" />
+        <label className="stack" style={{ gap: 2 }}><span className="hint">Nº da NF</span><input className="input mini" style={{ width: 110 }} value={nf} onChange={(e) => setNf(e.target.value)} /></label>
+        <label className="stack" style={{ gap: 2 }}><span className="hint">Emissão da NF</span><input className="input mini" type="date" value={emissao} onChange={(e) => setEmissao(e.target.value)} /></label>
       </div>
       <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
-        <label className="stack" style={{ gap: 2 }}><span className="hint">Valor total (R$)</span><input className="input mini" style={{ width: 120 }} inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} /></label>
-        <label className="stack" style={{ gap: 2 }}><span className="hint">Nº de parcelas</span><input className="input mini" style={{ width: 70 }} inputMode="numeric" value={qtd} onChange={(e) => setQtd(e.target.value.replace(/\D/g, ""))} /></label>
-        <label className="stack" style={{ gap: 2 }}><span className="hint">1º vencimento</span><input className="input mini" type="date" value={primeiro} onChange={(e) => setPrimeiro(e.target.value)} /></label>
-        <label className="stack" style={{ gap: 2 }}><span className="hint">A cada (dias)</span><input className="input mini" style={{ width: 70 }} inputMode="numeric" value={intervalo} onChange={(e) => setIntervalo(e.target.value.replace(/\D/g, ""))} /></label>
-        <SeletorForma forma={forma} setForma={setForma} />
-        <button type="button" className="btn ghost sm" onClick={gerar}>Montar parcelas</button>
+        <label className="stack" style={{ gap: 2, flex: "1 1 220px" }}><span className="hint">Descrição</span><input className="input" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Ex.: empenho 123, ordem de fornecimento 45" /></label>
+        <CampoCategoria cats={catsL} tipo="receber" value={cat} onChange={setCat} />
       </div>
-      {linhas.length > 0 && <Parcelas ctx={ctx} linhas={linhas} setLinhas={setLinhas} depois={depois}
-        limpar={() => { setNome(""); setCli(null); setDesc(""); setTotal(""); setQtd("1"); setLinhas([]); }}
-        base={{ cliente_id: cli ? cli.id : null, cliente_nome: nome, cliente_doc: cli ? cli.cnpj_cpf || null : null, descricao: desc.trim() || null, forma }} />}
+      {P.campos(ctx)}
+      {P.linhas.length > 0 && <Parcelas ctx={ctx} linhas={P.linhas} setLinhas={P.setLinhas} depois={depois}
+        limpar={() => { setNome(""); setProc(""); setNf(""); setDesc(""); P.zerar(); }}
+        base={{ cliente_id: cli ? cli.id : null, cliente_nome: nome, cliente_doc: cli ? cli.cnpj_cpf || null : null, descricao: desc.trim() || null, forma: P.forma, origem, processo_id: origem === "licitacao" ? proc || null : null, nota_fiscal: nf.trim() || null, emissao, categoria_id: cat }} />}
     </Quadro>
   );
 }
 
-function DeBoleto({ ctx, clientes, orcs, depois }) {
+function AMaoPagar({ ctx, fornecedores, catsL, depois }) {
+  const [nome, setNome] = useState("");
+  const [doc, setDoc] = useState("");
+  const [cat, setCat] = useState(null);
+  const [desc, setDesc] = useState("");
+  const [documento, setDocumento] = useState("");
+  const [emissao, setEmissao] = useState(hojeISO());
+  const [comp, setComp] = useState("");
+  const P = useParcelamento();
+  return (
+    <Quadro titulo="✍ Lançar conta a pagar à mão">
+      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <CampoNome lista={fornecedores} rotulo="Fornecedor (a quem pagar)" nome={nome} setNome={setNome} id="fin-pag-forn" />
+        <label className="stack" style={{ gap: 2 }}><span className="hint">CNPJ/CPF</span><input className="input mini" style={{ width: 160 }} value={doc} onChange={(e) => setDoc(e.target.value)} /></label>
+        <CampoCategoria cats={catsL} tipo="pagar" value={cat} onChange={setCat} />
+      </div>
+      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <label className="stack" style={{ gap: 2, flex: "1 1 220px" }}><span className="hint">Descrição</span><input className="input" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Ex.: conta de energia de novembro" /></label>
+        <label className="stack" style={{ gap: 2 }}><span className="hint">Documento / NF</span><input className="input mini" style={{ width: 130 }} value={documento} onChange={(e) => setDocumento(e.target.value)} /></label>
+        <label className="stack" style={{ gap: 2 }}><span className="hint">Emissão</span><input className="input mini" type="date" value={emissao} onChange={(e) => setEmissao(e.target.value)} /></label>
+        <label className="stack" style={{ gap: 2 }}><span className="hint">Mês de referência (DRE)</span><input className="input mini" type="month" value={comp} onChange={(e) => setComp(e.target.value)} title="Vazio = mês do vencimento" /></label>
+      </div>
+      {P.campos(ctx)}
+      {P.linhas.length > 0 && <Parcelas ctx={ctx} tipo="pagar" linhas={P.linhas} setLinhas={P.setLinhas} depois={depois}
+        limpar={() => { setNome(""); setDoc(""); setDesc(""); setDocumento(""); setComp(""); P.zerar(); }}
+        base={{ fornecedor_nome: nome, fornecedor_doc: doc.trim() || null, categoria_id: cat, descricao: desc.trim() || null, documento: documento.trim() || null, emissao, competencia: comp ? `${comp}-01` : null, forma: P.forma }} />}
+    </Quadro>
+  );
+}
+
+function DePedidoCompra({ ctx, pcs, catsL, depois }) {
+  const [id, setId] = useState("");
+  const [cat, setCat] = useState(() => catPorCodigo(catsL, "4628"));
+  const [forma, setForma] = useState("Boleto");
+  const [linhas, setLinhas] = useState([]);
+  const p = pcs.find((x) => x.id === id);
+  useEffect(() => {
+    if (!p) return setLinhas([]);
+    const base = String(p.aprovado_em || hojeISO()).slice(0, 10);
+    const ps = parcelasDaCondicao(p.condicao, p.total, base);
+    setLinhas(ps.length ? ps.map((x) => ({ vencimento: x.data, valor: fmtIn(x.valor) })) : dividir(p.total, 1, somaDiasISO(base, 30), 30));
+  }, [id]);
+  if (!pcs.length) return <div className="card empty">Nenhum pedido de compra aprovado sem conta a pagar. Os pedidos aprovados em Compras → 🧾 Pedido de compra aparecem aqui.</div>;
+  return (
+    <Quadro titulo="🛒 Lançar a partir de pedido de compra aprovado">
+      <select className="input" value={id} onChange={(e) => setId(e.target.value)} aria-label="Pedido de compra">
+        <option value="">Escolha o pedido…</option>
+        {pcs.map((x) => <option key={x.id} value={x.id}>{`${numPC(x)} · ${x.fornecedor} · ${brl(x.total)}${x.condicao ? ` · ${x.condicao}` : ""}`}</option>)}
+      </select>
+      {p && <>
+        <p className="hint" style={{ margin: 0 }}>Parcelas pela condição “{p.condicao || "—"}”, contando da aprovação do pedido. Ajuste pelos boletos que chegarem.</p>
+        <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}><SeletorForma forma={forma} setForma={setForma} /><CampoCategoria cats={catsL} tipo="pagar" value={cat} onChange={setCat} /></div>
+        <Parcelas ctx={ctx} tipo="pagar" linhas={linhas} setLinhas={setLinhas} depois={depois} limpar={() => setId("")}
+          base={{ fornecedor_nome: p.fornecedor, compra_pedido_id: p.id, categoria_id: cat, descricao: `Pedido de compra ${numPC(p)}`, forma, emissao: String(p.aprovado_em || hojeISO()).slice(0, 10) }} />
+      </>}
+    </Quadro>
+  );
+}
+
+function DeBoleto({ ctx, tipo, clientes, fornecedores, orcs, catsL, depois }) {
+  const T = TIPO[tipo];
   const inp = useRef(null);
-  const [lidos, setLidos] = useState([]); // [{ arquivo, ...boleto, nome, cli, orcamento_id, erro }]
+  const [lidos, setLidos] = useState([]);
   const [busy, setBusy] = useState("");
+  const [cat, setCat] = useState(() => (tipo === "receber" ? catPorCodigo(catsL, "101") : null));
   const aprovados = orcs.filter((o) => o.status === "Aprovado");
   const acharCliente = (b) => {
     const d = soDigitos(b.doc);
@@ -405,8 +590,8 @@ function DeBoleto({ ctx, clientes, orcs, depois }) {
     for (const f of files) {
       try {
         const b = lerBoleto(await paginasPdf(await f.arrayBuffer()));
-        const cli = acharCliente(b);
-        out.push({ arquivo: f.name, ...b, nome: cli ? cli.nome : b.pagador, cli, orcamento_id: "", valorTxt: fmtIn(b.valor), venc: b.vencimento || "", desc: "" });
+        if (tipo === "receber") { const cli = acharCliente(b); out.push({ arquivo: f.name, ...b, nome: cli ? cli.nome : b.pagador, cli, doc: b.doc, orcamento_id: "", valorTxt: fmtIn(b.valor), venc: b.vencimento || "", desc: "", cat }); }
+        else { const forn = fornecedores.find((n) => b.beneficiario && normal(n) === normal(b.beneficiario)); out.push({ arquivo: f.name, ...b, nome: forn || b.beneficiario, doc: b.beneficiario_doc, valorTxt: fmtIn(b.valor), venc: b.vencimento || "", desc: "", cat }); }
       } catch (e) { out.push({ arquivo: f.name, erro: errMsg(e) }); }
     }
     setLidos((x) => [...x, ...out]);
@@ -417,25 +602,29 @@ function DeBoleto({ ctx, clientes, orcs, depois }) {
   const gravar = async () => {
     const ok = lidos.filter((l) => !l.erro);
     for (const l of ok) {
-      if (!String(l.nome || "").trim()) return ctx.notify(`${l.arquivo}: informe o cliente.`);
+      if (!String(l.nome || "").trim()) return ctx.notify(`${l.arquivo}: informe o ${T.pessoa.toLowerCase()}.`);
       if (!l.venc || !(parseNum(l.valorTxt) > 0)) return ctx.notify(`${l.arquivo}: confira vencimento e valor.`);
+      if (!l.cat) return ctx.notify(`${l.arquivo}: escolha a conta do plano.`);
     }
     setBusy("gravar");
     const rows = ok.map((l) => ({
-      cliente_id: l.cli ? l.cli.id : null, cliente_nome: l.nome.trim(), cliente_doc: l.doc || (l.cli && l.cli.cnpj_cpf) || null,
-      orcamento_id: l.orcamento_id || null, descricao: l.desc.trim() || null, valor: parseNum(l.valorTxt), vencimento: l.venc, forma: "Boleto",
+      ...(tipo === "receber"
+        ? { cliente_id: l.cli ? l.cli.id : null, cliente_nome: l.nome.trim(), cliente_doc: l.doc || (l.cli && l.cli.cnpj_cpf) || null, orcamento_id: l.orcamento_id || null, origem: "privado" }
+        : { fornecedor_nome: l.nome.trim(), fornecedor_doc: l.doc || null }),
+      descricao: l.desc.trim() || null, valor: parseNum(l.valorTxt), vencimento: l.venc, forma: "Boleto", categoria_id: l.cat,
       linha_digitavel: l.linha_digitavel, nosso_numero: l.nosso_numero, banco: l.banco, criado_por: quem(ctx.email),
     }));
-    const { error } = await sb.from("fin_receber").insert(rows);
+    const { error } = await sb.from(T.tabela).insert(rows);
     setBusy("");
-    if (error) return ctx.notify(/fin_receber_linha_idx|duplicate/i.test(errMsg(error)) ? "Um desses boletos já está lançado (mesma linha digitável). Nada foi gravado." : errMsg(error));
+    if (error) return ctx.notify(/_linha_idx|duplicate/i.test(errMsg(error)) ? "Um desses boletos já está lançado (mesma linha digitável). Nada foi gravado." : errMsg(error));
     ctx.notify(`${rows.length} boleto(s) lançado(s).`);
     setLidos([]); await depois();
   };
   return (
-    <Quadro titulo="📄 Ler PDF do boleto">
-      <p className="hint" style={{ margin: 0 }}>Escolha um ou mais PDFs de boleto emitidos para os clientes. O sistema tira valor e vencimento da linha digitável, o banco, o nosso número e o pagador; confira antes de lançar. O mesmo boleto não entra duas vezes.</p>
-      <div className="row-inline" style={{ gap: 8 }}>
+    <Quadro titulo={tipo === "receber" ? "📄 Ler PDF do boleto (emitido para o cliente)" : "📄 Ler PDF do boleto (recebido do fornecedor)"}>
+      <p className="hint" style={{ margin: 0 }}>Escolha um ou mais PDFs de boleto. O sistema tira valor e vencimento da linha digitável, o banco, o nosso número e {tipo === "receber" ? "o pagador" : "o beneficiário (fornecedor)"}; confira antes de lançar. O mesmo boleto não entra duas vezes.</p>
+      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <CampoCategoria cats={catsL} tipo={tipo} value={cat} onChange={(v) => { setCat(v); setLidos((ls) => ls.map((l) => ({ ...l, cat: l.cat || v }))); }} rotulo="Conta do plano (padrão dos boletos)" />
         <input ref={inp} type="file" accept=".pdf,application/pdf" multiple style={{ display: "none" }} onChange={(e) => ler([...e.target.files])} />
         <button type="button" className="btn sm" disabled={!!busy} onClick={() => inp.current && inp.current.click()}>{busy === "ler" ? <span className="spin" /> : null}Escolher PDF(s)</button>
         {lidos.length > 0 && <button type="button" className="btn ghost sm" onClick={() => setLidos([])}>Limpar</button>}
@@ -446,20 +635,21 @@ function DeBoleto({ ctx, clientes, orcs, depois }) {
           {l.erro ? <div className="alerta-lance ruim">{l.erro}</div> : <>
             {l.avisos.map((a) => <div key={a} className="alerta-lance" style={{ background: "var(--amber-soft)", color: "var(--amber)" }}>{a}</div>)}
             <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
-              <label className="stack" style={{ gap: 2, flex: "1 1 240px" }}><span className="hint">Cliente (pagador){l.cli ? " · cadastrado" : ""}</span>
-                <input className="input" list="fin-clientes-b" value={l.nome} onChange={(e) => { const c = clientes.find((x) => normal(x.nome) === normal(e.target.value)); muda(i, { nome: e.target.value, cli: c || null }); }} />
+              <label className="stack" style={{ gap: 2, flex: "1 1 240px" }}><span className="hint">{tipo === "receber" ? `Cliente (pagador)${l.cli ? " · cadastrado" : ""}` : "Fornecedor (beneficiário)"}</span>
+                <input className="input" list={tipo === "receber" ? "fin-clientes-b" : "fin-forn-b"} value={l.nome} onChange={(e) => { const c = tipo === "receber" ? clientes.find((x) => normal(x.nome) === normal(e.target.value)) : null; muda(i, { nome: e.target.value, cli: c || null }); }} />
               </label>
-              <label className="stack" style={{ gap: 2 }}><span className="hint">CNPJ/CPF</span><input className="input mini" style={{ width: 160 }} value={l.doc} onChange={(e) => muda(i, { doc: e.target.value })} /></label>
+              <label className="stack" style={{ gap: 2 }}><span className="hint">CNPJ/CPF</span><input className="input mini" style={{ width: 160 }} value={l.doc || ""} onChange={(e) => muda(i, { doc: e.target.value })} /></label>
               <label className="stack" style={{ gap: 2 }}><span className="hint">Vencimento</span><input className="input mini" type="date" value={l.venc} onChange={(e) => muda(i, { venc: e.target.value })} /></label>
               <label className="stack" style={{ gap: 2 }}><span className="hint">Valor (R$)</span><input className="input mini" style={{ width: 110 }} inputMode="decimal" value={l.valorTxt} onChange={(e) => muda(i, { valorTxt: e.target.value })} /></label>
             </div>
             <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
-              <label className="stack" style={{ gap: 2, flex: "1 1 240px" }}><span className="hint">Orçamento (opcional)</span>
+              <CampoCategoria cats={catsL} tipo={tipo} value={l.cat} onChange={(v) => muda(i, { cat: v })} />
+              {tipo === "receber" && <label className="stack" style={{ gap: 2, flex: "1 1 240px" }}><span className="hint">Orçamento (opcional)</span>
                 <select className="input mini" value={l.orcamento_id} onChange={(e) => muda(i, { orcamento_id: e.target.value })}>
                   <option value="">—</option>
                   {aprovados.map((o) => <option key={o.id} value={o.id}>{`Nº ${nOrc(o.numero)} · ${o.cliente_nome} · ${brl(o.total)}`}</option>)}
                 </select>
-              </label>
+              </label>}
               <label className="stack" style={{ gap: 2, flex: "1 1 200px" }}><span className="hint">Descrição</span><input className="input mini" value={l.desc} onChange={(e) => muda(i, { desc: e.target.value })} placeholder="Ex.: NF 123" /></label>
             </div>
             <div className="hint">{l.banco || "banco ?"} · nosso nº {l.nosso_numero || "—"} · {l.linha_digitavel || "sem linha digitável"}</div>
@@ -467,6 +657,7 @@ function DeBoleto({ ctx, clientes, orcs, depois }) {
         </div>
       ))}
       <datalist id="fin-clientes-b">{clientes.map((c) => <option key={c.id} value={c.nome} />)}</datalist>
+      <datalist id="fin-forn-b">{fornecedores.map((n) => <option key={n} value={n} />)}</datalist>
       {lidos.some((l) => !l.erro) && <div><button type="button" className="btn" disabled={!!busy} onClick={gravar}>{busy === "gravar" ? <span className="spin" /> : null}Lançar {lidos.filter((l) => !l.erro).length} boleto(s)</button></div>}
     </Quadro>
   );
