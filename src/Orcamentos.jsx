@@ -1,6 +1,6 @@
 // =====================================================================
 // LicitaPro · Orçamentos de venda (clientes particulares) + estoque do PDV
-// Sub-abas: Novo · Histórico · Clientes · Painel · Estoque · Ajustes. Via do Cliente = página para imprimir/PDF.
+// Sub-abas: Novo · Histórico · Clientes · 🎯 Prospecção (Prospeccao.jsx) · Painel · Estoque · Ajustes. Via do Cliente = página para imprimir/PDF.
 // O preço e as validações são refeitos no banco (salvar_orcamento), tudo ou nada.
 // Funciona no celular (itens viram cartões).
 // =====================================================================
@@ -9,6 +9,7 @@ import { sb, brl, num, errMsg, fmtDH } from "./util.js";
 import { todas } from "./dados.js";
 import { carregarExcel } from "./cotacao.js";
 import { paginasPdf, lerPaginasPdf, lerExcel, lerCsv, planejar } from "./estoque.js";
+import Prospeccao from "./Prospeccao.jsx";
 import { indiceProdutos, calcularLinha, parcelas, somaDias, dataBR, nOrc, arred2 } from "./orcamento.js";
 
 const CAMPOS_PROD = "id,codigo,codigo_planilha,nome,unidade,marca,categoria,saldo,saldo_em,custo_atual,custo_em,chaves,origem,importacao_id,importado_em";
@@ -33,6 +34,7 @@ export default function Orcamentos({ ctx }) {
   const [cfg, setCfg] = useState(null);
   const [editando, setEditando] = useState(null); // orçamento sendo alterado
   const [via, setVia] = useState(null); // orçamento na Via do Cliente
+  const [clienteNovo, setClienteNovo] = useState(""); // vindo da Prospecção
   const [erro, setErro] = useState("");
 
   const carregar = async (so) => {
@@ -67,7 +69,7 @@ export default function Orcamentos({ ctx }) {
   };
 
   const pronto = prods && clientes && orcs && cfg;
-  const SUBS = [["novo", editando ? `Alterar Nº ${nOrc(editando.o.numero)}` : "Novo orçamento"], ["consulta", "🔎 Consultar produto"], ["historico", "Histórico"], ["clientes", "Clientes"], ["painel", "Painel"], ["estoque", "Estoque"], ["ajustes", "Ajustes"]];
+  const SUBS = [["novo", editando ? `Alterar Nº ${nOrc(editando.o.numero)}` : "Novo orçamento"], ["consulta", "🔎 Consultar produto"], ["historico", "Histórico"], ["clientes", "Clientes"], ["prospeccao", "🎯 Prospecção"], ["painel", "Painel"], ["estoque", "Estoque"], ["ajustes", "Ajustes"]];
 
   if (via) return <ViaCliente via={via} cfg={cfg} cliente={(clientes || []).find((c) => c.id === via.o.cliente_id)} onFechar={() => setVia(null)} />;
 
@@ -84,12 +86,13 @@ export default function Orcamentos({ ctx }) {
       {pronto && ultImp && sub !== "estoque" && <LembreteRelatorios ult={ultImp} cfg={cfg} curto onAbrir={() => setSub("estoque")} />}
       {pronto && sub === "consulta" && <Consulta prods={prods} cfg={cfg} celular={celular} />}
       {pronto && sub === "novo" && pode && (
-        <NovoOrcamento key={editando ? editando.o.id : "novo"} ctx={ctx} prods={prods} clientes={clientes} orcs={orcs} cfg={cfg} celular={celular} editando={editando}
+        <NovoOrcamento key={editando ? editando.o.id : `novo-${clienteNovo}`} clienteInicial={clienteNovo} ctx={ctx} prods={prods} clientes={clientes} orcs={orcs} cfg={cfg} celular={celular} editando={editando}
           onSalvo={async (r, eraAlteracao) => { await carregar(["orcs"]); if (eraAlteracao) { setEditando(null); setSub("historico"); } return r; }}
           onCancelar={() => { setEditando(null); setSub("historico"); }} onVia={abrirVia} />
       )}
       {pronto && sub === "historico" && <Historico ctx={ctx} pode={pode} orcs={orcs} celular={celular} onMudou={() => carregar(["orcs"])} onVia={abrirVia} onAlterar={alterar} />}
       {pronto && sub === "clientes" && <Clientes ctx={ctx} pode={pode} clientes={clientes} onMudou={() => carregar(["clientes"])} />}
+      {pronto && sub === "prospeccao" && <Prospeccao ctx={ctx} pode={pode} clientes={clientes} onClientes={() => carregar(["clientes"])} onOrcamento={(id) => { setEditando(null); setClienteNovo(id); setSub("novo"); }} />}
       {pronto && sub === "painel" && <Painel orcs={orcs} cfg={cfg} />}
       {pronto && sub === "estoque" && <Estoque ctx={ctx} pode={pode} prods={prods} cfg={cfg} ult={ultImp} celular={celular} onMudou={() => carregar(["prods"])} />}
       {pronto && sub === "ajustes" && pode && <AjustesOrc ctx={ctx} cfg={cfg} onMudou={() => carregar(["cfg"])} />}
@@ -268,10 +271,10 @@ function ProntaEntrega({ prod, qtd }) {
 }
 
 /* ---------------- Novo / Alterar orçamento ---------------- */
-function NovoOrcamento({ ctx, prods, clientes, orcs, cfg, celular, editando, onSalvo, onCancelar, onVia }) {
+function NovoOrcamento({ clienteInicial, ctx, prods, clientes, orcs, cfg, celular, editando, onSalvo, onCancelar, onVia }) {
   const ind = useMemo(() => indiceProdutos(prods), [prods]);
   const ini = editando ? editando.o : null;
-  const [clienteId, setClienteId] = useState(ini ? ini.cliente_id || "" : "");
+  const [clienteId, setClienteId] = useState(ini ? ini.cliente_id || "" : clienteInicial || "");
   const [vendedor, setVendedor] = useState(ini ? ini.vendedor : "");
   const [condicao, setCondicao] = useState(ini ? ini.condicao || "" : (cfg.condicoes || [])[0] || "");
   const [validade, setValidade] = useState(String(ini ? ini.validade_dias : cfg.validade || 7));
