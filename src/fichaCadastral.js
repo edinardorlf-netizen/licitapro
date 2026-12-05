@@ -1,6 +1,6 @@
 // =====================================================================
 // LicitaPro · Ficha cadastral do cliente em PDF (Orçamentos → 📝 Cadastrar cliente), feita no navegador.
-// Texto de verdade (Helvetica, acentos pelo WinAnsi), A4, quebra de página; logo do cabeçalho dos Ajustes.
+// Texto de verdade (Helvetica, acentos pelo WinAnsi), A4, quebra de página; logo da conta e dados da empresa da proposta.
 // Serve para baixar, imprimir e mandar pelo WhatsApp (o arquivo é o mesmo).
 // =====================================================================
 
@@ -64,7 +64,7 @@ async function logoJpeg(dataUrl) {
 const fmtDataBR = (iso) => { if (!iso) return ""; const [a, m, d] = String(iso).slice(0, 10).split("-"); return `${d}/${m}/${a}`; };
 
 /**
- * Monta a ficha. cli = dados do cliente (campos do cadastro); empresa = cabeçalho dos Ajustes {nome, cnpj, telefone, email, logo};
+ * Monta a ficha. cli = dados do cliente (campos do cadastro); empresa = {nome, cnpj, telefone, endereco, cidade, email, logo} (logo da conta);
  * docs = [{ nome, obrigatorio, entregue: { enviado_em, validade } | null }]; por = quem cadastrou.
  */
 export async function fichaPdf({ cli, empresa = {}, docs = [], por, codigo }) {
@@ -80,10 +80,11 @@ export async function fichaPdf({ cli, empresa = {}, docs = [], por, codigo }) {
   // cabeçalho
   const logo = await logoJpeg(empresa.logo);
   let xTxt = M;
-  if (logo) { const h = 46, w = Math.min(140, (logo.w * h) / logo.h); op(`q ${w.toFixed(1)} 0 0 ${h} ${M} ${(y - h).toFixed(1)} cm /Im0 Do Q`); xTxt = M + w + 12; }
-  texto(xTxt, y - 14, empresa.nome || "", 12, true);
-  texto(xTxt, y - 28, [empresa.cnpj && `CNPJ ${empresa.cnpj}`, empresa.telefone].filter(Boolean).join("  ·  "), 9, false, true);
-  texto(xTxt, y - 40, empresa.email || "", 9, false, true);
+  if (logo) { const h = 50, w = Math.min(150, (logo.w * h) / logo.h); op(`q ${w.toFixed(1)} 0 0 ${h} ${M} ${(y - h).toFixed(1)} cm /Im0 Do Q`); xTxt = M + w + 12; }
+  texto(xTxt, y - 12, empresa.nome || "", 12, true);
+  [[empresa.cnpj && `CNPJ ${empresa.cnpj}`, empresa.telefone], [empresa.endereco, empresa.cidade], [empresa.email]]
+    .map((l) => l.filter(Boolean).join("  ·  ")).filter(Boolean)
+    .forEach((l, i) => texto(xTxt, y - 24 - i * 11, quebrar(l, 8.5, PW - M - xTxt)[0], 8.5, false, true));
   y -= 56;
   op(`0 G 1 w ${M} ${y} m ${PW - M} ${y} l S`);
   y -= 24;

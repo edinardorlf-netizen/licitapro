@@ -157,13 +157,22 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
   /* ---- Ficha cadastral (PDF): baixar, imprimir, WhatsApp ---- */
   const [comDocs, setComDocs] = useState(true);
   const [prontos, setProntos] = useState(null); // arquivos prontos quando o celular pede um 2º toque para compartilhar
+  const [empresa, setEmpresa] = useState(null); // quem emite a ficha: dados da proposta (Mirafarma) + logo da conta
+  useEffect(() => {
+    (async () => {
+      let d = {};
+      try { const r = await sb.from("empresa_proposta").select("dados").limit(1); d = (r.data && r.data[0] && r.data[0].dados) || {}; } catch { /* sem permissão */ }
+      if (!d.razao) try { const r = await sb.from("empresas").select("nome,cnpj").eq("ativa", true).limit(1); if (r.data && r.data[0]) d = { razao: r.data[0].nome, cnpj: r.data[0].cnpj }; } catch { /* idem */ }
+      setEmpresa({ nome: d.razao || (ctx.conta && ctx.conta.nome) || "", cnpj: d.cnpj || "", endereco: d.endereco || "", cidade: d.cidade || "", email: d.email || "", logo: (ctx.conta && ctx.conta.logo) || null });
+    })();
+  }, []);
   const nomeFicha = () => `Ficha cadastral - ${slug(f.fantasia || f.nome).replace(/_/g, " ")}.pdf`;
   const gerarFicha = async () => {
     const cid = pode ? await gravar(false) : id; // grava o que foi digitado antes de montar a ficha
     if (!cid) return null;
     const lista = docsLista.map((d) => ({ ...d, entregue: docs.find((x) => x.tipo === d.nome) || null }))
       .concat(extras.map((x) => ({ nome: x.tipo, obrigatorio: false, entregue: x })));
-    return fichaPdf({ cli: f, empresa: cfg.cabecalho || {}, docs: lista, por: (cliente && cliente.cadastrado_por) || quem(ctx.email), codigo });
+    return fichaPdf({ cli: f, empresa: empresa || { nome: (ctx.conta && ctx.conta.nome) || "", logo: ctx.conta && ctx.conta.logo }, docs: lista, por: (cliente && cliente.cadastrado_por) || quem(ctx.email), codigo });
   };
   const baixarBlob = (blob, nome) => { const u = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = u; a.download = nome; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); };
   const baixarFicha = async () => { setBusy(true); try { const b = await gerarFicha(); if (b) baixarBlob(b, nomeFicha()); } catch (e) { ctx.notify(errMsg(e)); } setBusy(false); };
