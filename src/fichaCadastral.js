@@ -54,13 +54,26 @@ async function logoJpeg(dataUrl) {
   if (!dataUrl) return null;
   try {
     const img = await new Promise((ok, erro) => { const i = new Image(); i.onload = () => ok(i); i.onerror = erro; i.src = dataUrl; });
-    const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
-    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0);
-    const b = await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.9));
+    const t = document.createElement("canvas"); t.width = img.width; t.height = img.height;
+    const tg = t.getContext("2d"); tg.fillStyle = "#fff"; tg.fillRect(0, 0, t.width, t.height); tg.drawImage(img, 0, 0);
+    // corta a borda vazia (branca ou transparente) para o logo aparecer grande
+    const px = tg.getImageData(0, 0, t.width, t.height).data;
+    let x0 = t.width, y0 = t.height, x1 = -1, y1 = -1;
+    for (let yy = 0; yy < t.height; yy++) for (let xx = 0; xx < t.width; xx++) {
+      const i = (yy * t.width + xx) * 4;
+      if (px[i] < 235 || px[i + 1] < 235 || px[i + 2] < 235) { if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (yy < y0) y0 = yy; if (yy > y1) y1 = yy; }
+    }
+    if (x1 < 0) { x0 = 0; y0 = 0; x1 = t.width - 1; y1 = t.height - 1; }
+    const mg = Math.round(Math.max(x1 - x0, y1 - y0) * 0.02);
+    x0 = Math.max(0, x0 - mg); y0 = Math.max(0, y0 - mg); x1 = Math.min(t.width - 1, x1 + mg); y1 = Math.min(t.height - 1, y1 + mg);
+    const c = document.createElement("canvas"); c.width = x1 - x0 + 1; c.height = y1 - y0 + 1;
+    c.getContext("2d").drawImage(t, x0, y0, c.width, c.height, 0, 0, c.width, c.height);
+    const b = await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.92));
     return { w: c.width, h: c.height, bytes: new Uint8Array(await b.arrayBuffer()) };
   } catch { return null; }
 }
 
+const semAcento = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const fmtDataBR = (iso) => { if (!iso) return ""; const [a, m, d] = String(iso).slice(0, 10).split("-"); return `${d}/${m}/${a}`; };
 
 /**
@@ -80,9 +93,12 @@ export async function fichaPdf({ cli, empresa = {}, docs = [], por, codigo }) {
   // cabeçalho
   const logo = await logoJpeg(empresa.logo);
   let xTxt = M;
-  if (logo) { const h = 50, w = Math.min(150, (logo.w * h) / logo.h); op(`q ${w.toFixed(1)} 0 0 ${h} ${M} ${(y - h).toFixed(1)} cm /Im0 Do Q`); xTxt = M + w + 12; }
+  if (logo) { // cabe numa caixa de 170 × 54, sem esticar, centralizado na altura do cabeçalho
+    const esc = Math.min(170 / logo.w, 54 / logo.h), w = logo.w * esc, h = logo.h * esc;
+    op(`q ${w.toFixed(1)} 0 0 ${h.toFixed(1)} ${M} ${(y - 27 - h / 2).toFixed(1)} cm /Im0 Do Q`); xTxt = M + w + 14;
+  }
   texto(xTxt, y - 12, empresa.nome || "", 12, true);
-  [[empresa.cnpj && `CNPJ ${empresa.cnpj}`, empresa.telefone], [empresa.endereco, empresa.cidade], [empresa.email]]
+  [[empresa.cnpj && `CNPJ ${empresa.cnpj}`, empresa.telefone], [empresa.endereco, empresa.cidade && !semAcento(empresa.endereco).includes(semAcento(empresa.cidade)) ? empresa.cidade : ""], [empresa.email]]
     .map((l) => l.filter(Boolean).join("  ·  ")).filter(Boolean)
     .forEach((l, i) => texto(xTxt, y - 24 - i * 11, quebrar(l, 8.5, PW - M - xTxt)[0], 8.5, false, true));
   y -= 56;
