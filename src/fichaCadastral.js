@@ -78,7 +78,7 @@ const fmtDataBR = (iso) => { if (!iso) return ""; const [a, m, d] = String(iso).
 
 /**
  * Monta a ficha. cli = dados do cliente (campos do cadastro); empresa = {nome, cnpj, telefone, endereco, cidade, email, logo} (logo da conta);
- * docs = [{ nome, obrigatorio, entregue: { enviado_em, validade } | null }]; por = quem cadastrou.
+ * docs = [{ nome, obrigatorio, entregue: { enviado_em, validade } | null, dispensado: { motivo, por, em } | null }]; por = quem cadastrou.
  */
 export async function fichaPdf({ cli, empresa = {}, docs = [], por, codigo }) {
   const paginas = [[]];
@@ -142,7 +142,9 @@ export async function fichaPdf({ cli, empresa = {}, docs = [], por, codigo }) {
   if (docs.length) {
     secao("DOCUMENTOS");
     for (const d of docs) {
-      const st = d.entregue ? `Entregue em ${fmtDataBR(d.entregue.enviado_em)}${d.entregue.validade ? ` · validade ${fmtDataBR(d.entregue.validade)}` : ""}` : d.obrigatorio ? "PENDENTE" : "não entregue";
+      const st = d.entregue ? `Entregue em ${fmtDataBR(d.entregue.enviado_em)}${d.entregue.validade ? ` · validade ${fmtDataBR(d.entregue.validade)}` : ""}`
+        : d.dispensado ? `${String(d.dispensado.motivo || "Dispensado").toUpperCase()}${d.dispensado.em ? ` em ${fmtDataBR(d.dispensado.em)}` : ""}${d.dispensado.por ? ` (${d.dispensado.por})` : ""}`
+        : d.obrigatorio ? "PENDENTE" : "não entregue";
       const ls = quebrar(d.nome + (d.obrigatorio ? " *" : ""), 9.5, LARG * 0.6 - 10);
       const h = 5 + ls.length * 12;
       cabe(h);

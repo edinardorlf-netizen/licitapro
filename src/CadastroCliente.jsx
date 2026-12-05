@@ -28,7 +28,8 @@ export function pendencias(c, tiposDocs, docsLista) {
     if (k === "inscricao_estadual" && soDig(c.cnpj_cpf).length === 11) return false; // pessoa física não tem IE
     return vazio(k);
   }).map(([, n]) => n);
-  const docs = (docsLista || []).filter((d) => d.obrigatorio && !(tiposDocs || []).includes(d.nome)).map((d) => d.nome);
+  const disp = (c || {}).docs_dispensados || {};
+  const docs = (docsLista || []).filter((d) => d.obrigatorio && !(tiposDocs || []).includes(d.nome) && !disp[d.nome]).map((d) => d.nome);
   return { dados, docs, total: dados.length + docs.length };
 }
 export const resumoPendencias = (p) => "faltam " + [p.dados.length ? `${p.dados.length} dado(s)` : "", p.docs.length ? `${p.docs.length} documento(s)` : ""].filter(Boolean).join(" e ");
@@ -73,6 +74,7 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
   const [id, setId] = useState(cliente ? cliente.id : null);
   const [codigo, setCodigo] = useState(cliente ? cliente.codigo : null);
   const conta = useRef(cliente ? cliente.conta_id : null);
+  const [dispensados, setDispensados] = useState((cliente && cliente.docs_dispensados) || {});
   const [docs, setDocs] = useState([]);
   const [carregado, setCarregado] = useState(false);
   const [info, setInfo] = useState("");
@@ -89,8 +91,8 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
   useEffect(() => { carregarDocs(id); }, []);
 
   const dup = soDig(f.cnpj_cpf).length >= 11 && (clientes || []).find((c) => c.id !== id && soDig(c.cnpj_cpf) === soDig(f.cnpj_cpf));
-  const faltam = docsLista.filter((d) => d.obrigatorio && !docs.some((x) => x.tipo === d.nome));
-  const pend = pendencias(f, docs.map((x) => x.tipo), docsLista);
+  const faltam = docsLista.filter((d) => d.obrigatorio && !docs.some((x) => x.tipo === d.nome) && !dispensados[d.nome]);
+  const pend = pendencias({ ...f, docs_dispensados: dispensados }, docs.map((x) => x.tipo), docsLista);
   const [procura, setProcura] = useState("");
   const achados = !id && procura.trim().length >= 2 ? (clientes || []).filter((c) => {
     const q = procura.trim().toUpperCase(), qd = soDig(procura);
@@ -107,7 +109,7 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
     try {
       const r = await receitaPorCnpj(d);
       setF((x) => ({ ...x, ...Object.fromEntries(Object.entries(r.dados).filter(([k, v]) => v && (["cnpj_cpf", "nome", "fantasia", "endereco", "bairro", "cidade", "uf", "cep"].includes(k) || !x[k]))) }));
-      setInfo((r.ativa ? "✓ " : "⚠ ") + r.info);
+      setInfo((r.ativa ? "✓ " : "⚠ ") + r.info + (r.dados.endereco ? "" : " · A Receita não tem a rua/número deste CNPJ (só bairro, cidade e CEP): preencha o endereço à mão."));
       await buscarIE(r.dados.cnpj_cpf, r.dados.uf || f.uf);
     } catch (e) { setInfo("⚠ " + errMsg(e)); }
     setBusy(false); setBuscando(false);
@@ -120,6 +122,7 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
   }, [f.cnpj_cpf]);
   /** Inscrição estadual pela SEFAZ (CCC, função licita-ie com o certificado A1 da empresa) */
   const [infoIE, setInfoIE] = useState("");
+  const [naoContrib, setNaoContrib] = useState(false);
   const buscarIE = async (cnpj, uf) => {
     setInfoIE("Consultando a inscrição estadual na SEFAZ…");
     try {
@@ -130,7 +133,7 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
         set("inscricao_estadual", esc.ie);
         const outras = r.inscricoes.filter((x) => x !== esc).map((x) => `${x.ie} (${x.situacao})`);
         setInfoIE(`${esc.situacao === "habilitado" ? "✓" : "⚠"} IE ${esc.ie} pela SEFAZ-${r.uf}: ${esc.situacao}${esc.regime ? ` · ${esc.regime}` : ""}${outras.length ? ` · outras: ${outras.join(", ")}` : ""}`);
-      } else if (r.nao_contribuinte) setInfoIE(`SEFAZ-${r.uf}: não é contribuinte do ICMS (sem inscrição estadual; use "ISENTO" se o outro sistema pedir).`);
+      } else if (r.nao_contribuinte) { setNaoContrib(true); setInfoIE(`SEFAZ-${r.uf}: este CNPJ não é contribuinte do ICMS, então não tem inscrição estadual (comum em clínica, consultório e serviço). Toque em "Isento" ao lado da inscrição estadual para registrar.`); }
       else setInfoIE(`IE: ${r.mensagem || "a SEFAZ não respondeu"}${r.motivo ? "" : " · preencha à mão"}`);
     } catch (e) { setInfoIE(`⚠ IE pela SEFAZ: ${errMsg(e)} · preencha à mão`); }
   };
@@ -139,7 +142,7 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
   const gravar = async (aviso = true) => {
     if (!String(f.nome).trim()) { ctx.notify("Informe a razão social / nome do cliente."); return null; }
     if (dup) { ctx.notify(`Esse CNPJ/CPF já está cadastrado: ${dup.codigo} · ${dup.nome}.`); return null; }
-    const dados = Object.fromEntries(Object.keys(VAZIO).map((k) => [k, String(f[k] || "").trim() || null]));
+    const dados = { ...Object.fromEntries(Object.keys(VAZIO).map((k) => [k, String(f[k] || "").trim() || null])), docs_dispensados: dispensados };
     if (dados.cnpj_cpf && soDig(dados.cnpj_cpf).length === 14) dados.cnpj_cpf = fmtCnpj(dados.cnpj_cpf);
     for (const k of ["telefone", "whatsapp"]) { const t = normalizarTelefone(dados[k]); if (t) dados[k] = t.tel; }
     const status = pend.total ? "em_andamento" : "completo";
@@ -178,7 +181,21 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
     if (!id || !carregado || !pode) return;
     const st = pend.total ? "em_andamento" : "completo";
     sb.from("clientes").update({ cadastro_status: st }).eq("id", id).neq("cadastro_status", st).then(() => {});
-  }, [docs.length, carregado]);
+  }, [docs.length, carregado, dispensados]);
+
+  /** Marca (ou desfaz) um documento como isento/dispensado; grava na hora (cria o cliente se ainda não foi salvo) */
+  const dispensar = async (nome, motivo) => {
+    const novo = { ...dispensados };
+    if (motivo) novo[nome] = { motivo, por: quem(ctx.email), em: new Date().toISOString() }; else delete novo[nome];
+    setBusy(true);
+    try {
+      if (!id) { setDispensados(novo); setBusy(false); return ctx.notify("Marcado. Toque em Salvar cadastro para gravar."); }
+      const { error } = await sb.from("clientes").update({ docs_dispensados: novo }).eq("id", id);
+      if (error) return ctx.notify(errMsg(error));
+      setDispensados(novo);
+      ctx.notify(motivo ? `${nome}: ${motivo.toLowerCase()} ✓` : `${nome}: voltou a ser pedido`);
+    } finally { setBusy(false); }
+  };
 
   const anexar = async (d, file) => {
     if (!file) return;
@@ -218,7 +235,7 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
   const gerarFicha = async () => {
     const cid = pode ? await gravar(false) : id; // grava o que foi digitado antes de montar a ficha
     if (!cid) return null;
-    const lista = docsLista.map((d) => ({ ...d, entregue: docs.find((x) => x.tipo === d.nome) || null }))
+    const lista = docsLista.map((d) => ({ ...d, entregue: docs.find((x) => x.tipo === d.nome) || null, dispensado: dispensados[d.nome] || null }))
       .concat(extras.map((x) => ({ nome: x.tipo, obrigatorio: false, entregue: x })));
     return fichaPdf({ cli: f, empresa: empresa || { nome: (ctx.conta && ctx.conta.nome) || "", logo: ctx.conta && ctx.conta.logo }, docs: lista, por: (cliente && cliente.cadastrado_por) || quem(ctx.email), codigo });
   };
@@ -307,7 +324,12 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
           {pend.docs.length > 0 && <div>• Documentos: {pend.docs.join(", ")} (lá embaixo, 📷 Escanear ou 📎 Arquivo)</div>}
         </div>}
         <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
-          {campo("nome", "Razão social / nome *", "2 1 260px")}{campo("fantasia", "Nome fantasia", "1 1 200px")}{campo("inscricao_estadual", "Inscrição estadual", "1 1 160px")}
+          {campo("nome", "Razão social / nome *", "2 1 260px")}{campo("fantasia", "Nome fantasia", "1 1 200px")}<div className="row-inline" style={{ gap: 6, flex: "1 1 220px", alignItems: "flex-end" }}>
+            {campo("inscricao_estadual", "Inscrição estadual", "1 1 140px")}
+            {pode && (/^isent/i.test(f.inscricao_estadual || "")
+              ? <button className="btn ghost sm" style={{ minHeight: 42 }} onClick={() => set("inscricao_estadual", "")}>Desfazer isento</button>
+              : <button className="btn sm" style={{ minHeight: 42, ...(naoContrib ? { background: "var(--amber)", borderColor: "var(--amber)", color: "#fff" } : {}) }} onClick={() => { set("inscricao_estadual", "ISENTO"); ctx.notify("Inscrição estadual: ISENTO (toque em Salvar para gravar)"); }}>Isento</button>)}
+          </div>
         </div>
         <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
           {campo("endereco", "Endereço (rua, nº, complemento)", "3 1 260px")}{campo("bairro", "Bairro", "1 1 140px")}
@@ -335,8 +357,13 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
           return (
             <div key={d.nome} className="stack" style={{ gap: 4, padding: "8px 0", borderBottom: "1px solid var(--line)" }}>
               <div className="row-inline" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                <span style={{ flex: "1 1 220px" }}>{tem.length ? "✅" : d.obrigatorio ? "⬜" : "▫️"} {d.nome}{d.obrigatorio ? <span style={{ color: "var(--red)" }}> *</span> : <span className="hint"> (se tiver)</span>}</span>
-                {pode && <>
+                <span style={{ flex: "1 1 220px" }}>{tem.length ? "✅" : dispensados[d.nome] ? "➖" : d.obrigatorio ? "⬜" : "▫️"} {d.nome}{d.obrigatorio ? <span style={{ color: "var(--red)" }}> *</span> : <span className="hint"> (se tiver)</span>}
+                  {dispensados[d.nome] && <span className="tag" style={{ marginLeft: 6, color: "var(--accent)" }}>{dispensados[d.nome].motivo}{dispensados[d.nome].por ? ` · ${dispensados[d.nome].por}` : ""}{dispensados[d.nome].em ? ` · ${fmtData(dispensados[d.nome].em)}` : ""}</span>}</span>
+                {pode && !tem.length && (dispensados[d.nome]
+                  ? <button className="btn ghost sm" onClick={() => dispensar(d.nome, null)} disabled={busy}>Desfazer</button>
+                  : <><button className="btn ghost sm" onClick={() => dispensar(d.nome, "Isento")} disabled={busy}>Isento</button>
+                    <button className="btn ghost sm" onClick={() => dispensar(d.nome, "Dispensado")} disabled={busy}>Dispensado</button></>)}
+                {pode && !dispensados[d.nome] && <>
                   <button className="btn sm" onClick={() => setEscaneando(d)} disabled={busy}>📷 Escanear</button>
                   <label className="btn ghost sm" style={{ cursor: "pointer" }}>📎 Arquivo<input type="file" accept="application/pdf,image/jpeg,image/png" hidden onChange={(e) => { anexar(d, e.target.files[0]); e.target.value = ""; }} /></label>
                 </>}

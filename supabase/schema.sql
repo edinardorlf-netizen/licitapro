@@ -3196,3 +3196,6 @@ drop policy if exists "clientes-docs apagar" on storage.objects;
 create policy "clientes-docs apagar" on storage.objects for delete to authenticated
   using (bucket_id = 'clientes-docs' and (storage.foldername(name))[1] = (select public.minha_conta())::text
          and (select public.pode_alterar('orcamentos')));
+
+-- clientes_docs_dispensados (05/12/2026)
+alter table clientes add column if not exists docs_dispensados jsonb not null default '{}'::jsonb;
