@@ -77,16 +77,26 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
   const dup = soDig(f.cnpj_cpf).length >= 11 && (clientes || []).find((c) => c.id !== id && soDig(c.cnpj_cpf) === soDig(f.cnpj_cpf));
   const faltam = docsLista.filter((d) => d.obrigatorio && !docs.some((x) => x.tipo === d.nome));
 
-  const buscar = async () => {
-    setBusy(true); setInfo("");
+  const [buscando, setBuscando] = useState(false);
+  const jaBuscado = useRef(cliente || prospect ? soDig((cliente || {}).cnpj_cpf || (prospect || {}).cnpj) : "");
+  const buscar = async (cnpj = f.cnpj_cpf) => {
+    const d = soDig(cnpj);
+    if (d.length !== 14) { setInfoIE(""); setInfo(d.length === 11 ? "⚠ CPF não tem consulta na Receita: preencha os dados à mão." : d.length > 14 ? "⚠ O CNPJ tem 14 números: confira o que foi digitado." : `⚠ Digite os 14 números do CNPJ (faltam ${14 - d.length}).`); return; }
+    jaBuscado.current = d;
+    setBusy(true); setBuscando(true); setInfo("🔎 Buscando na Receita…"); setInfoIE("");
     try {
-      const r = await receitaPorCnpj(f.cnpj_cpf);
+      const r = await receitaPorCnpj(d);
       setF((x) => ({ ...x, ...Object.fromEntries(Object.entries(r.dados).filter(([k, v]) => v && (["cnpj_cpf", "nome", "fantasia", "endereco", "bairro", "cidade", "uf", "cep"].includes(k) || !x[k]))) }));
       setInfo((r.ativa ? "✓ " : "⚠ ") + r.info);
       await buscarIE(r.dados.cnpj_cpf, r.dados.uf || f.uf);
     } catch (e) { setInfo("⚠ " + errMsg(e)); }
-    setBusy(false);
+    setBusy(false); setBuscando(false);
   };
+  // digitou ou colou os 14 números de um CNPJ novo: busca sozinho
+  useEffect(() => {
+    const d = soDig(f.cnpj_cpf);
+    if (pode && d.length === 14 && d !== jaBuscado.current && !buscando) buscar(d);
+  }, [f.cnpj_cpf]);
   /** Inscrição estadual pela SEFAZ (CCC, função licita-ie com o certificado A1 da empresa) */
   const [infoIE, setInfoIE] = useState("");
   const buscarIE = async (cnpj, uf) => {
@@ -253,9 +263,12 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
         </div>
         <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
           {campo("cnpj_cpf", "CNPJ ou CPF", "1 1 200px", { inputMode: "numeric" })}
-          {pode && <button className="btn ghost sm" onClick={buscar} disabled={busy || soDig(f.cnpj_cpf).length !== 14}>🔎 Puxar da Receita</button>}
-          {info && <span className="hint" style={{ flex: "1 1 100%" }}>{info}</span>}
-          {infoIE && <span className="hint" style={{ flex: "1 1 100%" }}>{infoIE}</span>}
+          {pode && <button className="btn" onClick={() => buscar()} disabled={buscando}
+            style={{ background: "var(--accent)", borderColor: "var(--accent)", color: "#fff", fontWeight: 700, minHeight: 42, padding: "0 16px", boxShadow: "0 2px 8px rgba(0,0,0,.15)" }}>
+            {buscando ? "⏳ Buscando…" : "🔎 Buscar na Receita"}</button>}
+          {pode && !info && !id && <span className="hint" style={{ flex: "1 1 100%" }}>Digite o CNPJ: os dados da Receita e a inscrição estadual (SEFAZ-MG) entram sozinhos.</span>}
+          {(info || infoIE) && <div style={{ flex: "1 1 100%", padding: "8px 10px", borderRadius: 8, fontSize: 13, background: /^⚠/.test(info) ? "#FEF3C7" : "#ECFDF5", border: `1px solid ${/^⚠/.test(info) ? "#F59E0B" : "#10B981"}` }}>
+            {info && <div>{info}</div>}{infoIE && <div>{infoIE}</div>}</div>}
           {dup && <span style={{ color: "var(--red)", flex: "1 1 100%" }}>Já cadastrado: {dup.codigo} · {dup.nome}</span>}
         </div>
         <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
