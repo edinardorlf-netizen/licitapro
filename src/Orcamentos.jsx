@@ -10,6 +10,8 @@ import { todas } from "./dados.js";
 import { carregarExcel } from "./cotacao.js";
 import { paginasPdf, lerPaginasPdf, lerExcel, lerCsv, planejar } from "./estoque.js";
 import Prospeccao from "./Prospeccao.jsx";
+import CadastroCliente from "./CadastroCliente.jsx";
+import { DOCS_PADRAO } from "./escaner.js";
 import { indiceProdutos, calcularLinha, parcelas, somaDias, dataBR, nOrc, arred2 } from "./orcamento.js";
 
 const CAMPOS_PROD = "id,codigo,codigo_planilha,nome,unidade,marca,categoria,saldo,saldo_em,custo_atual,custo_em,chaves,origem,importacao_id,importado_em";
@@ -35,6 +37,8 @@ export default function Orcamentos({ ctx }) {
   const [editando, setEditando] = useState(null); // orçamento sendo alterado
   const [via, setVia] = useState(null); // orçamento na Via do Cliente
   const [clienteNovo, setClienteNovo] = useState(""); // vindo da Prospecção
+  const [cadastro, setCadastro] = useState({ n: 0 }); // 📝 Cadastrar cliente: { cliente?, prospect? }
+  const abrirCadastro = (x = {}) => { setCadastro((c) => ({ ...x, n: c.n + 1 })); setSub("cadastro"); };
   const [erro, setErro] = useState("");
 
   const carregar = async (so) => {
@@ -69,7 +73,7 @@ export default function Orcamentos({ ctx }) {
   };
 
   const pronto = prods && clientes && orcs && cfg;
-  const SUBS = [["novo", editando ? `Alterar Nº ${nOrc(editando.o.numero)}` : "Novo orçamento"], ["consulta", "🔎 Consultar produto"], ["historico", "Histórico"], ["clientes", "Clientes"], ["prospeccao", "🎯 Prospecção"], ["painel", "Painel"], ["estoque", "Estoque"], ["ajustes", "Ajustes"]];
+  const SUBS = [["novo", editando ? `Alterar Nº ${nOrc(editando.o.numero)}` : "Novo orçamento"], ["consulta", "🔎 Consultar produto"], ["historico", "Histórico"], ["cadastro", "📝 Cadastrar cliente"], ["clientes", "Clientes"], ["prospeccao", "🎯 Prospecção"], ["painel", "Painel"], ["estoque", "Estoque"], ["ajustes", "Ajustes"]];
 
   if (via) return <ViaCliente via={via} cfg={cfg} cliente={(clientes || []).find((c) => c.id === via.o.cliente_id)} onFechar={() => setVia(null)} />;
 
@@ -77,8 +81,8 @@ export default function Orcamentos({ ctx }) {
     <div className="stack">
       <div className="top"><div><h1>Orçamentos</h1><p>Vendas para clientes particulares, com preço pelo custo e saldo do estoque</p></div></div>
       <div className="seg cats" role="tablist" style={{ alignSelf: "flex-start" }}>
-        {SUBS.filter(([k]) => pode || !["novo", "ajustes"].includes(k)).map(([k, nome]) => (
-          <button key={k} role="tab" aria-selected={sub === k} className={sub === k ? "on" : ""} onClick={() => setSub(k)}>{nome}</button>
+        {SUBS.filter(([k]) => pode || !["novo", "ajustes", "cadastro"].includes(k)).map(([k, nome]) => (
+          <button key={k} role="tab" aria-selected={sub === k} className={sub === k ? "on" : ""} onClick={() => (k === "cadastro" ? abrirCadastro() : setSub(k))}>{nome}</button>
         ))}
       </div>
       {erro && <div className="alerta-lance ruim" role="alert">{erro} <button className="btn ghost sm" onClick={() => carregar()}>Tentar de novo</button></div>}
@@ -91,8 +95,12 @@ export default function Orcamentos({ ctx }) {
           onCancelar={() => { setEditando(null); setSub("historico"); }} onVia={abrirVia} />
       )}
       {pronto && sub === "historico" && <Historico ctx={ctx} pode={pode} orcs={orcs} celular={celular} onMudou={() => carregar(["orcs"])} onVia={abrirVia} onAlterar={alterar} />}
-      {pronto && sub === "clientes" && <Clientes ctx={ctx} pode={pode} clientes={clientes} onMudou={() => carregar(["clientes"])} />}
-      {pronto && sub === "prospeccao" && <Prospeccao ctx={ctx} pode={pode} clientes={clientes} onClientes={() => carregar(["clientes"])} onOrcamento={(id) => { setEditando(null); setClienteNovo(id); setSub("novo"); }} />}
+      {pronto && sub === "cadastro" && <CadastroCliente key={cadastro.n} ctx={ctx} pode={pode} cfg={cfg} cliente={cadastro.cliente} prospect={cadastro.prospect} clientes={clientes}
+        onSalvo={() => carregar(["clientes"])} onFechar={cadastro.cliente || cadastro.prospect ? () => setSub(cadastro.prospect ? "prospeccao" : "clientes") : null}
+        onOrcamento={(id) => { setEditando(null); setClienteNovo(id); setSub("novo"); }} />}
+      {pronto && sub === "clientes" && <Clientes pode={pode} clientes={clientes} onAbrir={(c) => abrirCadastro(c ? { cliente: c } : {})} />}
+      {pronto && sub === "prospeccao" && <Prospeccao ctx={ctx} pode={pode} clientes={clientes} onClientes={() => carregar(["clientes"])} onOrcamento={(id) => { setEditando(null); setClienteNovo(id); setSub("novo"); }}
+        onCadastrar={(p) => { const c = p.cliente_id && (clientes || []).find((x) => x.id === p.cliente_id); abrirCadastro(c ? { cliente: c } : { prospect: p }); }} />}
       {pronto && sub === "painel" && <Painel orcs={orcs} cfg={cfg} />}
       {pronto && sub === "estoque" && <Estoque ctx={ctx} pode={pode} prods={prods} cfg={cfg} ult={ultImp} celular={celular} onMudou={() => carregar(["prods"])} />}
       {pronto && sub === "ajustes" && pode && <AjustesOrc ctx={ctx} cfg={cfg} onMudou={() => carregar(["cfg"])} />}
@@ -498,41 +506,22 @@ function Historico({ ctx, pode, orcs, celular, onMudou, onVia, onAlterar }) {
 }
 
 /* ---------------- Clientes ---------------- */
-function Clientes({ ctx, pode, clientes, onMudou }) {
-  const vazio = { nome: "", cnpj_cpf: "", endereco: "", telefone: "", email: "", obs: "" };
-  const [f, setF] = useState(null);
+function Clientes({ pode, clientes, onAbrir }) {
   const [q, setQ] = useState("");
-  const [busy, setBusy] = useState(false);
-  const salvar = async () => {
-    if (!f.nome.trim()) return ctx.notify("Informe o nome do cliente.");
-    setBusy(true);
-    const dados = Object.fromEntries(Object.entries(vazio).map(([k]) => [k, String(f[k] || "").trim() || null]));
-    const { error } = f.id ? await sb.from("clientes").update(dados).eq("id", f.id) : await sb.from("clientes").insert(dados);
-    setBusy(false);
-    if (error) return ctx.notify(errMsg(error));
-    ctx.notify(f.id ? "Cliente atualizado" : "Cliente cadastrado"); setF(null); onMudou();
-  };
-  const lista = clientes.filter((c) => !q || `${c.codigo} ${c.nome} ${c.cnpj_cpf || ""}`.toUpperCase().includes(q.toUpperCase()));
+  const lista = clientes.filter((c) => !q || `${c.codigo} ${c.nome} ${c.fantasia || ""} ${c.cnpj_cpf || ""} ${c.cidade || ""}`.toUpperCase().includes(q.toUpperCase()));
   return (
     <div className="card stack" style={{ gap: 10 }}>
       <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
-        <input className="input" style={{ flex: "1 1 200px" }} placeholder="Procurar cliente" value={q} onChange={(e) => setQ(e.target.value)} />
-        {pode && <button className="btn sm" onClick={() => setF({ ...vazio })}>+ Novo cliente</button>}
+        <input className="input" style={{ flex: "1 1 200px" }} placeholder="Procurar cliente (nome, CNPJ, cidade)" value={q} onChange={(e) => setQ(e.target.value)} />
+        {pode && <button className="btn sm" onClick={() => onAbrir(null)}>📝 Cadastrar cliente</button>}
       </div>
-      {f && (
-        <div className="stack" style={{ gap: 8, padding: 12, border: "1px solid var(--line-2)", borderRadius: 10 }}>
-          <b>{f.id ? `Cliente ${f.codigo}` : "Novo cliente"}</b>
-          {[["nome", "Nome / razão social *"], ["cnpj_cpf", "CNPJ/CPF"], ["endereco", "Endereço"], ["telefone", "Telefone"], ["email", "E-mail"], ["obs", "Observações"]].map(([k, r]) => (
-            <label key={k} className="stack" style={{ gap: 4 }}><span className="hint">{r}</span><input className="input" value={f[k] || ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>
-          ))}
-          <div className="row-inline" style={{ gap: 8 }}><button className="btn sm" onClick={salvar} disabled={busy}>Salvar</button><button className="btn ghost sm" onClick={() => setF(null)}>Cancelar</button></div>
-        </div>
-      )}
       {lista.map((c) => (
         <div key={c.id} className="row-inline" style={{ gap: 10, flexWrap: "wrap", padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>
           <span className="hint" style={{ width: 34 }}>{c.codigo}</span>
-          <div style={{ flex: "1 1 240px", minWidth: 0 }}><b>{c.nome}</b><div className="hint">{[c.cnpj_cpf, c.endereco, c.telefone, c.email].filter(Boolean).join(" · ") || "—"}</div></div>
-          {pode && <button className="btn ghost sm" onClick={() => setF({ ...c })}>Editar</button>}
+          <div style={{ flex: "1 1 240px", minWidth: 0 }}><b>{c.fantasia || c.nome}</b>{c.fantasia && <span className="hint"> · {c.nome}</span>}
+            <div className="hint">{[c.cnpj_cpf, [c.endereco, c.bairro].filter(Boolean).join(" - "), [c.cidade, c.uf].filter(Boolean).join("/"), c.telefone, c.email].filter(Boolean).join(" · ") || "—"}</div></div>
+          {c.cadastro_status === "em_andamento" && <span className="tag" style={{ color: "var(--amber)" }}>faltam documentos</span>}
+          <button className="btn ghost sm" onClick={() => onAbrir(c)}>{pode ? "Abrir / editar" : "Ver"}</button>
         </div>
       ))}
     </div>
@@ -764,6 +753,7 @@ function AjustesOrc({ ctx, cfg, onMudou }) {
     validade: String(cfg.validade || 7), dias_estoque: String(cfg.dias_estoque || 3),
     vendedores: (cfg.vendedores || []).map((v) => ({ nome: v.nome, comissao: v.comissao == null ? "" : String(Math.round(v.comissao * 10000) / 100).replace(".", ",") })),
     condicoes: (cfg.condicoes || []).join("\n"),
+    docs: (cfg.docs_cadastro && cfg.docs_cadastro.length ? cfg.docs_cadastro : DOCS_PADRAO).join("\n"),
     cab: { nome: "", cnpj: "", telefone: "", email: "", logo: "", ...(cfg.cabecalho || {}) },
   }));
   const [busy, setBusy] = useState(false);
@@ -774,7 +764,8 @@ function AjustesOrc({ ctx, cfg, onMudou }) {
     const vend = f.vendedores.filter((v) => v.nome.trim()).map((v) => ({ nome: v.nome.trim(), comissao: v.comissao === "" ? null : nb(v.comissao) / 100 }));
     if (vend.some((v) => v.comissao != null && !(v.comissao >= 0 && v.comissao < 1))) return ctx.notify("Comissão inválida.");
     const dados = { ...cfg, markup: Math.round(mk * 100) / 10000, validade: Number(f.validade) || 7, dias_estoque: Number(f.dias_estoque) || 3, vendedores: vend,
-      condicoes: f.condicoes.split("\n").map((x) => x.trim()).filter(Boolean), cabecalho: f.cab };
+      condicoes: f.condicoes.split("\n").map((x) => x.trim()).filter(Boolean), cabecalho: f.cab,
+      docs_cadastro: f.docs.split("\n").map((x) => x.trim()).filter(Boolean) };
     setBusy(true);
     const { data: u } = await sb.auth.getUser();
     const { error } = await sb.from("orcamentos_config").upsert({ dados, alterado_em: new Date().toISOString(), alterado_por: u && u.user ? u.user.email : null });
@@ -823,6 +814,11 @@ function AjustesOrc({ ctx, cfg, onMudou }) {
         <b>Condições de pagamento</b>
         <span className="hint">Uma por linha. Com números (ex.: 30/60/90 DIAS) a Via do Cliente mostra as parcelas e as datas.</span>
         <textarea className="input" rows={8} value={f.condicoes} onChange={(e) => setF({ ...f, condicoes: e.target.value })} />
+      </div>
+      <div className="card stack" style={{ gap: 8 }}>
+        <b>Documentos pedidos no cadastro de cliente</b>
+        <span className="hint">Um por linha. Comece com * os obrigatórios (sem eles o cliente fica com "faltam documentos"). Escreva [validade] para pedir a data de validade.</span>
+        <textarea className="input" rows={10} value={f.docs} onChange={(e) => setF({ ...f, docs: e.target.value })} />
       </div>
       <div className="card stack" style={{ gap: 8 }}>
         <b>Cabeçalho da Via do Cliente</b>

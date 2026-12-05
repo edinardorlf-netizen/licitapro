@@ -1,0 +1,310 @@
+// =====================================================================
+// LicitaPro · Orçamentos → 📝 Cadastrar cliente (05/12/2026, pedido do dono)
+// Cadastro feito na visita, pelo celular: dados (CNPJ puxa a Receita), contato e os documentos
+// exigidos para o cadastro, escaneados pela câmera (escaner.js → PDF) ou enviados como arquivo.
+// Arquivos no Storage "clientes-docs" (<conta>/<cliente>/<arquivo>), lista em cliente_documentos.
+// Lista de documentos editável em Orçamentos → Ajustes (orcamentos_config.dados.docs_cadastro).
+// =====================================================================
+import React, { useState, useEffect, useRef } from "react";
+import { sb, errMsg, fmtData } from "./util.js";
+import { novaPagina, renderizar, montarPdf, lerDocs } from "./escaner.js";
+import { soDig, fmtCnpj, normalizarTelefone } from "./prospeccao.js";
+
+const BUCKET = "clientes-docs";
+const quem = (email) => String(email || "").split("@")[0].split(".")[0] || null;
+const UFS = "AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO".split(" ");
+const VAZIO = { nome: "", fantasia: "", cnpj_cpf: "", inscricao_estadual: "", endereco: "", bairro: "", cidade: "", uf: "MG", cep: "", telefone: "", whatsapp: "", email: "", contato_nome: "", contato_cargo: "", segmento: "", obs: "" };
+const slug = (s) => String(s || "doc").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40);
+
+const titulo = (s) => String(s || "").toLowerCase().split(" ").map((w) => (/^(de|da|do|das|dos|e)$/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(" ");
+
+/** Dados públicos do CNPJ (Receita, minhareceita.org) para preencher o cadastro */
+async function receitaPorCnpj(cnpj) {
+  const d = soDig(cnpj);
+  if (d.length !== 14) throw new Error("CNPJ precisa ter 14 números.");
+  const r = await fetch(`https://minhareceita.org/${d}`);
+  if (r.status === 404) throw new Error("CNPJ não encontrado na Receita.");
+  if (!r.ok) throw new Error("A Receita não respondeu agora. Preencha à mão ou tente de novo.");
+  const j = await r.json();
+  const tel = normalizarTelefone(j.ddd_telefone_1) || normalizarTelefone(j.ddd_telefone_2);
+  return {
+    dados: {
+      cnpj_cpf: fmtCnpj(d), nome: j.razao_social || "", fantasia: j.nome_fantasia || "",
+      endereco: [[j.descricao_tipo_de_logradouro, j.logradouro].filter(Boolean).join(" "), j.numero, j.complemento].filter(Boolean).join(", "),
+      bairro: j.bairro || "", cidade: titulo(j.municipio),
+      uf: j.uf || "", cep: j.cep ? String(j.cep).replace(/^(\d{5})(\d{3})$/, "$1-$2") : "",
+      telefone: tel ? tel.tel : "", whatsapp: tel && tel.celular ? tel.tel : "", email: (j.email || "").toLowerCase(),
+    },
+    info: [j.descricao_situacao_cadastral && `Situação: ${j.descricao_situacao_cadastral}`, j.cnae_fiscal_descricao && `Atividade: ${j.cnae_fiscal_descricao}`].filter(Boolean).join(" · "),
+    ativa: String(j.descricao_situacao_cadastral || "").toUpperCase() === "ATIVA",
+  };
+}
+
+export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, clientes, onSalvo, onFechar, onOrcamento }) {
+  const docsLista = lerDocs(cfg.docs_cadastro);
+  const ini = () => {
+    if (cliente) return { ...VAZIO, ...Object.fromEntries(Object.keys(VAZIO).map((k) => [k, cliente[k] || (k === "uf" ? "MG" : "")])) };
+    if (prospect) {
+      const tels = [...(prospect.telefones_manuais || []), ...(prospect.telefones_cnes || []), ...(prospect.telefones_receita || [])];
+      const cel = tels.map((t) => normalizarTelefone(t)).find((t) => t && t.celular);
+      return { ...VAZIO, nome: prospect.razao_social || "", fantasia: prospect.nome_fantasia || "", cnpj_cpf: prospect.cnpj ? fmtCnpj(prospect.cnpj) : "",
+        endereco: [prospect.logradouro, prospect.numero, prospect.complemento].filter(Boolean).join(", "), bairro: prospect.bairro || "", cidade: prospect.cidade || "", uf: prospect.uf || "MG",
+        cep: prospect.cep || "", telefone: tels[0] || "", whatsapp: cel ? cel.tel : "", email: prospect.email_manual || prospect.email_cnes || prospect.email_receita || "",
+        contato_nome: prospect.contato_nome || "", contato_cargo: prospect.contato_cargo || "", segmento: prospect.segmento || "", obs: prospect.obs || "" };
+    }
+    return { ...VAZIO };
+  };
+  const [f, setF] = useState(ini);
+  const [id, setId] = useState(cliente ? cliente.id : null);
+  const [codigo, setCodigo] = useState(cliente ? cliente.codigo : null);
+  const conta = useRef(cliente ? cliente.conta_id : null);
+  const [docs, setDocs] = useState([]);
+  const [carregado, setCarregado] = useState(false);
+  const [info, setInfo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [escaneando, setEscaneando] = useState(null); // { tipo, validade }
+  const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
+
+  const carregarDocs = async (cid) => {
+    if (!cid) return;
+    const { data, error } = await sb.from("cliente_documentos").select("*").eq("cliente_id", cid).order("enviado_em", { ascending: false });
+    if (error) return ctx.notify(errMsg(error));
+    setDocs(data || []); setCarregado(true);
+  };
+  useEffect(() => { carregarDocs(id); }, []);
+
+  const dup = soDig(f.cnpj_cpf).length >= 11 && (clientes || []).find((c) => c.id !== id && soDig(c.cnpj_cpf) === soDig(f.cnpj_cpf));
+  const faltam = docsLista.filter((d) => d.obrigatorio && !docs.some((x) => x.tipo === d.nome));
+
+  const buscar = async () => {
+    setBusy(true); setInfo("");
+    try {
+      const r = await receitaPorCnpj(f.cnpj_cpf);
+      setF((x) => ({ ...x, ...Object.fromEntries(Object.entries(r.dados).filter(([k, v]) => v && (["cnpj_cpf", "nome", "fantasia", "endereco", "bairro", "cidade", "uf", "cep"].includes(k) || !x[k]))) }));
+      setInfo((r.ativa ? "✓ " : "⚠ ") + r.info);
+    } catch (e) { setInfo("⚠ " + errMsg(e)); }
+    setBusy(false);
+  };
+
+  /** Grava o cliente (cria se for novo). Devolve o id. */
+  const gravar = async (aviso = true) => {
+    if (!String(f.nome).trim()) { ctx.notify("Informe a razão social / nome do cliente."); return null; }
+    if (dup) { ctx.notify(`Esse CNPJ/CPF já está cadastrado: ${dup.codigo} · ${dup.nome}.`); return null; }
+    const dados = Object.fromEntries(Object.keys(VAZIO).map((k) => [k, String(f[k] || "").trim() || null]));
+    if (dados.cnpj_cpf && soDig(dados.cnpj_cpf).length === 14) dados.cnpj_cpf = fmtCnpj(dados.cnpj_cpf);
+    for (const k of ["telefone", "whatsapp"]) { const t = normalizarTelefone(dados[k]); if (t) dados[k] = t.tel; }
+    const status = faltam.length ? "em_andamento" : "completo";
+    const r = id
+      ? await sb.from("clientes").update({ ...dados, cadastro_status: status, alterado_em: new Date().toISOString() }).eq("id", id).select().single()
+      : await sb.from("clientes").insert({ ...dados, cadastro_status: status, cadastrado_por: quem(ctx.email), prospect_id: prospect ? prospect.id : null }).select().single();
+    if (r.error) { ctx.notify(errMsg(r.error)); return null; }
+    if (!id && prospect) {
+      await sb.from("prospects").update({ cliente_id: r.data.id, status: "cadastrado", historico: [...(prospect.historico || []), { em: new Date().toISOString(), tipo: "📝 Cadastro", resumo: `Cadastrado em Clientes (código ${r.data.codigo})`, por: quem(ctx.email) }] }).eq("id", prospect.id);
+    }
+    setId(r.data.id); setCodigo(r.data.codigo); conta.current = r.data.conta_id;
+    if (aviso) ctx.notify(id ? "Cadastro atualizado" : `Cliente cadastrado (código ${r.data.codigo})`);
+    onSalvo && onSalvo(r.data);
+    return r.data.id;
+  };
+  const salvar = async () => { setBusy(true); await gravar(); setBusy(false); };
+
+  const enviar = async (tipo, blob, extra) => {
+    const cid = id || (await gravar(false));
+    if (!cid) return false;
+    if (!conta.current) conta.current = ((await sb.from("clientes").select("conta_id").eq("id", cid).single()).data || {}).conta_id;
+    if (!conta.current) { ctx.notify("Não consegui identificar a empresa. Entre de novo."); return false; }
+    const ext = blob.type === "application/pdf" ? "pdf" : blob.type === "image/png" ? "png" : "jpg";
+    const nome = `${slug(tipo)}_${new Date().toISOString().slice(0, 10)}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
+    const caminho = `${conta.current}/${cid}/${nome}`;
+    const up = await sb.storage.from(BUCKET).upload(caminho, blob, { contentType: blob.type, upsert: false });
+    if (up.error) { ctx.notify("Não enviou o arquivo: " + errMsg(up.error)); return false; }
+    const { error } = await sb.from("cliente_documentos").insert({ cliente_id: cid, tipo, caminho, nome_arquivo: nome, paginas: extra.paginas || null, bytes: blob.size, validade: extra.validade || null, enviado_por: quem(ctx.email) });
+    if (error) { await sb.storage.from(BUCKET).remove([caminho]); ctx.notify(errMsg(error)); return false; }
+    await carregarDocs(cid);
+    ctx.notify(`${tipo}: enviado ✓`);
+    return true;
+  };
+  // depois de enviar um documento, atualiza o status do cadastro (completo quando não falta obrigatório)
+  useEffect(() => {
+    if (!id || !carregado || !pode) return;
+    const st = faltam.length ? "em_andamento" : "completo";
+    sb.from("clientes").update({ cadastro_status: st }).eq("id", id).neq("cadastro_status", st).then(() => {});
+  }, [docs.length, carregado]);
+
+  const anexar = async (d, file) => {
+    if (!file) return;
+    if (file.size > 20 * 1024 * 1024) return ctx.notify("Arquivo grande demais (máximo 20 MB).");
+    if (!/^(application\/pdf|image\/(jpeg|png))$/.test(file.type)) return ctx.notify("Envie PDF, JPG ou PNG.");
+    const validade = d.validade ? prompt(`Validade de "${d.nome}" (dd/mm/aaaa) — deixe vazio se não tiver:`) : "";
+    setBusy(true);
+    await enviar(d.nome, file, { validade: dataISO(validade) });
+    setBusy(false);
+  };
+  const ver = async (x) => {
+    const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(x.caminho, 600);
+    if (error) return ctx.notify(errMsg(error));
+    window.open(data.signedUrl, "_blank", "noopener");
+  };
+  const apagar = async (x) => {
+    if (!confirm(`Apagar o arquivo de "${x.tipo}"? Não dá para desfazer.`)) return;
+    const rm = await sb.storage.from(BUCKET).remove([x.caminho]);
+    if (rm.error) return ctx.notify(errMsg(rm.error));
+    await sb.from("cliente_documentos").delete().eq("id", x.id);
+    carregarDocs(id);
+  };
+
+  const campo = (k, rot, flex = "1 1 200px", props = {}) => (
+    <label className="stack" style={{ gap: 2, flex }}><span className="hint">{rot}</span>
+      <input className="input" value={f[k] || ""} disabled={!pode} onChange={(e) => set(k, e.target.value)} {...props} /></label>
+  );
+  const extras = docs.filter((x) => !docsLista.some((d) => d.nome === x.tipo));
+
+  if (escaneando) return <Escaner doc={escaneando} onCancelar={() => setEscaneando(null)}
+    onPronto={async (blob, paginas, validade) => { setBusy(true); const ok = await enviar(escaneando.nome, blob, { paginas, validade }); setBusy(false); if (ok) setEscaneando(null); return ok; }} />;
+
+  return (
+    <div className="stack" style={{ gap: 12 }}>
+      <div className="card stack" style={{ gap: 10 }}>
+        <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <b style={{ flex: 1 }}>{id ? `Cliente ${codigo} · ${f.fantasia || f.nome}` : "Novo cliente (cadastro na visita)"}</b>
+          {id && <span className="tag" style={{ color: faltam.length ? "var(--amber)" : "var(--green)" }}>{faltam.length ? `faltam ${faltam.length} documento(s)` : "✓ cadastro completo"}</span>}
+          {onFechar && <button className="btn ghost sm" onClick={onFechar}>← Voltar</button>}
+        </div>
+        <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+          {campo("cnpj_cpf", "CNPJ ou CPF", "1 1 200px", { inputMode: "numeric" })}
+          {pode && <button className="btn ghost sm" onClick={buscar} disabled={busy || soDig(f.cnpj_cpf).length !== 14}>🔎 Puxar da Receita</button>}
+          {info && <span className="hint" style={{ flex: "1 1 100%" }}>{info}</span>}
+          {dup && <span style={{ color: "var(--red)", flex: "1 1 100%" }}>Já cadastrado: {dup.codigo} · {dup.nome}</span>}
+        </div>
+        <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
+          {campo("nome", "Razão social / nome *", "2 1 260px")}{campo("fantasia", "Nome fantasia", "1 1 200px")}{campo("inscricao_estadual", "Inscrição estadual", "1 1 160px")}
+        </div>
+        <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
+          {campo("endereco", "Endereço (rua, nº, complemento)", "3 1 260px")}{campo("bairro", "Bairro", "1 1 140px")}
+          {campo("cidade", "Cidade", "1 1 140px")}
+          <label className="stack" style={{ gap: 2, flex: "0 1 80px" }}><span className="hint">UF</span><select className="input" value={f.uf || ""} disabled={!pode} onChange={(e) => set("uf", e.target.value)}>{UFS.map((u) => <option key={u}>{u}</option>)}</select></label>
+          {campo("cep", "CEP", "0 1 110px", { inputMode: "numeric" })}
+        </div>
+        <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
+          {campo("contato_nome", "Responsável / com quem falar", "1 1 180px")}{campo("contato_cargo", "Cargo", "1 1 130px")}
+          {campo("telefone", "Telefone", "1 1 140px", { inputMode: "tel" })}{campo("whatsapp", "WhatsApp", "1 1 140px", { inputMode: "tel" })}{campo("email", "E-mail", "1 1 200px", { inputMode: "email" })}
+        </div>
+        <label className="stack" style={{ gap: 2 }}><span className="hint">Observações (o que compra, prazo, entrega…)</span>
+          <textarea className="input" rows={2} value={f.obs || ""} disabled={!pode} onChange={(e) => set("obs", e.target.value)} /></label>
+        {pode && <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
+          <button className="btn" onClick={salvar} disabled={busy}>{id ? "Salvar alterações" : "Salvar cadastro"}</button>
+          {id && onOrcamento && <button className="btn ghost" onClick={() => onOrcamento(id)}>🧾 Fazer orçamento</button>}
+        </div>}
+      </div>
+
+      <div className="card stack" style={{ gap: 8 }}>
+        <b>📎 Documentos para o cadastro</b>
+        <span className="hint">Toque em 📷 Escanear para fotografar o documento (pode ter várias páginas; vira um PDF). Ou envie um arquivo que o cliente já tem. {!id && "O cliente é salvo junto com o primeiro documento."}</span>
+        {docsLista.map((d) => {
+          const tem = docs.filter((x) => x.tipo === d.nome);
+          return (
+            <div key={d.nome} className="stack" style={{ gap: 4, padding: "8px 0", borderBottom: "1px solid var(--line)" }}>
+              <div className="row-inline" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                <span style={{ flex: "1 1 220px" }}>{tem.length ? "✅" : d.obrigatorio ? "⬜" : "▫️"} {d.nome}{d.obrigatorio ? <span style={{ color: "var(--red)" }}> *</span> : <span className="hint"> (se tiver)</span>}</span>
+                {pode && <>
+                  <button className="btn sm" onClick={() => setEscaneando(d)} disabled={busy}>📷 Escanear</button>
+                  <label className="btn ghost sm" style={{ cursor: "pointer" }}>📎 Arquivo<input type="file" accept="application/pdf,image/jpeg,image/png" hidden onChange={(e) => { anexar(d, e.target.files[0]); e.target.value = ""; }} /></label>
+                </>}
+              </div>
+              {tem.map((x) => <LinhaDoc key={x.id} x={x} pode={pode} ver={ver} apagar={apagar} />)}
+            </div>
+          );
+        })}
+        {extras.length > 0 && <div className="stack" style={{ gap: 4 }}><b style={{ fontSize: 13 }}>Outros</b>{extras.map((x) => <LinhaDoc key={x.id} x={x} pode={pode} ver={ver} apagar={apagar} mostrarTipo />)}</div>}
+        {pode && <button className="btn ghost sm" style={{ alignSelf: "flex-start" }} onClick={() => { const n = prompt("Nome do documento:"); if (n && n.trim()) setEscaneando({ nome: n.trim(), validade: true }); }}>📷 Escanear outro documento</button>}
+      </div>
+    </div>
+  );
+}
+
+const dataISO = (s) => { const m = String(s || "").match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/); if (!m) return /^\d{4}-\d{2}-\d{2}$/.test(s || "") ? s : null; const a = m[3].length === 2 ? "20" + m[3] : m[3]; return `${a}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`; };
+
+function LinhaDoc({ x, pode, ver, apagar, mostrarTipo }) {
+  const hoje = new Date().toISOString().slice(0, 10);
+  const vencido = x.validade && x.validade < hoje;
+  return (
+    <div className="row-inline" style={{ gap: 6, flexWrap: "wrap", alignItems: "center", paddingLeft: 22 }}>
+      <span className="hint" style={{ flex: "1 1 200px" }}>{mostrarTipo ? `${x.tipo} · ` : ""}{fmtData(x.enviado_em)}{x.enviado_por ? ` por ${x.enviado_por}` : ""}{x.paginas ? ` · ${x.paginas} pág.` : ""} · {Math.max(1, Math.round((x.bytes || 0) / 1024))} KB
+        {x.validade && <span style={{ color: vencido ? "var(--red)" : "var(--ink-2)", fontWeight: vencido ? 700 : 400 }}> · validade {fmtData(x.validade + "T12:00:00")}{vencido ? " (vencido)" : ""}</span>}</span>
+      <button className="btn ghost sm" onClick={() => ver(x)}>👁 Ver</button>
+      {pode && <button className="btn ghost sm" onClick={() => apagar(x)}>🗑</button>}
+    </div>
+  );
+}
+
+/* ---------------- Escaneador (câmera → páginas → PDF) ---------------- */
+function Escaner({ doc, onCancelar, onPronto }) {
+  const [paginas, setPaginas] = useState([]);
+  const [validade, setValidade] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [erro, setErro] = useState("");
+  const camera = useRef(null), galeria = useRef(null);
+
+  const adicionar = async (files) => {
+    setErro(""); setBusy(true);
+    try { const novas = []; for (const f of files) novas.push(await novaPagina(f)); setPaginas((p) => [...p, ...novas]); }
+    catch (e) { setErro(errMsg(e)); }
+    setBusy(false);
+  };
+  const mudar = (id, patch) => setPaginas((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  const mover = (i, d) => setPaginas((ps) => { const n = [...ps]; const j = i + d; if (j < 0 || j >= n.length) return ps; [n[i], n[j]] = [n[j], n[i]]; return n; });
+  const salvar = async () => {
+    if (!paginas.length) return;
+    setBusy(true);
+    try { const pdf = await montarPdf(paginas); await onPronto(pdf, paginas.length, validade || null); }
+    catch (e) { setErro(errMsg(e)); }
+    setBusy(false);
+  };
+
+  return (
+    <div className="card stack" style={{ gap: 10 }}>
+      <div className="row-inline" style={{ gap: 8, alignItems: "center" }}>
+        <b style={{ flex: 1 }}>📷 {doc.nome}</b>
+        <button className="btn ghost sm" onClick={onCancelar} disabled={busy}>Cancelar</button>
+      </div>
+      <span className="hint">Coloque o documento numa mesa, com boa luz e sem sombra, ocupando a foto toda. Uma foto por página.</span>
+      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
+        <button className="btn" onClick={() => camera.current.click()} disabled={busy}>📷 {paginas.length ? "Tirar mais uma página" : "Tirar foto"}</button>
+        <button className="btn ghost sm" onClick={() => galeria.current.click()} disabled={busy}>🖼 Da galeria</button>
+        <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { adicionar([...e.target.files]); e.target.value = ""; }} />
+        <input ref={galeria} type="file" accept="image/*" multiple hidden onChange={(e) => { adicionar([...e.target.files]); e.target.value = ""; }} />
+      </div>
+      {erro && <div style={{ color: "var(--red)" }}>⚠ {erro}</div>}
+      <div className="row-inline" style={{ gap: 10, flexWrap: "wrap", alignItems: "flex-start" }}>
+        {paginas.map((p, i) => (
+          <div key={p.id} className="stack" style={{ gap: 4, width: 150, alignItems: "center" }}>
+            <Miniatura p={p} />
+            <span className="hint">Página {i + 1}</span>
+            <div className="row-inline" style={{ gap: 2, flexWrap: "wrap", justifyContent: "center" }}>
+              <button className="btn ghost sm" title="Girar" aria-label="Girar" onClick={() => mudar(p.id, { giro: (p.giro + 90) % 360 })}>↻</button>
+              <button className="btn ghost sm" title="Subir" aria-label="Subir" onClick={() => mover(i, -1)} disabled={i === 0}>◀</button>
+              <button className="btn ghost sm" title="Descer" aria-label="Descer" onClick={() => mover(i, 1)} disabled={i === paginas.length - 1}>▶</button>
+              <button className="btn ghost sm" title="Tirar a página" aria-label="Tirar a página" onClick={() => setPaginas((ps) => ps.filter((x) => x.id !== p.id))}>🗑</button>
+            </div>
+            <label className="row-inline hint" style={{ gap: 4 }}><input type="checkbox" checked={p.documento} onChange={(e) => mudar(p.id, { documento: e.target.checked })} /> Melhorar (P&B)</label>
+          </div>
+        ))}
+      </div>
+      {paginas.length > 0 && <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+        {doc.validade && <label className="stack" style={{ gap: 2 }}><span className="hint">Validade do documento (se tiver)</span><input type="date" className="input" value={validade} onChange={(e) => setValidade(e.target.value)} /></label>}
+        <button className="btn" style={{ background: "var(--green)", borderColor: "var(--green)" }} onClick={salvar} disabled={busy}>{busy ? "Enviando…" : `✓ Salvar PDF (${paginas.length} pág.)`}</button>
+      </div>}
+    </div>
+  );
+}
+
+function Miniatura({ p }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const c = renderizar(p), alvo = ref.current;
+    const esc = Math.min(150 / c.width, 200 / c.height);
+    alvo.width = Math.round(c.width * esc); alvo.height = Math.round(c.height * esc);
+    alvo.getContext("2d").drawImage(c, 0, 0, alvo.width, alvo.height);
+  }, [p.giro, p.documento, p.src]);
+  return <canvas ref={ref} style={{ border: "1px solid var(--line-2)", borderRadius: 6, background: "#fff", maxWidth: 150 }} />;
+}

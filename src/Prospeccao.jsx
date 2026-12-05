@@ -16,7 +16,7 @@ const FUNCAO = "licita-prospeccao";
 const ativa = (p) => normal(p.situacao) === "ATIVA" || p.situacao === "CNES";
 const TIPOS_CONTATO = ["📞 Ligação", "💬 WhatsApp", "✉ E-mail", "🚗 Visita", "📝 Anotação"];
 
-export default function Prospeccao({ ctx, pode, clientes, onClientes, onOrcamento }) {
+export default function Prospeccao({ ctx, pode, clientes, onClientes, onOrcamento, onCadastrar }) {
   const [sub, setSub] = useState("lista");
   const [lista, setLista] = useState(null);
   const [segs, setSegs] = useState([]);
@@ -52,7 +52,7 @@ export default function Prospeccao({ ctx, pode, clientes, onClientes, onOrcament
           <button key={k} type="button" className={sub === k ? "on" : ""} onClick={() => { setSub(k); setAberto(null); }}>{t}</button>)}
       </div>
       {p ? <Ficha key={p.id} ctx={ctx} pode={pode} p={p} lista={lista} clientes={clientes} salvar={salvar} onFechar={() => setAberto(null)}
-          onClientes={onClientes} onOrcamento={onOrcamento} />
+          onClientes={onClientes} onOrcamento={onOrcamento} onCadastrar={onCadastrar} />
         : sub === "lista" ? <Lista lista={lista} segs={segs} onAbrir={setAberto} irBuscar={pode ? () => setSub("buscar") : null} />
         : sub === "buscar" ? <Buscar ctx={ctx} segs={segs} cids={cids} onFim={carregar} irLista={() => setSub("lista")} />
         : <Ajustes ctx={ctx} pode={pode} segs={segs} cids={cids} recarregar={carregar} />}
@@ -251,7 +251,7 @@ function Lista({ lista, segs, onAbrir, irBuscar }) {
 }
 
 /* ---------------- Ficha ---------------- */
-function Ficha({ ctx, pode, p, lista, clientes, salvar, onFechar, onClientes, onOrcamento }) {
+function Ficha({ ctx, pode, p, lista, clientes, salvar, onFechar, onClientes, onOrcamento, onCadastrar }) {
   const [f, setF] = useState({ contato_nome: p.contato_nome || "", contato_cargo: p.contato_cargo || "", email_manual: p.email_manual || "", obs: p.obs || "", visita_em: p.visita_em || "" });
   const [novoTel, setNovoTel] = useState("");
   const [tipo, setTipo] = useState(TIPOS_CONTATO[0]);
@@ -363,6 +363,7 @@ function Ficha({ ctx, pode, p, lista, clientes, salvar, onFechar, onClientes, on
       {pode && <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
         <button className="btn sm" onClick={guardar} disabled={busy}>Salvar ficha</button>
         <button className="btn sm" style={{ background: "var(--green)", borderColor: "var(--green)" }} onClick={criarOrcamento} disabled={busy}>🧾 Criar orçamento</button>
+        {onCadastrar && <button className="btn ghost sm" onClick={() => onCadastrar({ ...p, ...f })} disabled={busy}>📝 Cadastro e documentos</button>}
       </div>}
 
       <div className="row-inline" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
