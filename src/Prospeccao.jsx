@@ -1,376 +1,383 @@
 // =====================================================================
-// LicitaPro · Orçamentos → 🎯 Prospecção (05/12/2026, pedido do dono): clientes do setor privado.
-// Funil (Novo → Contatado → Interessado → Orçamento → Cliente / Perdido), histórico de contatos,
-// próximo retorno com data, dados pelo CNPJ (BrasilAPI, dados públicos da Receita), WhatsApp,
-// "Virar cliente" (cria em clientes) e "Fazer orçamento". Tabela prospects (área orcamentos).
+// LicitaPro · Orçamentos → 🎯 Prospecção de clientes do setor privado (05/12/2026, pedido do dono)
+// 🔎 Buscar (Receita via minhareceita.org + CNES, por cidade × segmento, função licita-prospeccao)
+// 📋 Lista (filtros, Excel, roteiro de visita) · Ficha (contatos, status, histórico, Criar orçamento)
+// ⚙ Segmentos e cidades (CNAEs e municípios editáveis; código IBGE vem do IBGE).
+// Tabelas prospects, prospeccao_segmentos, prospeccao_cidades; regras em prospeccao.js.
 // =====================================================================
-import React, { useState, useEffect, useMemo } from "react";
-import { sb, brl, errMsg, fmtData, parseNum, fmtIn } from "./util.js";
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import { sb, errMsg, fmtData, chamarRobo } from "./util.js";
 import { todas } from "./dados.js";
+import { carregarExcel, baixar } from "./cotacao.js";
+import { STATUS_P, statusP, soDig, normal, fmtCnpj, fmtCnae, normalizarTelefone, telefonesDe, emailDe, zapDe, nomeDe, enderecoDe, indexarCnes, montarLinhas, marcas, roteiro } from "./prospeccao.js";
 
-export const ETAPAS_P = [
-  { id: "novo", nome: "Novo", cor: "var(--muted)" },
-  { id: "contatado", nome: "Contatado", cor: "var(--accent)" },
-  { id: "interessado", nome: "Interessado", cor: "var(--amber)" },
-  { id: "orcamento", nome: "Orçamento enviado", cor: "#7C3AED" },
-  { id: "cliente", nome: "Virou cliente", cor: "var(--green)" },
-  { id: "perdido", nome: "Perdido", cor: "var(--red)" },
-];
-const ATIVAS_P = ["novo", "contatado", "interessado", "orcamento"];
-const etapaP = (id) => ETAPAS_P.find((e) => e.id === id) || ETAPAS_P[0];
-export const SEGMENTOS = ["Clínica médica", "Clínica odontológica", "Hospital", "Farmácia / drogaria", "Laboratório", "Clínica veterinária", "Casa de repouso (ILPI)", "Home care", "Estética / beleza", "Empresa (saúde ocupacional)", "Distribuidora / revenda", "Outro"];
-const TIPOS_CONTATO = ["📞 Ligação", "💬 WhatsApp", "✉ E-mail", "🚗 Visita", "📝 Anotação"];
-const ORIGENS = ["Indicação", "Google / internet", "Instagram", "Visita na rua", "Cliente antigo", "Lista comprada", "Outro"];
-
-const hoje = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
-const soDig = (s) => String(s || "").replace(/\D/g, "");
 const quem = (email) => String(email || "").split("@")[0].split(".")[0] || null;
-const fmtCnpj = (s) => { const d = soDig(s); return d.length === 14 ? d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5") : s || ""; };
-const linkZap = (n) => { let d = soDig(n); if (!d) return null; if (d.length <= 11) d = "55" + d; return `https://wa.me/${d}`; };
-const normal = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
-
-/** Segmento provável pelo CNAE principal */
-export function segmentoPorCnae(cnae) {
-  const c = soDig(cnae);
-  if (c.startsWith("8630504")) return "Clínica odontológica";
-  if (c.startsWith("8610")) return "Hospital";
-  if (c.startsWith("4771")) return "Farmácia / drogaria";
-  if (c.startsWith("8640")) return "Laboratório";
-  if (c.startsWith("7500")) return "Clínica veterinária";
-  if (c.startsWith("8711") || c.startsWith("8730")) return "Casa de repouso (ILPI)";
-  if (c.startsWith("8712")) return "Home care";
-  if (c.startsWith("9602")) return "Estética / beleza";
-  if (c.startsWith("4644") || c.startsWith("4645") || c.startsWith("4646")) return "Distribuidora / revenda";
-  if (c.startsWith("863") || c.startsWith("865") || c.startsWith("866")) return "Clínica médica";
-  return "";
-}
-
-/** Dados públicos do CNPJ (Receita Federal, via BrasilAPI) */
-export async function buscarCnpj(cnpj) {
-  const d = soDig(cnpj);
-  if (d.length !== 14) throw new Error("CNPJ precisa ter 14 números.");
-  const r = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${d}`);
-  if (r.status === 404) throw new Error("CNPJ não encontrado na Receita.");
-  if (!r.ok) throw new Error("Não consegui consultar o CNPJ agora. Tente de novo em instantes.");
-  const j = await r.json();
-  const tel = soDig(j.ddd_telefone_1);
-  return {
-    cnpj: fmtCnpj(d),
-    nome: j.razao_social || "",
-    fantasia: j.nome_fantasia || "",
-    cidade: j.municipio || "",
-    uf: j.uf || "",
-    endereco: [j.descricao_tipo_de_logradouro, j.logradouro].filter(Boolean).join(" ") + (j.numero ? `, ${j.numero}` : "") + (j.bairro ? ` - ${j.bairro}` : "") + (j.cep ? ` · CEP ${j.cep}` : ""),
-    telefone: tel ? `(${tel.slice(0, 2)}) ${tel.slice(2)}` : "",
-    email: (j.email || "").toLowerCase(),
-    segmento: segmentoPorCnae(j.cnae_fiscal),
-    atividade: j.cnae_fiscal_descricao || "",
-    situacao: j.descricao_situacao_cadastral || "",
-  };
-}
-
-const VAZIO = { nome: "", fantasia: "", cnpj: "", segmento: "", cidade: "", uf: "MG", endereco: "", telefone: "", whatsapp: "", email: "", contato_nome: "", contato_cargo: "", origem: "", valor_estimado: "", proximo_em: "", proximo_o_que: "", responsavel: "", obs: "" };
-const CAMPOS = Object.keys(VAZIO);
+const FUNCAO = "licita-prospeccao";
+const ativa = (p) => normal(p.situacao) === "ATIVA" || p.situacao === "CNES";
+const TIPOS_CONTATO = ["📞 Ligação", "💬 WhatsApp", "✉ E-mail", "🚗 Visita", "📝 Anotação"];
 
 export default function Prospeccao({ ctx, pode, clientes, onClientes, onOrcamento }) {
+  const [sub, setSub] = useState("lista");
   const [lista, setLista] = useState(null);
+  const [segs, setSegs] = useState([]);
+  const [cids, setCids] = useState([]);
   const [erro, setErro] = useState("");
-  const [ver, setVer] = useState("funil");
-  const [q, setQ] = useState("");
-  const [fSeg, setFSeg] = useState("");
-  const [fCid, setFCid] = useState("");
-  const [fEtapa, setFEtapa] = useState("ativos");
-  const [form, setForm] = useState(null);
   const [aberto, setAberto] = useState(null);
 
   const carregar = async () => {
-    try { setLista(await todas(() => sb.from("prospects").select("*").order("alterado_em", { ascending: false }))); setErro(""); }
-    catch (e) { setErro(errMsg(e)); setLista((x) => x || []); }
+    try {
+      const [p, s, c] = await Promise.all([
+        todas(() => sb.from("prospects").select("*").order("razao_social")),
+        todas(() => sb.from("prospeccao_segmentos").select("*").order("ordem")),
+        todas(() => sb.from("prospeccao_cidades").select("*").order("nome")),
+      ]);
+      setLista(p); setSegs(s); setCids(c); setErro("");
+    } catch (e) { setErro(errMsg(e)); setLista((x) => x || []); }
   };
   useEffect(() => { carregar(); }, []);
-
-  const h = hoje();
-  const cidades = useMemo(() => [...new Set((lista || []).map((p) => p.cidade).filter(Boolean))].sort(), [lista]);
-  const bate = (p) => (!fSeg || p.segmento === fSeg) && (!fCid || p.cidade === fCid)
-    && (!q || normal(`${p.nome} ${p.fantasia} ${p.cnpj} ${p.contato_nome} ${p.cidade} ${p.telefone}`).includes(normal(q)));
-  const doFunil = (lista || []).filter(bate);
-  const filtrada = useMemo(() => (lista || []).filter((p) => {
-    if (fEtapa === "ativos" && !ATIVAS_P.includes(p.etapa)) return false;
-    if (fEtapa === "retorno" && !(ATIVAS_P.includes(p.etapa) && p.proximo_em && p.proximo_em <= h)) return false;
-    if (!["ativos", "retorno", ""].includes(fEtapa) && p.etapa !== fEtapa) return false;
-    if (fSeg && p.segmento !== fSeg) return false;
-    if (fCid && p.cidade !== fCid) return false;
-    if (q && !normal(`${p.nome} ${p.fantasia} ${p.cnpj} ${p.contato_nome} ${p.cidade} ${p.telefone}`).includes(normal(q))) return false;
-    return true;
-  }), [lista, fEtapa, fSeg, fCid, q, h]);
-
   const salvar = async (patch, id) => {
-    const { data, error } = await sb.from("prospects").update({ ...patch, alterado_em: new Date().toISOString() }).eq("id", id).select().single();
+    const { data, error } = await sb.from("prospects").update({ ...patch, alterado_em: new Date().toISOString(), alterado_por: quem(ctx.email) }).eq("id", id).select().single();
     if (error) { ctx.notify(errMsg(error)); return null; }
     setLista((l) => l.map((x) => (x.id === id ? data : x)));
     return data;
   };
-
   if (!lista) return <div className="card empty">Carregando…</div>;
-  const ativos = lista.filter((p) => ATIVAS_P.includes(p.etapa));
-  const atrasados = ativos.filter((p) => p.proximo_em && p.proximo_em < h);
-  const paraHoje = ativos.filter((p) => p.proximo_em === h);
-  const fechados = lista.filter((p) => p.etapa === "cliente").length;
-  const perdidos = lista.filter((p) => p.etapa === "perdido").length;
-  const conv = fechados + perdidos ? fechados / (fechados + perdidos) : null;
-  const potencial = ativos.reduce((s, p) => s + Number(p.valor_estimado || 0), 0);
   const p = aberto && lista.find((x) => x.id === aberto);
 
   return (
     <div className="stack" style={{ gap: 12 }}>
       {erro && <div className="alerta-lance ruim">{erro}</div>}
-      <div className="grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))", gap: 10 }}>
-        <div className="card kpi"><small>Em prospecção</small><b>{ativos.length}</b><small>{brl(potencial)} de potencial/mês</small></div>
-        <div className="card kpi" style={{ cursor: "pointer" }} onClick={() => { setFEtapa("retorno"); setVer("lista"); }}><small>Retornos para hoje</small><b style={{ color: paraHoje.length ? "var(--amber)" : undefined }}>{paraHoje.length}</b><small>clique para ver</small></div>
-        <div className="card kpi" style={{ cursor: "pointer" }} onClick={() => { setFEtapa("retorno"); setVer("lista"); }}><small>Retornos atrasados</small><b style={{ color: atrasados.length ? "var(--red)" : undefined }}>{atrasados.length}</b><small>{atrasados.length ? "ligue hoje" : "tudo em dia"}</small></div>
-        <div className="card kpi"><small>Viraram clientes</small><b style={{ color: "var(--green)" }}>{fechados}</b><small>{conv == null ? "—" : `${Math.round(conv * 100)}% dos que fecharam ou perderam`}</small></div>
+      <div className="seg">
+        {[["lista", `📋 Prospects (${lista.length})`], ...(pode ? [["buscar", "🔎 Buscar empresas"]] : []), ["ajustes", "⚙ Segmentos e cidades"]].map(([k, t]) =>
+          <button key={k} type="button" className={sub === k ? "on" : ""} onClick={() => { setSub(k); setAberto(null); }}>{t}</button>)}
       </div>
-
-      <div className="card stack" style={{ gap: 10 }}>
-        <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
-          <div className="seg">{[["funil", "🗂 Funil"], ["lista", "📋 Lista"]].map(([k, t]) => <button key={k} type="button" className={ver === k ? "on" : ""} onClick={() => setVer(k)}>{t}</button>)}</div>
-          <input className="input" style={{ flex: "1 1 200px" }} placeholder="Procurar nome, CNPJ, contato, cidade" value={q} onChange={(e) => setQ(e.target.value)} />
-          <select className="input" style={{ flex: "0 1 190px" }} value={fSeg} onChange={(e) => setFSeg(e.target.value)} aria-label="Segmento"><option value="">Todos os segmentos</option>{SEGMENTOS.map((s) => <option key={s}>{s}</option>)}</select>
-          <select className="input" style={{ flex: "0 1 170px" }} value={fCid} onChange={(e) => setFCid(e.target.value)} aria-label="Cidade"><option value="">Todas as cidades</option>{cidades.map((s) => <option key={s}>{s}</option>)}</select>
-          {ver === "lista" && <select className="input" style={{ flex: "0 1 170px" }} value={fEtapa} onChange={(e) => setFEtapa(e.target.value)} aria-label="Etapa">
-            <option value="ativos">Em prospecção</option><option value="retorno">Retorno hoje/atrasado</option><option value="">Todos</option>{ETAPAS_P.map((e) => <option key={e.id} value={e.id}>{e.nome}</option>)}
-          </select>}
-          {pode && <button className="btn sm" onClick={() => setForm({ ...VAZIO, responsavel: quem(ctx.email) || "" })}>+ Nova empresa</button>}
-        </div>
-        {lista.length === 0 && <p className="hint">Nenhuma empresa ainda. Clique em “+ Nova empresa”, digite o CNPJ e use “Buscar pelo CNPJ” para preencher os dados da Receita. Bons alvos: clínicas, consultórios odontológicos, casas de repouso, home care, laboratórios, veterinárias e empresas com ambulatório.</p>}
-      </div>
-
-      {form && <FormProspect ctx={ctx} f={form} setF={setForm} lista={lista} onSalvo={(d) => { setForm(null); carregar(); if (d) setAberto(d.id); }} />}
-
-      {p && <Detalhe key={p.id} ctx={ctx} pode={pode} p={p} h={h} clientes={clientes} salvar={salvar} onFechar={() => setAberto(null)}
-        onEditar={() => { setForm({ ...VAZIO, ...Object.fromEntries(CAMPOS.map((k) => [k, p[k] == null ? "" : k === "valor_estimado" ? fmtIn(p[k]) : p[k]])), id: p.id }); setAberto(null); }}
-        onApagar={async () => { if (!confirm(`Apagar ${p.fantasia || p.nome} da prospecção?`)) return; const { error } = await sb.from("prospects").delete().eq("id", p.id); if (error) return ctx.notify(errMsg(error)); setAberto(null); carregar(); }}
-        onClientes={onClientes} onOrcamento={onOrcamento} />}
-
-      {ver === "funil" ? (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: 10, alignItems: "start" }}>
-          {ETAPAS_P.map((e) => {
-            const itens = doFunil.filter((x) => x.etapa === e.id)
-              .sort((a, b) => (a.proximo_em || "9999").localeCompare(b.proximo_em || "9999"));
-            return (
-              <div key={e.id} className="card stack" style={{ gap: 6, padding: 10, borderTop: `3px solid ${e.cor}` }}>
-                <b style={{ fontSize: 13 }}>{e.nome} <span className="hint">({itens.length})</span></b>
-                {itens.slice(0, 40).map((x) => <Cartao key={x.id} p={x} h={h} onClick={() => setAberto(x.id)} />)}
-                {itens.length > 40 && <span className="hint">+{itens.length - 40} — use a Lista</span>}
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="card" style={{ overflowX: "auto" }}>
-          <table className="itab">
-            <thead><tr><th>Empresa</th><th>Segmento</th><th>Cidade</th><th>Contato</th><th>Etapa</th><th>Próximo retorno</th><th>Potencial/mês</th></tr></thead>
-            <tbody>{filtrada.map((x) => (
-              <tr key={x.id} style={{ cursor: "pointer" }} onClick={() => setAberto(x.id)}>
-                <td><b>{x.fantasia || x.nome}</b>{x.fantasia && <div className="hint">{x.nome}</div>}</td>
-                <td>{x.segmento || "—"}</td><td>{[x.cidade, x.uf].filter(Boolean).join("/") || "—"}</td>
-                <td>{x.contato_nome || "—"}<div className="hint">{x.whatsapp || x.telefone || ""}</div></td>
-                <td><span className="tag" style={{ color: etapaP(x.etapa).cor, border: `1px solid ${etapaP(x.etapa).cor}`, background: "transparent" }}>{etapaP(x.etapa).nome}</span></td>
-                <td><Retorno p={x} h={h} /></td>
-                <td>{x.valor_estimado ? brl(x.valor_estimado) : "—"}</td>
-              </tr>
-            ))}{filtrada.length === 0 && <tr><td colSpan={7} className="hint">Nada com esses filtros.</td></tr>}</tbody>
-          </table>
-        </div>
-      )}
-
+      {p ? <Ficha key={p.id} ctx={ctx} pode={pode} p={p} lista={lista} clientes={clientes} salvar={salvar} onFechar={() => setAberto(null)}
+          onClientes={onClientes} onOrcamento={onOrcamento} />
+        : sub === "lista" ? <Lista lista={lista} segs={segs} onAbrir={setAberto} irBuscar={pode ? () => setSub("buscar") : null} />
+        : sub === "buscar" ? <Buscar ctx={ctx} segs={segs} cids={cids} onFim={carregar} irLista={() => setSub("lista")} />
+        : <Ajustes ctx={ctx} pode={pode} segs={segs} cids={cids} recarregar={carregar} />}
     </div>
   );
 }
 
-function Retorno({ p, h }) {
-  if (!p.proximo_em || !ATIVAS_P.includes(p.etapa)) return <span className="hint">—</span>;
-  const cor = p.proximo_em < h ? "var(--red)" : p.proximo_em === h ? "var(--amber)" : "var(--ink-2)";
-  return <span style={{ color: cor, fontWeight: p.proximo_em <= h ? 700 : 400 }}>{p.proximo_em < h ? "⚠ " : ""}{fmtData(p.proximo_em + "T12:00:00")}{p.proximo_o_que ? <div className="hint">{p.proximo_o_que}</div> : null}</span>;
-}
+/* ---------------- 🔎 Buscar ---------------- */
+function Buscar({ ctx, segs, cids, onFim, irLista }) {
+  const ativasC = cids.filter((c) => c.ativo), ativosS = segs.filter((s) => s.ativo);
+  const [selC, setSelC] = useState(() => new Set());
+  const [selS, setSelS] = useState(() => new Set());
+  const [secundarios, setSecundarios] = useState(true);
+  const [usarCnes, setUsarCnes] = useState(true);
+  const [prog, setProg] = useState(null); // { feito, total, etapa }
+  const [res, setRes] = useState(null);
+  const parar = useRef(false);
+  const alterna = (set, setF, id) => { const n = new Set(set); n.has(id) ? n.delete(id) : n.add(id); setF(n); };
 
-function Cartao({ p, h, onClick }) {
-  return (
-    <button type="button" onClick={onClick} className="stack" style={{ gap: 2, textAlign: "left", padding: 8, border: "1px solid var(--line-2)", borderRadius: 8, background: "var(--card, #fff)", cursor: "pointer" }}>
-      <b style={{ fontSize: 13 }}>{p.fantasia || p.nome}</b>
-      <span className="hint">{[p.segmento, p.cidade].filter(Boolean).join(" · ") || "—"}</span>
-      {p.valor_estimado ? <span className="hint">{brl(p.valor_estimado)}/mês</span> : null}
-      <Retorno p={p} h={h} />
-    </button>
-  );
-}
-
-function FormProspect({ ctx, f, setF, lista, onSalvo }) {
-  const [busy, setBusy] = useState(false);
-  const [info, setInfo] = useState("");
-  const set = (k, v) => setF({ ...f, [k]: v });
-  const dup = soDig(f.cnpj).length === 14 && lista.find((x) => x.id !== f.id && soDig(x.cnpj) === soDig(f.cnpj));
   const buscar = async () => {
-    setBusy(true); setInfo("");
-    try {
-      const d = await buscarCnpj(f.cnpj);
-      setF({ ...f, ...Object.fromEntries(Object.entries(d).filter(([k, v]) => v && k in VAZIO && (["cnpj", "nome", "fantasia", "cidade", "uf", "endereco"].includes(k) || !f[k]))) });
-      setInfo([d.atividade && `Atividade: ${d.atividade}`, d.situacao && `Situação na Receita: ${d.situacao}`].filter(Boolean).join(" · "));
-    } catch (e) { setInfo("⚠ " + errMsg(e)); }
-    setBusy(false);
+    const cidades = ativasC.filter((c) => selC.has(c.id)), segmentos = ativosS.filter((s) => selS.has(s.id));
+    if (!cidades.length || !segmentos.length) return ctx.notify("Escolha pelo menos uma cidade e um segmento.");
+    parar.current = false; setRes(null);
+    const total = cidades.length * ((usarCnes ? 1 : 0) + segmentos.reduce((a, s) => a + s.cnaes.length, 0));
+    let feito = 0;
+    const linhasRes = [], erros = [];
+    for (const c of cidades) {
+      let cnesIdx = null;
+      if (usarCnes) {
+        setProg({ feito, total, etapa: `${c.nome}: CNES (Ministério da Saúde)` });
+        try { const r = await chamarRobo({ acao: "cnes", ibge: c.ibge }, FUNCAO); cnesIdx = indexarCnes(r.estabelecimentos); }
+        catch (e) { erros.push(`${c.nome} · CNES: ${errMsg(e)} (seguiu só com a Receita)`); }
+        feito++;
+      }
+      for (const s of segmentos) {
+        const empresas = [];
+        let falhou = false;
+        for (const cnae of s.cnaes) {
+          if (parar.current) break;
+          setProg({ feito, total, etapa: `${c.nome}: ${s.nome} (CNAE ${fmtCnae(cnae)})` });
+          try { const r = await chamarRobo({ acao: "receita", ibge: c.ibge, cnae, secundarios }, FUNCAO); empresas.push(...(r.empresas || [])); }
+          catch (e) { falhou = true; erros.push(`${c.nome} · ${s.nome} · CNAE ${fmtCnae(cnae)}: ${errMsg(e)}`); }
+          feito++;
+        }
+        if (parar.current) break;
+        const { linhas, resumo } = montarLinhas({ empresas, cnesIdx, seg: s, segmentos: ativosS, cidade: c.nome, uf: c.uf, ibge: c.ibge, incluirCnes: usarCnes });
+        let novos = 0, atualizados = 0;
+        try {
+          for (let i = 0; i < linhas.length; i += 150) {
+            const { data, error } = await sb.rpc("prospeccao_gravar", { p: linhas.slice(i, i + 150) });
+            if (error) throw error;
+            novos += data.novos; atualizados += data.atualizados;
+          }
+        } catch (e) { erros.push(`${c.nome} · ${s.nome}: não gravou (${errMsg(e)})`); }
+        linhasRes.push({ cidade: c.nome, segmento: s.nome, ...resumo, novos, atualizados, falhou });
+      }
+      if (parar.current) break;
+    }
+    setProg(null);
+    const tot = linhasRes.reduce((a, r) => { for (const k of ["encontradas", "ativas", "comTelefone", "soCnes", "cruzadasCnes", "novos", "atualizados"]) a[k] = (a[k] || 0) + r[k]; return a; }, {});
+    setRes({ linhas: linhasRes, tot, erros, parou: parar.current });
+    await onFim();
   };
-  const salvar = async () => {
-    if (!String(f.nome).trim()) return ctx.notify("Informe o nome da empresa.");
-    if (dup) return ctx.notify(`Esse CNPJ já está na prospecção: ${dup.fantasia || dup.nome}.`);
-    setBusy(true);
-    const dados = Object.fromEntries(CAMPOS.map((k) => [k, String(f[k] ?? "").trim() || null]));
-    dados.valor_estimado = parseNum(f.valor_estimado);
-    if (dados.cnpj) dados.cnpj = fmtCnpj(dados.cnpj);
-    const r = f.id
-      ? await sb.from("prospects").update({ ...dados, alterado_em: new Date().toISOString() }).eq("id", f.id).select().single()
-      : await sb.from("prospects").insert({ ...dados, criado_por: quem(ctx.email), historico: [] }).select().single();
-    setBusy(false);
-    if (r.error) return ctx.notify(errMsg(r.error));
-    ctx.notify(f.id ? "Empresa atualizada" : "Empresa cadastrada na prospecção");
-    onSalvo(r.data);
-  };
-  const campo = (k, rot, flex = "1 1 200px", el) => (
-    <label key={k} className="stack" style={{ gap: 2, flex }}><span className="hint">{rot}</span>{el || <input className="input" value={f[k] || ""} onChange={(e) => set(k, e.target.value)} />}</label>
-  );
+
+  const chip = (on) => ({ cursor: "pointer", fontSize: 13, padding: "4px 10px", background: on ? "var(--accent-soft)" : undefined });
   return (
-    <div className="card stack" style={{ gap: 10, border: "2px solid var(--accent)" }}>
-      <b>{f.id ? "Editar empresa" : "Nova empresa para prospectar"}</b>
-      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
-        {campo("cnpj", "CNPJ", "1 1 200px")}
-        <button className="btn ghost sm" onClick={buscar} disabled={busy || soDig(f.cnpj).length !== 14}>🔎 Buscar pelo CNPJ</button>
-        {info && <span className="hint" style={{ flex: "1 1 100%" }}>{info}</span>}
-        {dup && <span style={{ color: "var(--red)", flex: "1 1 100%" }}>Esse CNPJ já está cadastrado: {dup.fantasia || dup.nome} ({etapaP(dup.etapa).nome}).</span>}
+    <div className="stack" style={{ gap: 12 }}>
+      <div className="card stack" style={{ gap: 10 }}>
+        <b>Cidades</b>
+        <div className="row-inline" style={{ gap: 6, flexWrap: "wrap" }}>
+          {ativasC.map((c) => <label key={c.id} className="tag" style={chip(selC.has(c.id))}><input type="checkbox" checked={selC.has(c.id)} onChange={() => alterna(selC, setSelC, c.id)} /> {c.nome}</label>)}
+          <button type="button" className="btn ghost sm" onClick={() => setSelC(new Set(selC.size === ativasC.length ? [] : ativasC.map((c) => c.id)))}>{selC.size === ativasC.length ? "Nenhuma" : "Todas"}</button>
+        </div>
+        <b>Segmentos</b>
+        <div className="row-inline" style={{ gap: 6, flexWrap: "wrap" }}>
+          {ativosS.map((s) => <label key={s.id} className="tag" style={chip(selS.has(s.id))} title={s.cnaes.map(fmtCnae).join(", ")}><input type="checkbox" checked={selS.has(s.id)} onChange={() => alterna(selS, setSelS, s.id)} /> {s.nome}</label>)}
+          <button type="button" className="btn ghost sm" onClick={() => setSelS(new Set(selS.size === ativosS.length ? [] : ativosS.map((s) => s.id)))}>{selS.size === ativosS.length ? "Nenhum" : "Todos"}</button>
+        </div>
+        <label className="row-inline" style={{ gap: 6 }}><input type="checkbox" checked={secundarios} onChange={(e) => setSecundarios(e.target.checked)} /> Incluir empresas que têm o CNAE como atividade secundária</label>
+        <label className="row-inline" style={{ gap: 6 }}><input type="checkbox" checked={usarCnes} onChange={(e) => setUsarCnes(e.target.checked)} /> Cruzar com o CNES (telefone e e-mail do Ministério da Saúde; inclui profissionais só com CPF)</label>
+        <div className="row-inline" style={{ gap: 8 }}>
+          <button className="btn" onClick={buscar} disabled={!!prog}>🔎 Buscar</button>
+          {prog && <button className="btn ghost sm" onClick={() => { parar.current = true; }}>Parar</button>}
+        </div>
+        {prog && <div className="stack" style={{ gap: 4 }}>
+          <div style={{ height: 10, background: "var(--line)", borderRadius: 99, overflow: "hidden" }}><div style={{ width: `${Math.round((prog.feito / Math.max(prog.total, 1)) * 100)}%`, height: "100%", background: "var(--accent)", transition: "width .3s" }} /></div>
+          <span className="hint">{prog.feito} de {prog.total} consultas · {prog.etapa}… (a 1ª busca de cada cidade/CNAE demora; depois fica guardada por 30 dias)</span>
+        </div>}
+        <p className="hint">Fontes públicas: Receita Federal (minhareceita.org, atualizada todo mês) e CNES (Ministério da Saúde). Buscar de novo só atualiza os dados e acrescenta empresas novas: status, contatos digitados e anotações ficam.</p>
       </div>
-      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
-        {campo("nome", "Razão social / nome *", "2 1 280px")}
-        {campo("fantasia", "Nome fantasia", "1 1 200px")}
-        {campo("segmento", "Segmento", "1 1 200px", <select className="input" value={f.segmento || ""} onChange={(e) => set("segmento", e.target.value)}><option value="">—</option>{SEGMENTOS.map((s) => <option key={s}>{s}</option>)}</select>)}
-      </div>
-      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
-        {campo("cidade", "Cidade", "1 1 160px")}{campo("uf", "UF", "0 1 70px")}{campo("endereco", "Endereço", "3 1 300px")}
-      </div>
-      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
-        {campo("contato_nome", "Com quem falar", "1 1 180px")}{campo("contato_cargo", "Cargo (compras, dono, dentista…)", "1 1 180px")}
-        {campo("telefone", "Telefone", "1 1 140px")}{campo("whatsapp", "WhatsApp", "1 1 140px")}{campo("email", "E-mail", "1 1 200px")}
-      </div>
-      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
-        {campo("origem", "Como achamos", "1 1 160px", <select className="input" value={f.origem || ""} onChange={(e) => set("origem", e.target.value)}><option value="">—</option>{ORIGENS.map((s) => <option key={s}>{s}</option>)}</select>)}
-        {campo("valor_estimado", "Potencial de compra por mês (R$)", "1 1 170px")}
-        {campo("responsavel", "Responsável", "1 1 140px")}
-        {campo("proximo_em", "Próximo retorno", "1 1 150px", <input type="date" className="input" value={f.proximo_em || ""} onChange={(e) => set("proximo_em", e.target.value)} />)}
-        {campo("proximo_o_que", "O que fazer no retorno", "2 1 220px")}
-      </div>
-      {campo("obs", "Observações (o que compram, de quem compram hoje, volume…)", "1 1 100%")}
-      <div className="row-inline" style={{ gap: 8 }}><button className="btn sm" onClick={salvar} disabled={busy}>Salvar</button><button className="btn ghost sm" onClick={() => setF(null)}>Cancelar</button></div>
+      {res && <div className="card stack" style={{ gap: 8 }}>
+        <b>Resumo da busca{res.parou ? " (parada antes do fim)" : ""}</b>
+        <div style={{ overflowX: "auto" }}><table className="itab">
+          <thead><tr><th>Cidade</th><th>Segmento</th><th className="n">Encontradas</th><th className="n">Ativas</th><th className="n">Ativas c/ telefone</th><th className="n">Achadas no CNES</th><th className="n">Só no CNES (CPF)</th><th className="n">Novas</th></tr></thead>
+          <tbody>
+            {res.linhas.map((r, i) => <tr key={i}><td>{r.cidade}</td><td>{r.segmento}{r.falhou ? " ⚠" : ""}</td><td className="n">{r.encontradas}</td><td className="n">{r.ativas}</td><td className="n">{r.comTelefone}</td><td className="n">{r.cruzadasCnes}</td><td className="n">{r.soCnes}</td><td className="n">{r.novos}</td></tr>)}
+            <tr style={{ fontWeight: 800 }}><td colSpan={2}>Total</td><td className="n">{res.tot.encontradas || 0}</td><td className="n">{res.tot.ativas || 0}</td><td className="n">{res.tot.comTelefone || 0}</td><td className="n">{res.tot.cruzadasCnes || 0}</td><td className="n">{res.tot.soCnes || 0}</td><td className="n">{res.tot.novos || 0}</td></tr>
+          </tbody>
+        </table></div>
+        {res.erros.map((e, i) => <div key={i} style={{ color: "var(--red)" }}>⚠ {e}</div>)}
+        <button className="btn sm" style={{ alignSelf: "flex-start" }} onClick={irLista}>Ver a lista</button>
+      </div>}
     </div>
   );
 }
 
-function Detalhe({ ctx, pode, p, h, clientes, salvar, onFechar, onEditar, onApagar, onClientes, onOrcamento }) {
+/* ---------------- 📋 Lista ---------------- */
+function Lista({ lista, segs, onAbrir, irBuscar }) {
+  const [q, setQ] = useState("");
+  const [fC, setFC] = useState("");
+  const [fS, setFS] = useState("");
+  const [fSt, setFSt] = useState("");
+  const [comTel, setComTel] = useState(false);
+  const [inativas, setInativas] = useState(false);
+  const [rede, setRede] = useState(false);
+  const mk = useMemo(() => marcas(lista), [lista]);
+  const cidades = useMemo(() => [...new Set(lista.map((p) => p.cidade).filter(Boolean))].sort(), [lista]);
+  const fil = useMemo(() => lista.filter((p) => (inativas || ativa(p)) && (!fC || p.cidade === fC) && (!fS || p.segmento === fS) && (!fSt || p.status === fSt)
+    && (!comTel || telefonesDe(p).length > 0) && (!rede || mk.get(p.id).rede)
+    && (!q || normal(`${p.nome_fantasia} ${p.razao_social} ${p.cnpj} ${p.bairro}`).includes(normal(q)))), [lista, inativas, fC, fS, fSt, comTel, rede, q, mk]);
+
+  const exportar = async (modo) => {
+    const ExcelJS = await carregarExcel();
+    const wb = new ExcelJS.Workbook();
+    if (modo === "lista") {
+      const ws = wb.addWorksheet("Prospects");
+      ws.addRow(["Nome fantasia", "Razão social", "CNPJ", "Segmento", "Cidade", "Bairro", "Endereço", "CEP", "Telefones", "WhatsApp", "E-mail", "Responsável", "Status", "Situação", "Rede", "Provável contador", "Observações"]).font = { bold: true };
+      for (const p of fil) {
+        const m = mk.get(p.id);
+        ws.addRow([p.nome_fantasia || "", p.razao_social, p.cnpj ? fmtCnpj(p.cnpj) : p.cnes_codigo ? `CNES ${p.cnes_codigo}` : "", p.segmento || "", p.cidade || "", p.bairro || "",
+          [p.logradouro, p.numero, p.complemento].filter(Boolean).join(", "), p.cep || "", telefonesDe(p).map((t) => t.tel).join(" / "), zapDe(p) || "", emailDe(p) || "",
+          p.contato_nome || "", statusP(p.status).nome, p.situacao || "", m.rede ? `rede (${m.rede})` : "", m.contador ? "sim" : "", p.obs || ""]);
+      }
+      ws.columns.forEach((c, i) => { c.width = [28, 34, 20, 22, 16, 18, 36, 10, 30, 30, 28, 18, 14, 10, 10, 10, 30][i]; });
+      ws.views = [{ state: "frozen", ySplit: 1 }]; ws.autoFilter = { from: "A1", to: "Q1" };
+    } else {
+      const ws = wb.addWorksheet("Roteiro de visita");
+      ws.addRow(["ROTEIRO DE VISITA"]).font = { bold: true, size: 14 };
+      for (const c of roteiro(fil)) {
+        ws.addRow([]); ws.addRow([c.cidade.toUpperCase()]).font = { bold: true, size: 13 };
+        for (const b of c.bairros) {
+          ws.addRow([`Bairro: ${b.bairro}`]).font = { bold: true };
+          ws.addRow(["", "Empresa", "Endereço", "Telefone", "Segmento", "Status", "Visitado? / anotações"]).font = { bold: true, color: { argb: "FF64748B" } };
+          for (const p of b.prospects) ws.addRow(["☐", nomeDe(p), [p.logradouro, p.numero, p.complemento].filter(Boolean).join(", "), (telefonesDe(p)[0] || {}).tel || "", p.segmento || "", statusP(p.status).nome, ""]);
+        }
+      }
+      ws.columns.forEach((c, i) => { c.width = [4, 34, 40, 18, 22, 14, 30][i]; });
+    }
+    baixar(new Blob([await wb.xlsx.writeBuffer()]), modo === "lista" ? "Prospects.xlsx" : "Roteiro_de_visita.xlsx");
+  };
+
+  if (!lista.length) return <div className="card stack" style={{ gap: 8 }}><b>Nenhuma empresa ainda.</b><span className="hint">Use “🔎 Buscar empresas”: escolha as cidades e os segmentos e o LicitaPro traz as empresas da Receita e do CNES.</span>{irBuscar && <button className="btn sm" style={{ alignSelf: "flex-start" }} onClick={irBuscar}>🔎 Buscar empresas</button>}</div>;
+  return (
+    <div className="card stack" style={{ gap: 10 }}>
+      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
+        <input className="input" style={{ flex: "1 1 200px" }} placeholder="Procurar nome, CNPJ ou bairro" value={q} onChange={(e) => setQ(e.target.value)} />
+        <select className="input" style={{ flex: "0 1 170px" }} value={fC} onChange={(e) => setFC(e.target.value)} aria-label="Cidade"><option value="">Todas as cidades</option>{cidades.map((c) => <option key={c}>{c}</option>)}</select>
+        <select className="input" style={{ flex: "0 1 200px" }} value={fS} onChange={(e) => setFS(e.target.value)} aria-label="Segmento"><option value="">Todos os segmentos</option>{segs.map((s) => <option key={s.id}>{s.nome}</option>)}</select>
+        <select className="input" style={{ flex: "0 1 160px" }} value={fSt} onChange={(e) => setFSt(e.target.value)} aria-label="Status"><option value="">Todos os status</option>{STATUS_P.map((s) => <option key={s.id} value={s.id}>{s.nome}</option>)}</select>
+      </div>
+      <div className="row-inline" style={{ gap: 14, flexWrap: "wrap", alignItems: "center" }}>
+        <label className="row-inline" style={{ gap: 4 }}><input type="checkbox" checked={comTel} onChange={(e) => setComTel(e.target.checked)} /> Tem telefone</label>
+        <label className="row-inline" style={{ gap: 4 }}><input type="checkbox" checked={rede} onChange={(e) => setRede(e.target.checked)} /> Só redes</label>
+        <label className="row-inline" style={{ gap: 4 }}><input type="checkbox" checked={inativas} onChange={(e) => setInativas(e.target.checked)} /> Mostrar baixadas/inaptas/suspensas</label>
+        <span className="hint" style={{ flex: 1 }}>{fil.length} empresa(s)</span>
+        <button className="btn ghost sm" onClick={() => exportar("lista")} disabled={!fil.length}>⬇ Excel</button>
+        <button className="btn ghost sm" onClick={() => exportar("roteiro")} disabled={!fil.length}>🗺 Roteiro de visita</button>
+      </div>
+      <div style={{ overflowX: "auto" }}>
+        <table className="itab">
+          <thead><tr><th>Nome fantasia / razão social</th><th>Cidade</th><th>Segmento</th><th>Telefone</th><th>WhatsApp</th><th>Status</th></tr></thead>
+          <tbody>{fil.slice(0, 500).map((p) => {
+            const m = mk.get(p.id), tel = telefonesDe(p), zap = zapDe(p);
+            return (
+              <tr key={p.id} style={{ cursor: "pointer", opacity: ativa(p) ? 1 : 0.55 }} onClick={() => onAbrir(p.id)}>
+                <td><b>{nomeDe(p)}</b>{p.nome_fantasia && <div className="hint">{p.razao_social}</div>}
+                  <div className="row-inline" style={{ gap: 4, flexWrap: "wrap" }}>
+                    {m.rede > 0 && <span className="tag warn">rede ({m.rede})</span>}
+                    {m.contador && <span className="tag" title="Mesmo telefone/e-mail em várias empresas">provável contador</span>}
+                    {!ativa(p) && <span className="tag" style={{ color: "var(--red)" }}>{p.situacao}</span>}
+                    {p.situacao === "CNES" && <span className="tag">só no CNES</span>}
+                  </div></td>
+                <td>{p.cidade}{p.bairro ? <div className="hint">{p.bairro}</div> : null}</td>
+                <td>{p.segmento || "—"}</td>
+                <td style={{ whiteSpace: "nowrap" }}>{tel.length ? tel.slice(0, 2).map((t) => <div key={t.tel}>{t.tel}</div>) : <span className="hint">—</span>}</td>
+                <td>{zap ? <a href={zap} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>💬 abrir</a> : <span className="hint">—</span>}</td>
+                <td><span className="tag" style={{ color: statusP(p.status).cor, border: `1px solid ${statusP(p.status).cor}`, background: "transparent" }}>{statusP(p.status).nome}</span>{p.visita_em && p.status === "visita_agendada" ? <div className="hint">{fmtData(p.visita_em + "T12:00:00")}</div> : null}</td>
+              </tr>
+            );
+          })}</tbody>
+        </table>
+        {fil.length > 500 && <p className="hint">Mostrando 500 de {fil.length}. Use os filtros (o Excel leva todas).</p>}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- Ficha ---------------- */
+function Ficha({ ctx, pode, p, lista, clientes, salvar, onFechar, onClientes, onOrcamento }) {
+  const [f, setF] = useState({ contato_nome: p.contato_nome || "", contato_cargo: p.contato_cargo || "", email_manual: p.email_manual || "", obs: p.obs || "", visita_em: p.visita_em || "" });
+  const [novoTel, setNovoTel] = useState("");
   const [tipo, setTipo] = useState(TIPOS_CONTATO[0]);
   const [resumo, setResumo] = useState("");
-  const [prox, setProx] = useState("");
-  const [proxQue, setProxQue] = useState("");
   const [busy, setBusy] = useState(false);
-  const zap = linkZap(p.whatsapp || p.telefone);
+  const m = useMemo(() => marcas(lista).get(p.id), [lista, p.id]);
+  const tels = telefonesDe(p);
   const cliente = p.cliente_id && clientes.find((c) => c.id === p.cliente_id);
-  const hist = [...(p.historico || [])].reverse();
-  const caixa = React.useRef(null);
-  useEffect(() => { if (caixa.current) caixa.current.scrollIntoView({ behavior: "smooth", block: "start" }); }, []);
+  const filiais = p.cnpj_raiz ? lista.filter((x) => x.cnpj_raiz === p.cnpj_raiz && x.id !== p.id) : [];
+  const evento = (t, r) => ({ em: new Date().toISOString(), tipo: t, resumo: r, por: quem(ctx.email) });
 
+  const guardar = async () => {
+    setBusy(true);
+    const d = await salvar(Object.fromEntries(Object.entries(f).map(([k, v]) => [k, String(v || "").trim() || null])), p.id);
+    setBusy(false); if (d) ctx.notify("Ficha salva");
+  };
+  const addTel = async () => {
+    const t = normalizarTelefone(novoTel);
+    if (!t) return ctx.notify("Telefone inválido. Use DDD + número.");
+    if (tels.some((x) => x.chave === t.chave)) return ctx.notify("Esse telefone já está na ficha.");
+    const d = await salvar({ telefones_manuais: [...(p.telefones_manuais || []), t.tel], fontes: [...new Set([...(p.fontes || []), "manual"])] }, p.id);
+    if (d) setNovoTel("");
+  };
+  const tirarTel = (tel) => salvar({ telefones_manuais: (p.telefones_manuais || []).filter((x) => normalizarTelefone(x)?.tel !== tel) }, p.id);
+  const mudarStatus = async (st) => {
+    if (st === p.status) return;
+    if (st === "visita_agendada" && !f.visita_em) ctx.notify("Escolha a data em “Visita em” e clique em Salvar ficha.");
+    await salvar({ status: st, historico: [...(p.historico || []), evento("🔀 Status", `${statusP(p.status).nome} → ${statusP(st).nome}`)] }, p.id);
+  };
   const registrar = async () => {
     if (!resumo.trim()) return ctx.notify("Escreva o que foi conversado.");
-    setBusy(true);
-    const novo = { em: new Date().toISOString(), tipo, resumo: resumo.trim(), por: quem(ctx.email) };
-    const patch = { historico: [...(p.historico || []), novo], proximo_em: prox || null, proximo_o_que: proxQue.trim() || null };
-    if (p.etapa === "novo") patch.etapa = "contatado";
+    const patch = { historico: [...(p.historico || []), evento(tipo, resumo.trim())] };
+    if (p.status === "novo") patch.status = "contatado";
+    if (tipo === "🚗 Visita" && ["novo", "contatado", "visita_agendada"].includes(p.status)) patch.status = "visitado";
     const d = await salvar(patch, p.id);
-    setBusy(false);
-    if (d) { setResumo(""); setProx(""); setProxQue(""); ctx.notify("Contato registrado"); }
+    if (d) setResumo("");
   };
-  const mudarEtapa = async (etapa) => {
-    const patch = { etapa };
-    if (etapa === "perdido") { const m = prompt("Por que perdemos? (preço, já tem fornecedor, sem interesse…)"); if (m === null) return; patch.motivo_perda = m || null; patch.proximo_em = null; }
-    patch.historico = [...(p.historico || []), { em: new Date().toISOString(), tipo: "🔀 Etapa", resumo: `Etapa: ${etapaP(p.etapa).nome} → ${etapaP(etapa).nome}${patch.motivo_perda ? ` (${patch.motivo_perda})` : ""}`, por: quem(ctx.email) }];
-    await salvar(patch, p.id);
-  };
-  const virarCliente = async () => {
+  const criarOrcamento = async () => {
     setBusy(true);
-    let cli = clientes.find((c) => p.cnpj && soDig(c.cnpj_cpf) === soDig(p.cnpj));
+    let cli = cliente || (p.cnpj && clientes.find((c) => soDig(c.cnpj_cpf) === p.cnpj));
     if (!cli) {
       const { data, error } = await sb.from("clientes").insert({
-        nome: p.nome, cnpj_cpf: p.cnpj || null, endereco: [p.endereco, [p.cidade, p.uf].filter(Boolean).join("/")].filter(Boolean).join(" · ") || null,
-        telefone: p.whatsapp || p.telefone || null, email: p.email || null, obs: p.contato_nome ? `Contato: ${p.contato_nome}${p.contato_cargo ? ` (${p.contato_cargo})` : ""}` : null,
+        nome: p.razao_social, cnpj_cpf: p.cnpj ? fmtCnpj(p.cnpj) : null,
+        endereco: [enderecoDe(p), [p.cidade, p.uf].filter(Boolean).join("/"), p.cep && `CEP ${p.cep}`].filter(Boolean).join(" · ") || null,
+        telefone: tels.map((t) => t.tel).slice(0, 2).join(" / ") || null, email: f.email_manual || emailDe(p) || null,
+        obs: [p.nome_fantasia && `Fantasia: ${p.nome_fantasia}`, f.contato_nome && `Contato: ${f.contato_nome}${f.contato_cargo ? ` (${f.contato_cargo})` : ""}`].filter(Boolean).join(" · ") || null,
       }).select().single();
       if (error) { setBusy(false); return ctx.notify(errMsg(error)); }
       cli = data;
     }
-    await salvar({ cliente_id: cli.id, etapa: p.etapa === "cliente" ? "cliente" : p.etapa === "orcamento" ? "orcamento" : "interessado", historico: [...(p.historico || []), { em: new Date().toISOString(), tipo: "👤 Cadastro", resumo: `Cadastrado em Clientes (código ${cli.codigo})`, por: quem(ctx.email) }] }, p.id);
-    setBusy(false);
+    await salvar({ cliente_id: cli.id, status: "cadastrado", historico: [...(p.historico || []), evento("🧾 Orçamento", `Cliente ${cli.codigo} · orçamento aberto`)] }, p.id);
     await onClientes();
-    ctx.notify(`Cadastrado em Clientes (código ${cli.codigo}).`);
-    return cli;
-  };
-  const fazerOrcamento = async () => {
-    const cli = cliente || (await virarCliente());
-    if (!cli) return;
-    if (p.etapa !== "cliente" && p.etapa !== "orcamento") await salvar({ etapa: "orcamento" }, p.id);
+    setBusy(false);
     onOrcamento(cli.id);
   };
+  const campo = (k, rot, flex = "1 1 200px", tp = "text") => (
+    <label className="stack" style={{ gap: 2, flex }}><span className="hint">{rot}</span><input type={tp} className="input" value={f[k]} disabled={!pode} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>
+  );
+  const hist = [...(p.historico || [])].reverse();
 
   return (
-    <div ref={caixa} className="card stack" style={{ gap: 12, border: `2px solid ${etapaP(p.etapa).cor}`, scrollMarginTop: 12 }}>
+    <div className="card stack" style={{ gap: 12, border: `2px solid ${statusP(p.status).cor}` }}>
       <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-start" }}>
-        <div style={{ flex: "1 1 300px" }}>
-          <h3 style={{ margin: 0 }}>{p.fantasia || p.nome}</h3>
-          <div className="hint">{[p.fantasia && p.nome, p.cnpj, p.segmento, [p.cidade, p.uf].filter(Boolean).join("/")].filter(Boolean).join(" · ")}</div>
-          {p.endereco && <div className="hint">{p.endereco}</div>}
-          <div style={{ marginTop: 6 }}>{[p.contato_nome && `👤 ${p.contato_nome}${p.contato_cargo ? ` (${p.contato_cargo})` : ""}`, p.telefone && `📞 ${p.telefone}`, p.whatsapp && `💬 ${p.whatsapp}`, p.email && `✉ ${p.email}`].filter(Boolean).join(" · ") || <span className="hint">Sem contato cadastrado</span>}</div>
-          {p.valor_estimado ? <div className="hint">Potencial: {brl(p.valor_estimado)}/mês · Origem: {p.origem || "—"} · Responsável: {p.responsavel || "—"}</div> : null}
-          {p.obs && <div className="hint" style={{ whiteSpace: "pre-wrap" }}>📝 {p.obs}</div>}
-          {p.motivo_perda && <div style={{ color: "var(--red)" }}>Perdido: {p.motivo_perda}</div>}
-          {cliente && <div style={{ color: "var(--green)" }}>✓ Em Clientes: {cliente.codigo} · {cliente.nome}</div>}
+        <div style={{ flex: "1 1 320px" }}>
+          <h3 style={{ margin: 0 }}>{nomeDe(p)}</h3>
+          {p.nome_fantasia && <div>{p.razao_social}</div>}
+          <div className="hint">{[p.cnpj && fmtCnpj(p.cnpj), p.matriz_filial, p.cnes_codigo && `CNES ${p.cnes_codigo}`].filter(Boolean).join(" · ")}</div>
+          <div className="row-inline" style={{ gap: 4, flexWrap: "wrap", marginTop: 4 }}>
+            <span className="tag" style={{ color: ativa(p) ? "var(--green)" : "var(--red)" }}>{p.situacao === "CNES" ? "Só no CNES (profissional com CPF)" : `Receita: ${p.situacao || "—"}`}</span>
+            {m.rede > 0 && <span className="tag warn">rede: {m.rede} CNPJs com a mesma raiz</span>}
+            {m.contador && <span className="tag">⚠ provável contador: {[...m.contadorTel, m.contadorEmail].filter(Boolean).join(", ")}</span>}
+          </div>
         </div>
-        <div className="row-inline" style={{ gap: 6, flexWrap: "wrap" }}>
-          {zap && <a className="btn ghost sm" href={zap} target="_blank" rel="noopener noreferrer">💬 WhatsApp</a>}
-          {p.telefone && <a className="btn ghost sm" href={`tel:${soDig(p.telefone)}`}>📞 Ligar</a>}
-          {p.email && <a className="btn ghost sm" href={`mailto:${p.email}`}>✉ E-mail</a>}
-          {pode && <button className="btn ghost sm" onClick={onEditar}>Editar</button>}
-          {pode && ctx.admin && <button className="btn ghost sm" onClick={onApagar}>Apagar</button>}
-          <button className="btn ghost sm" onClick={onFechar}>Fechar ✕</button>
+        <button className="btn ghost sm" onClick={onFechar}>← Voltar à lista</button>
+      </div>
+
+      <div className="row-inline" style={{ gap: 16, flexWrap: "wrap", alignItems: "flex-start" }}>
+        <div className="stack" style={{ gap: 4, flex: "1 1 300px" }}>
+          <b style={{ fontSize: 13 }}>Dados cadastrais</b>
+          <span>📍 {enderecoDe(p) || "—"}<br /><span className="hint">{[p.cidade, p.uf].filter(Boolean).join("/")}{p.cep ? ` · CEP ${p.cep}` : ""}</span></span>
+          <span>🏷 {p.segmento || "—"}{p.cnae_principal ? <span className="hint"> · CNAE principal {fmtCnae(p.cnae_principal)}{p.cnae_descricao ? ` — ${p.cnae_descricao}` : ""}</span> : null}</span>
+          {p.cnaes_secundarios && p.cnaes_secundarios.length > 0 && <span className="hint">Secundários: {p.cnaes_secundarios.slice(0, 8).map(fmtCnae).join(", ")}{p.cnaes_secundarios.length > 8 ? "…" : ""}</span>}
+          {filiais.length > 0 && <span className="hint">Mesma rede: {filiais.map((x) => `${nomeDe(x)} (${x.cidade})`).join("; ")}</span>}
+          <span className="hint">Fontes: {(p.fontes || []).join(", ")} · atualizado em {fmtData(p.fonte_em)}</span>
+          {cliente && <span style={{ color: "var(--green)" }}>✓ Em Clientes: {cliente.codigo} · {cliente.nome}</span>}
+        </div>
+        <div className="stack" style={{ gap: 4, flex: "1 1 300px" }}>
+          <b style={{ fontSize: 13 }}>Contatos</b>
+          {tels.length === 0 && <span className="hint">Nenhum telefone nas fontes. Acrescente um (ex.: do Google Maps).</span>}
+          {tels.map((t) => (
+            <div key={t.chave} className="row-inline" style={{ gap: 6, flexWrap: "wrap" }}>
+              <a href={`tel:${t.chave}`}>📞 {t.tel}</a>
+              {t.zap && <a className="btn ghost sm" href={t.zap} target="_blank" rel="noopener noreferrer">💬 WhatsApp</a>}
+              <span className="hint">{t.fonte}{m.contadorTel.includes(t.tel) ? " · repetido em outras empresas (contador?)" : ""}</span>
+              {pode && t.fonte === "manual" && <button className="btn ghost sm" onClick={() => tirarTel(t.tel)}>tirar</button>}
+            </div>
+          ))}
+          {pode && <div className="row-inline" style={{ gap: 6 }}><input className="input" style={{ flex: "0 1 180px" }} placeholder="(38) 99999-0000" value={novoTel} onChange={(e) => setNovoTel(e.target.value)} /><button className="btn ghost sm" onClick={addTel}>+ telefone</button></div>}
+          {[["CNES", p.email_cnes], ["Receita", p.email_receita]].filter(([, e]) => e).map(([fo, e]) => <span key={fo}>✉ <a href={`mailto:${e}`}>{e}</a> <span className="hint">{fo}</span></span>)}
         </div>
       </div>
 
-      {pode && <div className="row-inline" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-        <span className="hint">Etapa:</span>
-        {ETAPAS_P.map((e) => <button key={e.id} type="button" className={`btn sm${p.etapa === e.id ? "" : " ghost"}`} style={p.etapa === e.id ? { background: e.cor, borderColor: e.cor } : { color: e.cor }} onClick={() => p.etapa !== e.id && mudarEtapa(e.id)}>{e.nome}</button>)}
-        <span style={{ flex: 1 }} />
-        {!cliente && <button className="btn ghost sm" onClick={virarCliente} disabled={busy}>👤 Cadastrar em Clientes</button>}
-        <button className="btn sm" onClick={fazerOrcamento} disabled={busy}>🧾 Fazer orçamento</button>
+      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
+        {campo("contato_nome", "Responsável (com quem falar)")}{campo("contato_cargo", "Cargo", "1 1 150px")}{campo("email_manual", "E-mail (à mão)", "1 1 200px")}
+        {campo("visita_em", "Visita em", "0 1 160px", "date")}
+      </div>
+      <label className="stack" style={{ gap: 2 }}><span className="hint">Observações (o que compram, de quem compram hoje, volume…)</span>
+        <textarea className="input" rows={3} value={f.obs} disabled={!pode} onChange={(e) => setF({ ...f, obs: e.target.value })} /></label>
+      {pode && <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
+        <button className="btn sm" onClick={guardar} disabled={busy}>Salvar ficha</button>
+        <button className="btn sm" style={{ background: "var(--green)", borderColor: "var(--green)" }} onClick={criarOrcamento} disabled={busy}>🧾 Criar orçamento</button>
       </div>}
 
-      {pode && ATIVAS_P.includes(p.etapa) && (
-        <div className="stack" style={{ gap: 8, padding: 10, background: "var(--line)", borderRadius: 8 }}>
-          <b style={{ fontSize: 13 }}>Registrar contato</b>
-          <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
-            <select className="input" style={{ flex: "0 1 150px" }} value={tipo} onChange={(e) => setTipo(e.target.value)} aria-label="Tipo de contato">{TIPOS_CONTATO.map((t) => <option key={t}>{t}</option>)}</select>
-            <input className="input" style={{ flex: "1 1 300px" }} placeholder="O que foi conversado" value={resumo} onChange={(e) => setResumo(e.target.value)} />
-          </div>
-          <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            <span className="hint">Próximo retorno</span>
-            <input type="date" className="input" style={{ flex: "0 1 160px" }} value={prox} onChange={(e) => setProx(e.target.value)} aria-label="Próximo retorno" />
-            {[["+2 dias", 2], ["+1 semana", 7], ["+15 dias", 15], ["+1 mês", 30]].map(([t, d]) => <button key={t} type="button" className="btn ghost sm" onClick={() => { const x = new Date(h + "T12:00:00"); x.setDate(x.getDate() + d); setProx(x.toISOString().slice(0, 10)); }}>{t}</button>)}
-            <input className="input" style={{ flex: "1 1 200px" }} placeholder="O que fazer (mandar tabela, visitar…)" value={proxQue} onChange={(e) => setProxQue(e.target.value)} />
-            <button className="btn sm" onClick={registrar} disabled={busy}>Registrar</button>
-          </div>
-          {p.proximo_em && <span className="hint">Retorno marcado: <Retorno p={p} h={h} /> (registrar um contato sem data apaga o retorno)</span>}
+      <div className="row-inline" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+        <span className="hint">Status:</span>
+        {STATUS_P.map((s) => <button key={s.id} type="button" disabled={!pode} className={`btn sm${p.status === s.id ? "" : " ghost"}`} style={p.status === s.id ? { background: s.cor, borderColor: s.cor } : { color: s.cor }} onClick={() => mudarStatus(s.id)}>{s.nome}</button>)}
+      </div>
+
+      {pode && <div className="stack" style={{ gap: 8, padding: 10, background: "var(--line-2)", borderRadius: 8 }}>
+        <b style={{ fontSize: 13 }}>Registrar contato</b>
+        <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
+          <select className="input" style={{ flex: "0 1 150px" }} value={tipo} onChange={(e) => setTipo(e.target.value)} aria-label="Tipo de contato">{TIPOS_CONTATO.map((t) => <option key={t}>{t}</option>)}</select>
+          <input className="input" style={{ flex: "1 1 300px" }} placeholder="O que foi conversado" value={resumo} onChange={(e) => setResumo(e.target.value)} />
+          <button className="btn sm" onClick={registrar}>Registrar</button>
         </div>
-      )}
+      </div>}
 
       <div className="stack" style={{ gap: 4 }}>
         <b style={{ fontSize: 13 }}>Histórico ({hist.length})</b>
@@ -381,7 +388,68 @@ function Detalhe({ ctx, pode, p, h, clientes, salvar, onFechar, onEditar, onApag
             <div>{x.resumo}</div>
           </div>
         ))}
-        <span className="hint">Cadastrado em {fmtData(p.criado_em)}{p.criado_por ? ` por ${p.criado_por}` : ""}.</span>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- ⚙ Segmentos e cidades ---------------- */
+function Ajustes({ ctx, pode, segs, cids, recarregar }) {
+  const [munis, setMunis] = useState(null);
+  const [nova, setNova] = useState("");
+  const [novoSeg, setNovoSeg] = useState({ nome: "", cnaes: "", palavras: "" });
+  const lerCnaes = (s) => String(s || "").split(/[,;]+/).map(soDig).filter((d) => d.length === 7).map(Number);
+  const lerPalavras = (s) => String(s || "").split(",").map((w) => w.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/^\s+/, "")).filter((w) => w.trim());
+  const upd = async (tab, id, patch) => { const { error } = await sb.from(tab).update(patch).eq("id", id); if (error) return ctx.notify(errMsg(error)); recarregar(); };
+
+  const abrirMunis = async () => { try { const r = await chamarRobo({ acao: "municipios", uf: "MG" }, FUNCAO); setMunis(r.municipios); } catch (e) { ctx.notify(errMsg(e)); } };
+  const addCidade = async () => {
+    const m = (munis || []).find((x) => normal(x.nome) === normal(nova));
+    if (!m) return ctx.notify("Escolha a cidade da lista do IBGE.");
+    const { error } = await sb.from("prospeccao_cidades").insert({ nome: m.nome, uf: "MG", ibge: m.ibge });
+    if (error) return ctx.notify(/duplicate/.test(error.message) ? "Essa cidade já está na lista." : errMsg(error));
+    setNova(""); recarregar();
+  };
+  const addSeg = async () => {
+    const cnaes = lerCnaes(novoSeg.cnaes);
+    if (!novoSeg.nome.trim() || !cnaes.length) return ctx.notify("Informe o nome e pelo menos um CNAE com 7 números (ex.: 8630-5/04).");
+    const { error } = await sb.from("prospeccao_segmentos").insert({ nome: novoSeg.nome.trim(), cnaes, palavras: lerPalavras(novoSeg.palavras), ordem: segs.length + 1 });
+    if (error) return ctx.notify(errMsg(error));
+    setNovoSeg({ nome: "", cnaes: "", palavras: "" }); recarregar();
+  };
+
+  return (
+    <div className="stack" style={{ gap: 12 }}>
+      <div className="card stack" style={{ gap: 8 }}>
+        <b>Segmentos e CNAEs</b>
+        <span className="hint">CNAE com 7 números (8630-5/04 ou 8630504), separados por vírgula. “Palavras do nome” classificam quem só está no CNES (sem CNAE); espaço no fim = palavra inteira.</span>
+        <div style={{ overflowX: "auto" }}><table className="itab"><thead><tr><th>Ativo</th><th>Segmento</th><th>CNAEs</th><th>Palavras do nome (CNES)</th></tr></thead>
+          <tbody>{segs.map((s) => (
+            <tr key={s.id}>
+              <td><input type="checkbox" checked={s.ativo} disabled={!pode} onChange={(e) => upd("prospeccao_segmentos", s.id, { ativo: e.target.checked })} aria-label={`Ativar ${s.nome}`} /></td>
+              <td>{s.nome}</td>
+              <td><input className="input mini" style={{ width: "100%", minWidth: 220 }} disabled={!pode} defaultValue={s.cnaes.map(fmtCnae).join(", ")} onBlur={(e) => { const c = lerCnaes(e.target.value); if (c.length && c.join() !== s.cnaes.join()) upd("prospeccao_segmentos", s.id, { cnaes: c }); }} /></td>
+              <td><input className="input mini" style={{ width: "100%", minWidth: 200 }} disabled={!pode} defaultValue={s.palavras.join(",")} onBlur={(e) => { const w = lerPalavras(e.target.value); if (w.join() !== s.palavras.join()) upd("prospeccao_segmentos", s.id, { palavras: w }); }} /></td>
+            </tr>
+          ))}</tbody></table></div>
+        {pode && <div className="row-inline" style={{ gap: 6, flexWrap: "wrap" }}>
+          <input className="input" style={{ flex: "1 1 180px" }} placeholder="Novo segmento" value={novoSeg.nome} onChange={(e) => setNovoSeg({ ...novoSeg, nome: e.target.value })} />
+          <input className="input" style={{ flex: "1 1 200px" }} placeholder="CNAEs" value={novoSeg.cnaes} onChange={(e) => setNovoSeg({ ...novoSeg, cnaes: e.target.value })} />
+          <input className="input" style={{ flex: "1 1 200px" }} placeholder="Palavras (opcional)" value={novoSeg.palavras} onChange={(e) => setNovoSeg({ ...novoSeg, palavras: e.target.value })} />
+          <button className="btn sm" onClick={addSeg}>+ Segmento</button>
+        </div>}
+      </div>
+      <div className="card stack" style={{ gap: 8 }}>
+        <b>Cidades</b>
+        <div className="row-inline" style={{ gap: 6, flexWrap: "wrap" }}>
+          {cids.map((c) => <label key={c.id} className="tag" style={{ fontSize: 13, padding: "4px 10px" }} title={`IBGE ${c.ibge}`}><input type="checkbox" checked={c.ativo} disabled={!pode} onChange={(e) => upd("prospeccao_cidades", c.id, { ativo: e.target.checked })} /> {c.nome}/{c.uf}</label>)}
+        </div>
+        {pode && (munis ? <div className="row-inline" style={{ gap: 6 }}>
+          <input className="input" style={{ flex: "0 1 260px" }} list="munis-mg" placeholder="Cidade de MG" value={nova} onChange={(e) => setNova(e.target.value)} />
+          <datalist id="munis-mg">{munis.map((m) => <option key={m.ibge} value={m.nome} />)}</datalist>
+          <button className="btn sm" onClick={addCidade}>+ Cidade</button>
+        </div> : <button className="btn ghost sm" style={{ alignSelf: "flex-start" }} onClick={abrirMunis}>+ Acrescentar cidade (lista do IBGE)</button>)}
+        <span className="hint">Desmarcar tira a cidade da busca; as empresas já trazidas continuam na lista. Montes Claros fica de fora (já tem representante).</span>
       </div>
     </div>
   );
