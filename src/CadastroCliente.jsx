@@ -9,6 +9,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { sb, errMsg, fmtData } from "./util.js";
 import { novaPagina, renderizar, montarPdf, lerDocs } from "./escaner.js";
 import { soDig, fmtCnpj, normalizarTelefone } from "./prospeccao.js";
+import { fichaPdf, fichaTexto } from "./fichaCadastral.js";
 
 const BUCKET = "clientes-docs";
 const quem = (email) => String(email || "").split("@")[0].split(".")[0] || null;
@@ -153,6 +154,60 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
     carregarDocs(id);
   };
 
+  /* ---- Ficha cadastral (PDF): baixar, imprimir, WhatsApp ---- */
+  const [comDocs, setComDocs] = useState(true);
+  const [prontos, setProntos] = useState(null); // arquivos prontos quando o celular pede um 2º toque para compartilhar
+  const nomeFicha = () => `Ficha cadastral - ${slug(f.fantasia || f.nome).replace(/_/g, " ")}.pdf`;
+  const gerarFicha = async () => {
+    const cid = pode ? await gravar(false) : id; // grava o que foi digitado antes de montar a ficha
+    if (!cid) return null;
+    const lista = docsLista.map((d) => ({ ...d, entregue: docs.find((x) => x.tipo === d.nome) || null }))
+      .concat(extras.map((x) => ({ nome: x.tipo, obrigatorio: false, entregue: x })));
+    return fichaPdf({ cli: f, empresa: cfg.cabecalho || {}, docs: lista, por: (cliente && cliente.cadastrado_por) || quem(ctx.email), codigo });
+  };
+  const baixarBlob = (blob, nome) => { const u = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = u; a.download = nome; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); };
+  const baixarFicha = async () => { setBusy(true); try { const b = await gerarFicha(); if (b) baixarBlob(b, nomeFicha()); } catch (e) { ctx.notify(errMsg(e)); } setBusy(false); };
+  const imprimirFicha = async () => {
+    const janela = ctx.celular ? window.open("", "_blank") : null; // abre já no toque (o celular bloqueia janela aberta depois)
+    setBusy(true);
+    try {
+      const b = await gerarFicha();
+      if (!b) { janela && janela.close(); return; }
+      const u = URL.createObjectURL(b);
+      if (janela) { janela.location.href = u; return; }
+      const fr = document.createElement("iframe");
+      fr.style.cssText = "position:fixed;width:0;height:0;border:0;right:0;bottom:0";
+      fr.src = u; document.body.appendChild(fr);
+      fr.onload = () => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch { window.open(u, "_blank"); } setTimeout(() => fr.remove(), 60000); };
+    } catch (e) { ctx.notify(errMsg(e)); } finally { setBusy(false); }
+  };
+  const compartilhar = async (arqs) => {
+    const texto = fichaTexto(f, codigo);
+    if (navigator.canShare && navigator.canShare({ files: arqs })) {
+      try { await navigator.share({ files: arqs, title: nomeFicha().replace(/\.pdf$/, ""), text: texto }); setProntos(null); return; }
+      catch (e) { if (e && e.name === "AbortError") { setProntos(null); return; } setProntos(arqs); return; } // tempo do toque passou: pede "Enviar agora"
+    }
+    // computador / navegador sem compartilhar arquivo: baixa os arquivos e abre o WhatsApp com o resumo
+    arqs.forEach((a) => baixarBlob(a, a.name));
+    window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, "_blank", "noopener");
+    ctx.notify("Arquivos baixados: anexe-os na conversa do WhatsApp que abriu.");
+  };
+  const enviarZap = async () => {
+    setBusy(true); setProntos(null);
+    try {
+      const b = await gerarFicha();
+      if (!b) return;
+      const arqs = [new File([b], nomeFicha(), { type: "application/pdf" })];
+      if (comDocs) for (const x of docs) {
+        const { data, error } = await sb.storage.from(BUCKET).download(x.caminho);
+        if (error || !data) { ctx.notify(`Não baixei "${x.tipo}": ${errMsg(error)}`); continue; }
+        const ext = (x.nome_arquivo || "").split(".").pop() || "pdf";
+        arqs.push(new File([data], `${slug(x.tipo).replace(/_/g, " ")}.${ext}`, { type: data.type || (ext === "pdf" ? "application/pdf" : "image/jpeg") }));
+      }
+      await compartilhar(arqs);
+    } catch (e) { ctx.notify(errMsg(e)); } finally { setBusy(false); }
+  };
+
   const campo = (k, rot, flex = "1 1 200px", props = {}) => (
     <label className="stack" style={{ gap: 2, flex }}><span className="hint">{rot}</span>
       <input className="input" value={f[k] || ""} disabled={!pode} onChange={(e) => set(k, e.target.value)} {...props} /></label>
@@ -218,6 +273,17 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
         {extras.length > 0 && <div className="stack" style={{ gap: 4 }}><b style={{ fontSize: 13 }}>Outros</b>{extras.map((x) => <LinhaDoc key={x.id} x={x} pode={pode} ver={ver} apagar={apagar} mostrarTipo />)}</div>}
         {pode && <button className="btn ghost sm" style={{ alignSelf: "flex-start" }} onClick={() => { const n = prompt("Nome do documento:"); if (n && n.trim()) setEscaneando({ nome: n.trim(), validade: true }); }}>📷 Escanear outro documento</button>}
       </div>
+      {(id || pode) && <div className="card stack" style={{ gap: 8 }}>
+        <b>🧾 Ficha cadastral</b>
+        <span className="hint">PDF com os dados e a lista de documentos, para cadastrar no outro sistema, imprimir ou mandar pelo WhatsApp.{pode && " Salva o que foi digitado antes de montar."}</span>
+        <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <button className="btn sm" onClick={baixarFicha} disabled={busy}>⬇ Baixar PDF</button>
+          <button className="btn ghost sm" onClick={imprimirFicha} disabled={busy}>🖨 Imprimir</button>
+          <button className="btn sm" style={{ background: "#25D366", borderColor: "#25D366" }} onClick={enviarZap} disabled={busy}>💬 Enviar pelo WhatsApp</button>
+          {docs.length > 0 && <label className="row-inline hint" style={{ gap: 4 }}><input type="checkbox" checked={comDocs} onChange={(e) => setComDocs(e.target.checked)} /> junto com os {docs.length} documento(s)</label>}
+        </div>
+        {prontos && <button className="btn" style={{ background: "#25D366", borderColor: "#25D366", alignSelf: "flex-start" }} onClick={() => compartilhar(prontos)}>💬 Arquivos prontos: enviar agora</button>}
+      </div>}
     </div>
   );
 }
