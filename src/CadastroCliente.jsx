@@ -6,7 +6,7 @@
 // Lista de documentos editável em Orçamentos → Ajustes (orcamentos_config.dados.docs_cadastro).
 // =====================================================================
 import React, { useState, useEffect, useRef } from "react";
-import { sb, errMsg, fmtData } from "./util.js";
+import { sb, errMsg, fmtData, chamarRobo } from "./util.js";
 import { novaPagina, renderizar, montarPdf, lerDocs } from "./escaner.js";
 import { soDig, fmtCnpj, normalizarTelefone } from "./prospeccao.js";
 import { fichaPdf, fichaTexto } from "./fichaCadastral.js";
@@ -83,8 +83,25 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
       const r = await receitaPorCnpj(f.cnpj_cpf);
       setF((x) => ({ ...x, ...Object.fromEntries(Object.entries(r.dados).filter(([k, v]) => v && (["cnpj_cpf", "nome", "fantasia", "endereco", "bairro", "cidade", "uf", "cep"].includes(k) || !x[k]))) }));
       setInfo((r.ativa ? "✓ " : "⚠ ") + r.info);
+      await buscarIE(r.dados.cnpj_cpf, r.dados.uf || f.uf);
     } catch (e) { setInfo("⚠ " + errMsg(e)); }
     setBusy(false);
+  };
+  /** Inscrição estadual pela SEFAZ (CCC, função licita-ie com o certificado A1 da empresa) */
+  const [infoIE, setInfoIE] = useState("");
+  const buscarIE = async (cnpj, uf) => {
+    setInfoIE("Consultando a inscrição estadual na SEFAZ…");
+    try {
+      const r = await chamarRobo({ acao: "consultar", cnpj: soDig(cnpj), uf: uf || "MG" }, "licita-ie");
+      if (r.ok && r.inscricoes.length) {
+        const hab = r.inscricoes.filter((x) => x.situacao === "habilitado");
+        const esc = hab[0] || r.inscricoes[0];
+        set("inscricao_estadual", esc.ie);
+        const outras = r.inscricoes.filter((x) => x !== esc).map((x) => `${x.ie} (${x.situacao})`);
+        setInfoIE(`${esc.situacao === "habilitado" ? "✓" : "⚠"} IE ${esc.ie} pela SEFAZ-${r.uf}: ${esc.situacao}${esc.regime ? ` · ${esc.regime}` : ""}${outras.length ? ` · outras: ${outras.join(", ")}` : ""}`);
+      } else if (r.nao_contribuinte) setInfoIE(`SEFAZ-${r.uf}: não é contribuinte do ICMS (sem inscrição estadual; use "ISENTO" se o outro sistema pedir).`);
+      else setInfoIE(`IE: ${r.mensagem || "a SEFAZ não respondeu"}${r.motivo ? "" : " · preencha à mão"}`);
+    } catch (e) { setInfoIE(`⚠ IE pela SEFAZ: ${errMsg(e)} · preencha à mão`); }
   };
 
   /** Grava o cliente (cria se for novo). Devolve o id. */
@@ -238,6 +255,7 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
           {campo("cnpj_cpf", "CNPJ ou CPF", "1 1 200px", { inputMode: "numeric" })}
           {pode && <button className="btn ghost sm" onClick={buscar} disabled={busy || soDig(f.cnpj_cpf).length !== 14}>🔎 Puxar da Receita</button>}
           {info && <span className="hint" style={{ flex: "1 1 100%" }}>{info}</span>}
+          {infoIE && <span className="hint" style={{ flex: "1 1 100%" }}>{infoIE}</span>}
           {dup && <span style={{ color: "var(--red)", flex: "1 1 100%" }}>Já cadastrado: {dup.codigo} · {dup.nome}</span>}
         </div>
         <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
