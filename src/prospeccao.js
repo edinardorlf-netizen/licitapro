@@ -35,8 +35,20 @@ export function normalizarTelefone(s, dddPadrao = "38") {
   if (n.length === 8 && /^[6-9]/.test(n)) n = "9" + n;
   const celular = n.length === 9 && n[0] === "9";
   if (n.length === 8 && !/^[2-5]/.test(n)) return null;
-  const tel = celular ? `(${ddd}) ${n.slice(0, 5)}-${n.slice(5)}` : `(${ddd}) ${n.slice(0, 4)}-${n.slice(4)}`;
+  const tel = celular ? `(${ddd}) 9 ${n.slice(1, 5)}-${n.slice(5)}` : `(${ddd}) ${n.slice(0, 4)}-${n.slice(4)}`; // (38) 9 9999-9999 · (38) 3333-3333
   return { tel, celular, zap: celular ? `https://wa.me/55${ddd}${n}` : null, chave: ddd + n };
+}
+/** Máscara enquanto digita: (38) 9 9999-9999 (celular) ou (38) 3333-3333 (fixo). antes = valor anterior (apagar o "-" ou o espaço apaga o número antes dele) */
+export function mascaraTelefone(v, antes = "") {
+  let d = soDig(v);
+  if (d.startsWith("55") && d.length >= 12) d = d.slice(2);
+  if (String(v).length < String(antes).length && d === soDig(antes)) d = d.slice(0, -1);
+  d = d.slice(0, 11);
+  if (!d) return "";
+  if (d.length <= 2) return `(${d}`;
+  const ddd = d.slice(0, 2), r = d.slice(2);
+  if (r[0] === "9") return `(${ddd}) 9${r.length > 1 ? " " + r.slice(1, 5) : ""}${r.length > 5 ? "-" + r.slice(5, 9) : ""}`;
+  return `(${ddd}) ${r.slice(0, 4)}${r.length > 4 ? "-" + r.slice(4, 8) : ""}`;
 }
 const telefones = (lista, ddd) => {
   const out = [], vistos = new Set();

@@ -8,7 +8,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { sb, errMsg, fmtData, chamarRobo } from "./util.js";
 import { novaPagina, renderizar, montarPdf, lerDocs } from "./escaner.js";
-import { soDig, fmtCnpj, normalizarTelefone } from "./prospeccao.js";
+import { soDig, fmtCnpj, normalizarTelefone, mascaraTelefone } from "./prospeccao.js";
 import { fichaPdf, fichaTexto } from "./fichaCadastral.js";
 
 const BUCKET = "clientes-docs";
@@ -284,7 +284,9 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
 
   const campo = (k, rot, flex = "1 1 200px", props = {}) => (
     <label className="stack" style={{ gap: 2, flex }}><span className="hint">{rot}</span>
-      <input className="input" value={f[k] || ""} disabled={!pode} onChange={(e) => set(k, e.target.value)} {...props} /></label>
+      <input className="input" value={f[k] || ""} disabled={!pode} {...props}
+        onChange={(e) => set(k, k === "telefone" || k === "whatsapp" ? mascaraTelefone(e.target.value, f[k]) : e.target.value)}
+        onBlur={k === "telefone" || k === "whatsapp" ? (e) => { const t = normalizarTelefone(e.target.value); if (t) set(k, t.tel); } : undefined} /></label>
   );
   const extras = docs.filter((x) => !docsLista.some((d) => d.nome === x.tipo));
 
@@ -339,9 +341,9 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
         </div>
         <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
           {campo("contato_nome", "Responsável / com quem falar", "1 1 180px")}{campo("contato_cargo", "Cargo", "1 1 130px")}
-          {campo("telefone", "Telefone", "1 1 140px", { inputMode: "tel" })}
+          {campo("telefone", "Telefone", "1 1 140px", { inputMode: "tel", placeholder: "(38) 9 9999-9999" })}
           <div className="stack" style={{ gap: 4, flex: "1 1 140px" }}>
-            {campo("whatsapp", "WhatsApp", "1 1 auto", { inputMode: "tel" })}
+            {campo("whatsapp", "WhatsApp", "1 1 auto", { inputMode: "tel", placeholder: "(38) 9 9999-9999" })}
             {pode && soDig(f.telefone).length >= 10 && soDig(f.whatsapp) !== soDig(f.telefone) &&
               <button className="btn ghost sm" style={{ alignSelf: "flex-start" }} onClick={() => set("whatsapp", f.telefone)}>📱 Mesmo número do telefone</button>}
           </div>{campo("email", "E-mail", "1 1 200px", { inputMode: "email" })}
