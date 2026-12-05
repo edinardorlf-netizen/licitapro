@@ -10,8 +10,8 @@ import { todas } from "./dados.js";
 import { carregarExcel } from "./cotacao.js";
 import { paginasPdf, lerPaginasPdf, lerExcel, lerCsv, planejar } from "./estoque.js";
 import Prospeccao from "./Prospeccao.jsx";
-import CadastroCliente from "./CadastroCliente.jsx";
-import { DOCS_PADRAO } from "./escaner.js";
+import CadastroCliente, { pendencias, resumoPendencias } from "./CadastroCliente.jsx";
+import { DOCS_PADRAO, lerDocs } from "./escaner.js";
 import { indiceProdutos, calcularLinha, parcelas, somaDias, dataBR, nOrc, arred2 } from "./orcamento.js";
 
 const CAMPOS_PROD = "id,codigo,codigo_planilha,nome,unidade,marca,categoria,saldo,saldo_em,custo_atual,custo_em,chaves,origem,importacao_id,importado_em";
@@ -97,8 +97,8 @@ export default function Orcamentos({ ctx }) {
       {pronto && sub === "historico" && <Historico ctx={ctx} pode={pode} orcs={orcs} celular={celular} onMudou={() => carregar(["orcs"])} onVia={abrirVia} onAlterar={alterar} />}
       {pronto && sub === "cadastro" && <CadastroCliente key={cadastro.n} ctx={ctx} pode={pode} cfg={cfg} cliente={cadastro.cliente} prospect={cadastro.prospect} clientes={clientes}
         onSalvo={() => carregar(["clientes"])} onFechar={cadastro.cliente || cadastro.prospect ? () => setSub(cadastro.prospect ? "prospeccao" : "clientes") : null}
-        onOrcamento={(id) => { setEditando(null); setClienteNovo(id); setSub("novo"); }} />}
-      {pronto && sub === "clientes" && <Clientes pode={pode} clientes={clientes} onAbrir={(c) => abrirCadastro(c ? { cliente: c } : {})} />}
+        onOrcamento={(id) => { setEditando(null); setClienteNovo(id); setSub("novo"); }} onAbrirCliente={(c) => abrirCadastro({ cliente: c })} />}
+      {pronto && sub === "clientes" && <Clientes ctx={ctx} pode={pode} cfg={cfg} clientes={clientes} onAbrir={(c) => abrirCadastro(c ? { cliente: c } : {})} />}
       {pronto && sub === "prospeccao" && <Prospeccao ctx={ctx} pode={pode} clientes={clientes} onClientes={() => carregar(["clientes"])} onOrcamento={(id) => { setEditando(null); setClienteNovo(id); setSub("novo"); }}
         onCadastrar={(p) => { const c = p.cliente_id && (clientes || []).find((x) => x.id === p.cliente_id); abrirCadastro(c ? { cliente: c } : { prospect: p }); }} />}
       {pronto && sub === "painel" && <Painel orcs={orcs} cfg={cfg} />}
@@ -506,22 +506,39 @@ function Historico({ ctx, pode, orcs, celular, onMudou, onVia, onAlterar }) {
 }
 
 /* ---------------- Clientes ---------------- */
-function Clientes({ pode, clientes, onAbrir }) {
+function Clientes({ ctx, pode, cfg, clientes, onAbrir }) {
   const [q, setQ] = useState("");
-  const lista = clientes.filter((c) => !q || `${c.codigo} ${c.nome} ${c.fantasia || ""} ${c.cnpj_cpf || ""} ${c.cidade || ""}`.toUpperCase().includes(q.toUpperCase()));
+  const [soInc, setSoInc] = useState(false);
+  const [tipos, setTipos] = useState(null); // cliente_id → tipos de documento entregues
+  useEffect(() => {
+    sb.from("cliente_documentos").select("cliente_id,tipo").then(({ data, error }) => {
+      if (error) return ctx.notify(errMsg(error));
+      const m = {}; (data || []).forEach((d) => { (m[d.cliente_id] = m[d.cliente_id] || []).push(d.tipo); }); setTipos(m);
+    });
+  }, [clientes]);
+  const docsLista = lerDocs(cfg.docs_cadastro);
+  const pend = (c) => pendencias(c, (tipos || {})[c.id] || [], docsLista);
+  const qd = q.replace(/\D/g, "");
+  const lista = clientes.filter((c) => (!q || `${c.codigo} ${c.nome} ${c.fantasia || ""} ${c.cnpj_cpf || ""} ${c.cidade || ""}`.toUpperCase().includes(q.toUpperCase()) || (qd.length >= 3 && String(c.cnpj_cpf || "").replace(/\D/g, "").includes(qd)))
+    && (!soInc || !tipos || pend(c).total > 0));
+  const incompletos = tipos ? clientes.filter((c) => pend(c).total > 0).length : 0;
   return (
     <div className="card stack" style={{ gap: 10 }}>
       <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
         <input className="input" style={{ flex: "1 1 200px" }} placeholder="Procurar cliente (nome, CNPJ, cidade)" value={q} onChange={(e) => setQ(e.target.value)} />
         {pode && <button className="btn sm" onClick={() => onAbrir(null)}>📝 Cadastrar cliente</button>}
       </div>
+      {tipos && <label className="row-inline" style={{ gap: 6, alignItems: "center" }}><input type="checkbox" checked={soInc} onChange={(e) => setSoInc(e.target.checked)} />
+        <span>Só cadastros incompletos ({incompletos} de {clientes.length})</span></label>}
       {lista.map((c) => (
         <div key={c.id} className="row-inline" style={{ gap: 10, flexWrap: "wrap", padding: "8px 10px", borderBottom: "1px solid var(--line)" }}>
           <span className="hint" style={{ width: 34 }}>{c.codigo}</span>
           <div style={{ flex: "1 1 240px", minWidth: 0 }}><b>{c.fantasia || c.nome}</b>{c.fantasia && <span className="hint"> · {c.nome}</span>}
             <div className="hint">{[c.cnpj_cpf, [c.endereco, c.bairro].filter(Boolean).join(" - "), [c.cidade, c.uf].filter(Boolean).join("/"), c.telefone, c.email].filter(Boolean).join(" · ") || "—"}</div></div>
-          {c.cadastro_status === "em_andamento" && <span className="tag" style={{ color: "var(--amber)" }}>faltam documentos</span>}
-          <button className="btn ghost sm" onClick={() => onAbrir(c)}>{pode ? "Abrir / editar" : "Ver"}</button>
+          {tipos && (() => { const p = pend(c); return p.total
+            ? <span className="tag" style={{ color: "var(--amber)" }} title={[p.dados.length ? "Dados: " + p.dados.join(", ") : "", p.docs.length ? "Documentos: " + p.docs.join(", ") : ""].filter(Boolean).join(" · ")}>{resumoPendencias(p)}</span>
+            : <span className="tag" style={{ color: "var(--green)" }}>✓ completo</span>; })()}
+          <button className="btn ghost sm" onClick={() => onAbrir(c)}>{pode ? (tipos && pend(c).total ? "Completar" : "Abrir / editar") : "Ver"}</button>
         </div>
       ))}
     </div>

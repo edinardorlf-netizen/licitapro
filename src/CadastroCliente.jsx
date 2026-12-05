@@ -19,6 +19,20 @@ const slug = (s) => String(s || "doc").normalize("NFD").replace(/[̀-ͯ]/g, "").
 
 const titulo = (s) => String(s || "").toLowerCase().split(" ").map((w) => (/^(de|da|do|das|dos|e)$/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(" ");
 
+/** O que falta no cadastro: dados (campos vazios) e documentos obrigatórios ainda não entregues */
+const CAMPOS_CADASTRO = [["cnpj_cpf", "CNPJ/CPF"], ["inscricao_estadual", "inscrição estadual"], ["endereco", "endereço"], ["bairro", "bairro"], ["cidade", "cidade"], ["cep", "CEP"], ["telefone", "telefone/WhatsApp"], ["email", "e-mail"], ["contato_nome", "responsável"]];
+export function pendencias(c, tiposDocs, docsLista) {
+  const vazio = (k) => !String((c || {})[k] || "").trim();
+  const dados = CAMPOS_CADASTRO.filter(([k]) => {
+    if (k === "telefone") return vazio("telefone") && vazio("whatsapp");
+    if (k === "inscricao_estadual" && soDig(c.cnpj_cpf).length === 11) return false; // pessoa física não tem IE
+    return vazio(k);
+  }).map(([, n]) => n);
+  const docs = (docsLista || []).filter((d) => d.obrigatorio && !(tiposDocs || []).includes(d.nome)).map((d) => d.nome);
+  return { dados, docs, total: dados.length + docs.length };
+}
+export const resumoPendencias = (p) => "faltam " + [p.dados.length ? `${p.dados.length} dado(s)` : "", p.docs.length ? `${p.docs.length} documento(s)` : ""].filter(Boolean).join(" e ");
+
 /** Dados públicos do CNPJ (Receita, minhareceita.org) para preencher o cadastro */
 async function receitaPorCnpj(cnpj) {
   const d = soDig(cnpj);
@@ -41,7 +55,7 @@ async function receitaPorCnpj(cnpj) {
   };
 }
 
-export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, clientes, onSalvo, onFechar, onOrcamento }) {
+export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, clientes, onSalvo, onFechar, onOrcamento, onAbrirCliente }) {
   const docsLista = lerDocs(cfg.docs_cadastro);
   const ini = () => {
     if (cliente) return { ...VAZIO, ...Object.fromEntries(Object.keys(VAZIO).map((k) => [k, cliente[k] || (k === "uf" ? "MG" : "")])) };
@@ -76,6 +90,12 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
 
   const dup = soDig(f.cnpj_cpf).length >= 11 && (clientes || []).find((c) => c.id !== id && soDig(c.cnpj_cpf) === soDig(f.cnpj_cpf));
   const faltam = docsLista.filter((d) => d.obrigatorio && !docs.some((x) => x.tipo === d.nome));
+  const pend = pendencias(f, docs.map((x) => x.tipo), docsLista);
+  const [procura, setProcura] = useState("");
+  const achados = !id && procura.trim().length >= 2 ? (clientes || []).filter((c) => {
+    const q = procura.trim().toUpperCase(), qd = soDig(procura);
+    return `${c.codigo} ${c.nome} ${c.fantasia || ""} ${c.cidade || ""}`.toUpperCase().includes(q) || (qd.length >= 3 && soDig(c.cnpj_cpf).includes(qd));
+  }).slice(0, 8) : [];
 
   const [buscando, setBuscando] = useState(false);
   const jaBuscado = useRef(cliente || prospect ? soDig((cliente || {}).cnpj_cpf || (prospect || {}).cnpj) : "");
@@ -95,7 +115,8 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
   // digitou ou colou os 14 números de um CNPJ novo: busca sozinho
   useEffect(() => {
     const d = soDig(f.cnpj_cpf);
-    if (pode && d.length === 14 && d !== jaBuscado.current && !buscando) buscar(d);
+    const existente = !id && (clientes || []).some((c) => soDig(c.cnpj_cpf) === d);
+    if (pode && d.length === 14 && d !== jaBuscado.current && !buscando && !existente) buscar(d);
   }, [f.cnpj_cpf]);
   /** Inscrição estadual pela SEFAZ (CCC, função licita-ie com o certificado A1 da empresa) */
   const [infoIE, setInfoIE] = useState("");
@@ -121,7 +142,7 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
     const dados = Object.fromEntries(Object.keys(VAZIO).map((k) => [k, String(f[k] || "").trim() || null]));
     if (dados.cnpj_cpf && soDig(dados.cnpj_cpf).length === 14) dados.cnpj_cpf = fmtCnpj(dados.cnpj_cpf);
     for (const k of ["telefone", "whatsapp"]) { const t = normalizarTelefone(dados[k]); if (t) dados[k] = t.tel; }
-    const status = faltam.length ? "em_andamento" : "completo";
+    const status = pend.total ? "em_andamento" : "completo";
     const r = id
       ? await sb.from("clientes").update({ ...dados, cadastro_status: status, alterado_em: new Date().toISOString() }).eq("id", id).select().single()
       : await sb.from("clientes").insert({ ...dados, cadastro_status: status, cadastrado_por: quem(ctx.email), prospect_id: prospect ? prospect.id : null }).select().single();
@@ -155,7 +176,7 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
   // depois de enviar um documento, atualiza o status do cadastro (completo quando não falta obrigatório)
   useEffect(() => {
     if (!id || !carregado || !pode) return;
-    const st = faltam.length ? "em_andamento" : "completo";
+    const st = pend.total ? "em_andamento" : "completo";
     sb.from("clientes").update({ cadastro_status: st }).eq("id", id).neq("cadastro_status", st).then(() => {});
   }, [docs.length, carregado]);
 
@@ -258,9 +279,16 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
       <div className="card stack" style={{ gap: 10 }}>
         <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <b style={{ flex: 1 }}>{id ? `Cliente ${codigo} · ${f.fantasia || f.nome}` : "Novo cliente (cadastro na visita)"}</b>
-          {id && <span className="tag" style={{ color: faltam.length ? "var(--amber)" : "var(--green)" }}>{faltam.length ? `faltam ${faltam.length} documento(s)` : "✓ cadastro completo"}</span>}
+          {id && <span className="tag" style={{ color: pend.total ? "var(--amber)" : "var(--green)" }}>{pend.total ? resumoPendencias(pend) : "✓ cadastro completo"}</span>}
           {onFechar && <button className="btn ghost sm" onClick={onFechar}>← Voltar</button>}
         </div>
+        {!id && onAbrirCliente && (clientes || []).length > 0 && <div className="stack" style={{ gap: 6, padding: "8px 10px", borderRadius: 8, background: "var(--bg, #F8FAFC)", border: "1px dashed var(--line)" }}>
+          <input className="input" placeholder="Já é cliente? Procure pelo CNPJ ou nome para completar o cadastro" value={procura} onChange={(e) => setProcura(e.target.value)} />
+          {procura.trim().length >= 2 && !achados.length && <span className="hint">Nenhum cliente com esse CNPJ ou nome. Preencha abaixo para cadastrar.</span>}
+          {achados.map((c) => <div key={c.id} className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <span style={{ flex: "1 1 200px", minWidth: 0 }}><b>{c.codigo} · {c.fantasia || c.nome}</b><span className="hint"> {c.cnpj_cpf || "sem CNPJ"}{c.cidade ? ` · ${c.cidade}` : ""}</span></span>
+            <button className="btn sm" onClick={() => onAbrirCliente(c)}>Abrir e completar</button></div>)}
+        </div>}
         <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
           {campo("cnpj_cpf", "CNPJ ou CPF", "1 1 200px", { inputMode: "numeric" })}
           {pode && <button className="btn" onClick={() => buscar()} disabled={buscando}
@@ -269,8 +297,15 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
           {pode && !info && !id && <span className="hint" style={{ flex: "1 1 100%" }}>Digite o CNPJ: os dados da Receita e a inscrição estadual (SEFAZ-MG) entram sozinhos.</span>}
           {(info || infoIE) && <div style={{ flex: "1 1 100%", padding: "8px 10px", borderRadius: 8, fontSize: 13, background: /^⚠/.test(info) ? "#FEF3C7" : "#ECFDF5", border: `1px solid ${/^⚠/.test(info) ? "#F59E0B" : "#10B981"}` }}>
             {info && <div>{info}</div>}{infoIE && <div>{infoIE}</div>}</div>}
-          {dup && <span style={{ color: "var(--red)", flex: "1 1 100%" }}>Já cadastrado: {dup.codigo} · {dup.nome}</span>}
+          {dup && <div className="row-inline" style={{ flex: "1 1 100%", gap: 8, flexWrap: "wrap", alignItems: "center", padding: "8px 10px", borderRadius: 8, background: "#FEF3C7", border: "1px solid #F59E0B" }}>
+            <span style={{ flex: "1 1 200px" }}>Esse CNPJ/CPF já é o cliente <b>{dup.codigo} · {dup.fantasia || dup.nome}</b>.</span>
+            {onAbrirCliente && <button className="btn sm" onClick={() => onAbrirCliente(dup)}>Abrir e completar o cadastro</button>}</div>}
         </div>
+        {id && pend.total > 0 && <div style={{ padding: "8px 10px", borderRadius: 8, fontSize: 13, background: "#FEF3C7", border: "1px solid #F59E0B" }}>
+          <b>Para completar o cadastro:</b>
+          {pend.dados.length > 0 && <div>• Dados: {pend.dados.join(", ")}{soDig(f.cnpj_cpf).length === 14 && pode ? " · toque em 🔎 Buscar na Receita para puxar o que existir" : ""}</div>}
+          {pend.docs.length > 0 && <div>• Documentos: {pend.docs.join(", ")} (lá embaixo, 📷 Escanear ou 📎 Arquivo)</div>}
+        </div>}
         <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
           {campo("nome", "Razão social / nome *", "2 1 260px")}{campo("fantasia", "Nome fantasia", "1 1 200px")}{campo("inscricao_estadual", "Inscrição estadual", "1 1 160px")}
         </div>
