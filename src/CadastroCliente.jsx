@@ -10,6 +10,7 @@ import { sb, errMsg, fmtData, chamarRobo } from "./util.js";
 import { novaPagina, renderizar, montarPdf, lerDocs } from "./escaner.js";
 import { soDig, fmtCnpj, normalizarTelefone, mascaraTelefone } from "./prospeccao.js";
 import { fichaPdf, fichaTexto } from "./fichaCadastral.js";
+import { juntarPdf } from "./juntarPdf.js";
 
 const BUCKET = "clientes-docs";
 const quem = (email) => String(email || "").split("@")[0].split(".")[0] || null;
@@ -240,12 +241,30 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
     return fichaPdf({ cli: f, empresa: empresa || { nome: (ctx.conta && ctx.conta.nome) || "", logo: ctx.conta && ctx.conta.logo }, docs: lista, por: (cliente && cliente.cadastrado_por) || quem(ctx.email), codigo });
   };
   const baixarBlob = (blob, nome) => { const u = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = u; a.download = nome; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); };
-  const baixarFicha = async () => { setBusy(true); try { const b = await gerarFicha(); if (b) baixarBlob(b, nomeFicha()); } catch (e) { ctx.notify(errMsg(e)); } setBusy(false); };
+  /** Ficha + (se marcado) os documentos do cliente num PDF só, na ordem da lista de documentos */
+  const juntos = comDocs && docs.length > 0;
+  const nomeArquivo = () => juntos ? nomeFicha().replace(/^Ficha cadastral/, "Ficha cadastral e documentos") : nomeFicha();
+  const montarArquivo = async () => {
+    const b = await gerarFicha();
+    if (!b || !juntos) return b;
+    const ordem = (x) => { const i = docsLista.findIndex((d) => d.nome === x.tipo); return i < 0 ? 999 : i; };
+    const lista = [...docs].sort((a, c) => ordem(a) - ordem(c) || String(a.enviado_em).localeCompare(String(c.enviado_em)));
+    const arqs = [];
+    for (const x of lista) {
+      const { data, error } = await sb.storage.from(BUCKET).download(x.caminho);
+      if (error || !data) { ctx.notify(`Não baixei "${x.tipo}": ${errMsg(error)}`); continue; }
+      arqs.push({ blob: data, nome: x.tipo });
+    }
+    const r = await juntarPdf(b, arqs);
+    if (r.pulados.length) ctx.notify(`Não consegui juntar: ${r.pulados.join(", ")} (arquivo com defeito ou protegido).`);
+    return r.blob;
+  };
+  const baixarFicha = async () => { setBusy(true); try { const b = await montarArquivo(); if (b) baixarBlob(b, nomeArquivo()); } catch (e) { ctx.notify(errMsg(e)); } setBusy(false); };
   const imprimirFicha = async () => {
     const janela = ctx.celular ? window.open("", "_blank") : null; // abre já no toque (o celular bloqueia janela aberta depois)
     setBusy(true);
     try {
-      const b = await gerarFicha();
+      const b = await montarArquivo();
       if (!b) { janela && janela.close(); return; }
       const u = URL.createObjectURL(b);
       if (janela) { janela.location.href = u; return; }
@@ -269,16 +288,9 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
   const enviarZap = async () => {
     setBusy(true); setProntos(null);
     try {
-      const b = await gerarFicha();
+      const b = await montarArquivo();
       if (!b) return;
-      const arqs = [new File([b], nomeFicha(), { type: "application/pdf" })];
-      if (comDocs) for (const x of docs) {
-        const { data, error } = await sb.storage.from(BUCKET).download(x.caminho);
-        if (error || !data) { ctx.notify(`Não baixei "${x.tipo}": ${errMsg(error)}`); continue; }
-        const ext = (x.nome_arquivo || "").split(".").pop() || "pdf";
-        arqs.push(new File([data], `${slug(x.tipo).replace(/_/g, " ")}.${ext}`, { type: data.type || (ext === "pdf" ? "application/pdf" : "image/jpeg") }));
-      }
-      await compartilhar(arqs);
+      await compartilhar([new File([b], nomeArquivo(), { type: "application/pdf" })]);
     } catch (e) { ctx.notify(errMsg(e)); } finally { setBusy(false); }
   };
 
@@ -384,12 +396,12 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
       </div>
       {(id || pode) && <div className="card stack" style={{ gap: 8 }}>
         <b>🧾 Ficha cadastral</b>
-        <span className="hint">PDF com os dados e a lista de documentos, para cadastrar no outro sistema, imprimir ou mandar pelo WhatsApp.{pode && " Salva o que foi digitado antes de montar."}</span>
+        <span className="hint">PDF com os dados e a lista de documentos (e, se marcado, os próprios documentos logo depois, num arquivo só), para cadastrar no outro sistema, imprimir ou mandar pelo WhatsApp.{pode && " Salva o que foi digitado antes de montar."}</span>
         <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <button className="btn sm" onClick={baixarFicha} disabled={busy}>⬇ Baixar PDF</button>
           <button className="btn ghost sm" onClick={imprimirFicha} disabled={busy}>🖨 Imprimir</button>
           <button className="btn sm" style={{ background: "#25D366", borderColor: "#25D366" }} onClick={enviarZap} disabled={busy}>💬 Enviar pelo WhatsApp</button>
-          {docs.length > 0 && <label className="row-inline hint" style={{ gap: 4 }}><input type="checkbox" checked={comDocs} onChange={(e) => setComDocs(e.target.checked)} /> junto com os {docs.length} documento(s)</label>}
+          {docs.length > 0 && <label className="row-inline hint" style={{ gap: 4 }}><input type="checkbox" checked={comDocs} onChange={(e) => setComDocs(e.target.checked)} /> com os {docs.length} documento(s) no mesmo PDF</label>}
         </div>
         {prontos && <button className="btn" style={{ background: "#25D366", borderColor: "#25D366", alignSelf: "flex-start" }} onClick={() => compartilhar(prontos)}>💬 Arquivos prontos: enviar agora</button>}
       </div>}
