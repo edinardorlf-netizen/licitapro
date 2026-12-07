@@ -1,6 +1,6 @@
 // =====================================================================
 // LicitaPro · Orçamentos de venda (clientes particulares) + estoque do PDV
-// Sub-abas: Novo · Histórico · Clientes · 🎯 Prospecção (Prospeccao.jsx) · Painel · Estoque · Ajustes. Via do Cliente = página para imprimir/PDF.
+// Sub-abas: Novo · Histórico · Clientes · 🎯 Prospecção (Prospeccao.jsx) · Painel · Estoque · 🌐 Site (SiteLoja.jsx) · Ajustes. Via do Cliente = página para imprimir/PDF.
 // O preço e as validações são refeitos no banco (salvar_orcamento), tudo ou nada.
 // Funciona no celular (itens viram cartões).
 // =====================================================================
@@ -10,6 +10,7 @@ import { todas } from "./dados.js";
 import { carregarExcel } from "./cotacao.js";
 import { paginasPdf, lerPaginasPdf, lerExcel, lerCsv, planejar } from "./estoque.js";
 import Prospeccao from "./Prospeccao.jsx";
+import SiteLoja from "./SiteLoja.jsx";
 import CadastroCliente, { pendencias, resumoPendencias } from "./CadastroCliente.jsx";
 import { DOCS_PADRAO, lerDocs } from "./escaner.js";
 import { indiceProdutos, calcularLinha, parcelas, somaDias, dataBR, nOrc, arred2 } from "./orcamento.js";
@@ -73,7 +74,7 @@ export default function Orcamentos({ ctx }) {
   };
 
   const pronto = prods && clientes && orcs && cfg;
-  const SUBS = [["novo", editando ? `Alterar Nº ${nOrc(editando.o.numero)}` : "Novo orçamento"], ["consulta", "🔎 Consultar produto"], ["historico", "Histórico"], ["cadastro", "📝 Cadastrar cliente"], ["clientes", "Clientes"], ["prospeccao", "🎯 Prospecção"], ["painel", "Painel"], ["estoque", "Estoque"], ["ajustes", "Ajustes"]];
+  const SUBS = [["novo", editando ? `Alterar Nº ${nOrc(editando.o.numero)}` : "Novo orçamento"], ["consulta", "🔎 Consultar produto"], ["historico", "Histórico"], ["cadastro", "📝 Cadastrar cliente"], ["clientes", "Clientes"], ["prospeccao", "🎯 Prospecção"], ["painel", "Painel"], ["estoque", "Estoque"], ["site", "🌐 Site"], ["ajustes", "Ajustes"]];
 
   if (via) return <ViaCliente via={via} cfg={cfg} cliente={(clientes || []).find((c) => c.id === via.o.cliente_id)} onFechar={() => setVia(null)} />;
 
@@ -81,7 +82,7 @@ export default function Orcamentos({ ctx }) {
     <div className="stack">
       <div className="top"><div><h1>Orçamentos</h1><p>Vendas para clientes particulares, com preço pelo custo e saldo do estoque</p></div></div>
       <div className="seg cats" role="tablist" style={{ alignSelf: "flex-start" }}>
-        {SUBS.filter(([k]) => pode || !["novo", "ajustes", "cadastro"].includes(k)).map(([k, nome]) => (
+        {SUBS.filter(([k]) => (pode || !["novo", "ajustes", "cadastro"].includes(k)) && !(celular && k === "site")).map(([k, nome]) => (
           <button key={k} role="tab" aria-selected={sub === k} className={sub === k ? "on" : ""} onClick={() => (k === "cadastro" ? abrirCadastro() : setSub(k))}>{nome}</button>
         ))}
       </div>
@@ -103,6 +104,7 @@ export default function Orcamentos({ ctx }) {
         onCadastrar={(p) => { const c = p.cliente_id && (clientes || []).find((x) => x.id === p.cliente_id); abrirCadastro(c ? { cliente: c } : { prospect: p }); }} />}
       {pronto && sub === "painel" && <Painel orcs={orcs} cfg={cfg} />}
       {pronto && sub === "estoque" && <Estoque ctx={ctx} pode={pode} prods={prods} cfg={cfg} ult={ultImp} celular={celular} onMudou={() => carregar(["prods"])} />}
+      {pronto && sub === "site" && !celular && <SiteLoja ctx={ctx} pode={pode} prods={prods} cfgOrc={cfg} onCfg={() => carregar(["cfg"])} />}
       {pronto && sub === "ajustes" && pode && <AjustesOrc ctx={ctx} cfg={cfg} onMudou={() => carregar(["cfg"])} />}
     </div>
   );
