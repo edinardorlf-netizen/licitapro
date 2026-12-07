@@ -1,5 +1,5 @@
 // =====================================================================
-// LicitaPro · Orçamentos → 🌐 Site (07/12/2026, pedido do dono)
+// LicitaPro · 🌐 Site (07/12/2026, pedido do dono; seção própria no menu desde 07/12, antes sub-aba de Orçamentos)
 // Liga os produtos da loja do site (Wix) aos produtos do PDV e publica preço e estoque.
 //   📤 Publicar: o que muda no site (preço = custo × markup do site ou preço fixo; estoque pelo saldo do PDV), conferir e publicar.
 //   🔗 Ligar produtos: produtos do site sem par, com sugestões pelo nome; ligar, trocar, "não mexer", preço fixo.
@@ -14,7 +14,31 @@ import { SITE_PADRAO, mudancas, precoAlvo, indicePalavras, sugestoes, nomeSemMar
 const pct = (a, b) => (a > 0 && b != null ? Math.round(((b - a) / a) * 1000) / 10 : null);
 const ESTOQUE_TXT = (sp) => (sp.em_estoque == null ? "—" : sp.em_estoque ? (sp.rastreia && sp.quantidade != null ? `tem ${num(sp.quantidade)}` : "disponível") : "esgotado");
 
-export default function SiteLoja({ ctx, pode, prods, cfgOrc, onCfg }) {
+const CAMPOS_PROD = "id,codigo,codigo_planilha,nome,unidade,marca,categoria,saldo,saldo_em,custo_atual,custo_em,chaves,origem";
+
+// Seção "Site" do menu: carrega os produtos do PDV e os ajustes (orcamentos_config) e abre a tela do site
+export default function SitePagina({ ctx }) {
+  const pode = ctx.alt("orcamentos");
+  const [prods, setProds] = useState(null);
+  const [cfgOrc, setCfgOrc] = useState(null);
+  const [erro, setErro] = useState("");
+  const lerCfg = () => sb.from("orcamentos_config").select("dados").maybeSingle().then(({ data, error }) => { if (error) throw error; setCfgOrc((data && data.dados) || {}); });
+  useEffect(() => {
+    Promise.all([todas(() => sb.from("produtos").select(CAMPOS_PROD).in("origem", ["planilha", "pdv"]).order("nome")).then(setProds), lerCfg()])
+      .catch((e) => setErro(errMsg(e)));
+  }, []);
+  return (
+    <div className="stack">
+      <div className="top"><div><h1>Site</h1><p>Loja da Mednorte no Wix: produtos ligados ao PDV, conferência, preço e estoque</p></div></div>
+      {erro && <div className="alerta-lance ruim" role="alert">{erro}</div>}
+      {ctx.celular ? <div className="card empty">O site é controlado pelo computador.</div>
+        : !prods || !cfgOrc ? (!erro && <div className="card empty">Carregando…</div>)
+        : <SiteLoja ctx={ctx} pode={pode} prods={prods} cfgOrc={cfgOrc} onCfg={() => lerCfg().catch((e) => ctx.notify(errMsg(e)))} />}
+    </div>
+  );
+}
+
+function SiteLoja({ ctx, pode, prods, cfgOrc, onCfg }) {
   const bruto = { ...SITE_PADRAO, ...((cfgOrc && cfgOrc.site) || {}) };
   // padrão (decisão do dono, 07/12/2026): o site usa o mesmo cálculo dos orçamentos (custo × markup dos orçamentos)
   const cfg = { ...bruto, markup: bruto.markup_orcamentos !== false ? Number((cfgOrc && cfgOrc.markup) ?? 0.55) : bruto.markup };
