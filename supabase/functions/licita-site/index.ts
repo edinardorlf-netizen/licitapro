@@ -272,6 +272,8 @@ Deno.serve(async (req) => {
         const s: any = porId.get(it.id);
         if (!s) { falhas.push({ id: it.id, erro: "produto do site não encontrado" }); continue; }
         if (s.nao_mexer) { falhas.push({ id: it.id, nome: s.nome, erro: "marcado para não mexer" }); continue; }
+        // só produto conferido publica (pedido do dono, 07/12/2026); "tudo esgotado" vale para todos
+        if (!(cfgRow?.dados as any)?.site?.tudo_esgotado && !s.conferido_em) { falhas.push({ id: it.id, nome: s.nome, erro: "falta conferir a ligação com o PDV (✅ Ligados)" }); continue; }
         if (Date.now() - inicio > 120_000) { falhas.push({ id: it.id, nome: s.nome, erro: "tempo esgotado: publique de novo para terminar" }); continue; }
         try {
           if (cat === "V3_CATALOG") await publicarV3(w, s, it); else await publicarV1(w, s, it);

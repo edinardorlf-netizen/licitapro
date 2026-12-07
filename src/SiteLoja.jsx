@@ -40,16 +40,29 @@ export default function SiteLoja({ ctx, pode, prods, cfgOrc, onCfg }) {
   const ligados = (sps || []).filter((s) => s.produto_id && porId.has(s.produto_id));
   const semPar = (sps || []).filter((s) => !s.produto_id || !porId.has(s.produto_id));
   const lista = useMemo(() => (cfg.tudo_esgotado ? sps || [] : ligados).map((s) => ({ s, p: porId.get(s.produto_id), m: mudancas(s, porId.get(s.produto_id), cfg) })), [sps, prods, cfgOrc]);
-  const comMud = lista.filter((x) => Object.keys(x.m).length);
+  // só produto conferido publica (pedido do dono, 07/12/2026); o modo "tudo esgotado" vale para todos
+  const comMud = lista.filter((x) => Object.keys(x.m).length).map((x) => ({ ...x, falta: !cfg.tudo_esgotado && !x.s.conferido_em }));
+  const faltaConferir = ligados.filter((s) => !s.conferido_em && !s.nao_mexer).length;
 
   const salvarSp = async (id, campos) => {
     const { error } = await sb.from("site_produtos").update(campos).eq("id", id);
     if (error) return ctx.notify(errMsg(error));
     setSps((l) => l.map((x) => (x.id === id ? { ...x, ...campos } : x)));
   };
+  const quem = async () => { const { data: u } = await sb.auth.getUser(); return u && u.user ? u.user.email : null; };
+  // quem liga à mão já conferiu; desligar apaga a conferência
   const ligar = async (sp, prod, como = "manual") => {
-    const { data: u } = await sb.auth.getUser();
-    await salvarSp(sp.id, { produto_id: prod ? prod.id : null, ligado_como: prod ? como : null, ligado_por: prod && u && u.user ? u.user.email : null, ligado_em: prod ? new Date().toISOString() : null });
+    const eu = await quem(), agora = new Date().toISOString();
+    await salvarSp(sp.id, { produto_id: prod ? prod.id : null, ligado_como: prod ? como : null, ligado_por: prod ? eu : null, ligado_em: prod ? agora : null, conferido_por: prod ? eu : null, conferido_em: prod ? agora : null });
+  };
+  const conferir = async (ids, sim = true) => {
+    const eu = await quem(), campos = sim ? { conferido_por: eu, conferido_em: new Date().toISOString() } : { conferido_por: null, conferido_em: null };
+    for (let i = 0; i < ids.length; i += 100) {
+      const { error } = await sb.from("site_produtos").update(campos).in("id", ids.slice(i, i + 100));
+      if (error) return ctx.notify(errMsg(error));
+    }
+    const set = new Set(ids);
+    setSps((l) => l.map((x) => (set.has(x.id) ? { ...x, ...campos } : x)));
   };
   const lerSite = async () => {
     setBusy("ler");
@@ -64,7 +77,7 @@ export default function SiteLoja({ ctx, pode, prods, cfgOrc, onCfg }) {
   if (erro) return <div className="card" style={{ color: "var(--red)" }}>{erro}</div>;
   if (!sps) return <div className="card"><span className="hint">Carregando a loja do site…</span></div>;
 
-  const SUBS = [["publicar", `📤 Publicar${comMud.length ? ` (${comMud.length})` : ""}`], ["ligar", `🔗 Ligar produtos${semPar.length ? ` (${semPar.length})` : ""}`], ["ligados", `✅ Ligados (${ligados.length})`], ["ajustes", "⚙ Ajustes"]];
+  const SUBS = [["publicar", `📤 Publicar${comMud.length ? ` (${comMud.length})` : ""}`], ["ligar", `🔗 Ligar produtos${semPar.length ? ` (${semPar.length})` : ""}`], ["ligados", `✅ Ligados (${ligados.length}${faltaConferir ? ` · ${faltaConferir} a conferir` : ""})`], ["ajustes", "⚙ Ajustes"]];
   return (
     <div className="stack">
       <div className="card stack" style={{ gap: 6 }}>
@@ -81,7 +94,7 @@ export default function SiteLoja({ ctx, pode, prods, cfgOrc, onCfg }) {
       </div>
       {aba === "publicar" && <Publicar ctx={ctx} pode={pode} cfg={cfg} comMud={comMud} status={status} pubs={pubs} onFeito={carregar} />}
       {aba === "ligar" && <Ligar pode={pode} semPar={semPar} prods={prods} ligar={ligar} salvarSp={salvarSp} />}
-      {aba === "ligados" && <Ligados pode={pode} lista={lista.filter((x) => x.p)} cfg={cfg} ligar={ligar} salvarSp={salvarSp} />}
+      {aba === "ligados" && <Ligados pode={pode} lista={lista.filter((x) => x.p)} cfg={cfg} ligar={ligar} salvarSp={salvarSp} conferir={conferir} />}
       {aba === "ajustes" && pode && <Ajustes ctx={ctx} cfgOrc={cfgOrc} cfg={bruto} onCfg={onCfg} />}
     </div>
   );
@@ -103,13 +116,14 @@ function Publicar({ ctx, pode, cfg, comMud, status, pubs, onFeito }) {
   const [filtro, setFiltro] = useState("todos");
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState(null);
-  useEffect(() => { setMarc(new Set(comMud.map((x) => x.s.id))); }, [comMud.length]);
+  useEffect(() => { setMarc(new Set(comMud.filter((x) => !x.falta).map((x) => x.s.id))); }, [comMud.length]);
+  const nFalta = comMud.filter((x) => x.falta).length;
   const tipo = (m) => [m.preco != null && "preco", (m.em_estoque != null || m.quantidade != null || m.visivel != null) && "estoque"].filter(Boolean);
   const vis = comMud.filter((x) => filtro === "todos" || tipo(x.m).includes(filtro));
   const nPreco = comMud.filter((x) => x.m.preco != null).length;
   const nEst = comMud.filter((x) => tipo(x.m).includes("estoque")).length;
   const publicar = async () => {
-    const itens = comMud.filter((x) => marc.has(x.s.id)).map((x) => ({ id: x.s.id, ...x.m }));
+    const itens = comMud.filter((x) => marc.has(x.s.id) && !x.falta).map((x) => ({ id: x.s.id, ...x.m }));
     if (!itens.length) return;
     if (!confirm(`Publicar ${itens.length} mudança(s) no site agora? Os clientes passam a ver os preços e o estoque novos.`)) return;
     setBusy(true); setRes(null);
@@ -128,6 +142,7 @@ function Publicar({ ctx, pode, cfg, comMud, status, pubs, onFeito }) {
           {pode && <button className="btn" disabled={busy || !marc.size || !(status && status.configurado)} onClick={publicar}>{busy ? "Publicando…" : `🌐 Publicar ${marc.size} no site`}</button>}
         </div>
         <span className="hint">Compara o site com o PDV (custo e saldo do último relatório enviado em Estoque). Desmarque o que não quiser mudar agora.</span>
+        {nFalta > 0 && <span className="hint" style={{ color: "var(--amber)" }}>🔒 {nFalta} produto(s) ainda não foram conferidos e não vão para o site. Confira em ✅ Ligados.</span>}
         {res && res.falhas.length > 0 && (
           <div className="stack" style={{ gap: 4, color: "var(--red)" }}>
             <b>Não deu certo em {res.falhas.length}:</b>
@@ -139,16 +154,16 @@ function Publicar({ ctx, pode, cfg, comMud, status, pubs, onFeito }) {
         <div className="card" style={{ overflowX: "auto" }}>
           <table className="itab compacta">
             <thead><tr>
-              <th><input type="checkbox" checked={vis.every((x) => marc.has(x.s.id))} onChange={(e) => setMarc((m) => { const n = new Set(m); vis.forEach((x) => (e.target.checked ? n.add(x.s.id) : n.delete(x.s.id))); return n; })} aria-label="Marcar todos" /></th>
+              <th><input type="checkbox" checked={vis.filter((x) => !x.falta).every((x) => marc.has(x.s.id))} onChange={(e) => setMarc((m) => { const n = new Set(m); vis.filter((x) => !x.falta).forEach((x) => (e.target.checked ? n.add(x.s.id) : n.delete(x.s.id))); return n; })} aria-label="Marcar todos" /></th>
               <th>Produto no site</th><th>PDV</th><th>Preço no site</th><th>Novo preço</th><th>Estoque no site</th><th>Novo estoque</th>
             </tr></thead>
             <tbody>
-              {vis.map(({ s, p, m }) => {
+              {vis.map(({ s, p, m, falta }) => {
                 const d = m.preco != null ? pct(Number(s.preco), m.preco) : null;
                 return (
                   <tr key={s.id}>
-                    <td><input type="checkbox" checked={marc.has(s.id)} onChange={(e) => setMarc((x) => { const n = new Set(x); e.target.checked ? n.add(s.id) : n.delete(s.id); return n; })} aria-label="Publicar este" /></td>
-                    <td>{s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.nome}</a> : s.nome}</td>
+                    <td><input type="checkbox" disabled={falta} checked={!falta && marc.has(s.id)} onChange={(e) => setMarc((x) => { const n = new Set(x); e.target.checked ? n.add(s.id) : n.delete(s.id); return n; })} aria-label="Publicar este" /></td>
+                    <td>{s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.nome}</a> : s.nome}{falta && <span className="tag" style={{ marginLeft: 4 }}>🔒 falta conferir</span>}</td>
                     <td><span className="hint">{p ? `${p.codigo} · custo ${p.custo_atual != null ? brl(p.custo_atual) : "—"} · saldo ${p.saldo != null ? num(p.saldo) : "—"}` : "sem par no PDV"}</span></td>
                     <td>{s.preco != null ? brl(s.preco) : "—"}</td>
                     <td>{m.preco != null ? <b style={{ color: d > 0 ? "var(--amber)" : "var(--green)" }}>{brl(m.preco)} {d != null && <span className="hint">({d > 0 ? "+" : ""}{String(d).replace(".", ",")}%)</span>}</b> : <span className="hint">igual</span>}{s.preco_manual != null && <span className="tag" style={{ marginLeft: 4 }}>fixo</span>}</td>
@@ -248,10 +263,16 @@ function Ligar({ pode, semPar, prods, ligar, salvarSp }) {
   );
 }
 
-function Ligados({ pode, lista, cfg, ligar, salvarSp }) {
+function Ligados({ pode, lista, cfg, ligar, salvarSp, conferir }) {
   const [q, setQ] = useState("");
+  const [ver, setVer] = useState("falta");
   const [edit, setEdit] = useState({});
-  const vis = lista.filter(({ s, p }) => !q.trim() || palavras(`${s.nome} ${p.nome} ${p.codigo}`).join(" ").includes(palavras(q).join(" ")));
+  const nFalta = lista.filter(({ s }) => !s.conferido_em).length;
+  const vis = lista.filter(({ s, p }) => (ver === "todos" || (ver === "falta" ? !s.conferido_em : !!s.conferido_em)) && (!q.trim() || palavras(`${s.nome} ${p.nome} ${p.codigo} ${p.marca || ""}`).join(" ").includes(palavras(q).join(" "))));
+  const conferirVisiveis = () => {
+    const ids = vis.filter(({ s }) => !s.conferido_em).map(({ s }) => s.id);
+    if (ids.length && confirm(`Marcar ${ids.length} produto(s) da lista como conferidos? Confira antes se o produto do PDV de cada linha é o mesmo do site.`)) conferir(ids);
+  };
   const COMO = { codigo: "pelo código", nome: "pelo nome", manual: "à mão" };
   const salvarFixo = (s) => {
     const t = String(edit[s.id] ?? "").trim();
@@ -262,16 +283,28 @@ function Ligados({ pode, lista, cfg, ligar, salvarSp }) {
   };
   return (
     <div className="stack">
-      <input className="input" placeholder="Procurar entre os ligados" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="card stack" style={{ gap: 6 }}>
+        <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <input className="input" style={{ flex: "1 1 240px" }} placeholder="Procurar por nome, código ou marca" value={q} onChange={(e) => setQ(e.target.value)} />
+          <select className="input" style={{ width: "auto" }} value={ver} onChange={(e) => setVer(e.target.value)}>
+            <option value="falta">Falta conferir ({nFalta})</option><option value="ok">Conferidos ({lista.length - nFalta})</option><option value="todos">Todos ({lista.length})</option>
+          </select>
+          {pode && ver !== "ok" && vis.some(({ s }) => !s.conferido_em) && <button className="btn ghost sm" onClick={conferirVisiveis}>✓ Conferir os {vis.filter(({ s }) => !s.conferido_em).length} da lista</button>}
+        </div>
+        <span className="hint">Confira se o produto do PDV é o mesmo do site (nome, tamanho/numeração, marca e embalagem). Só produto conferido vai para o site. Se estiver errado, clique em Desligar e ligue o certo em 🔗 Ligar produtos.</span>
+      </div>
       <div className="card" style={{ overflowX: "auto" }}>
         <table className="itab compacta">
-          <thead><tr><th>Produto no site</th><th>Produto do PDV</th><th>Ligado</th><th>Preço site</th><th>Preço calculado</th><th>Guardado (estudo)</th><th>Preço fixo</th><th></th></tr></thead>
+          <thead><tr><th>Conferido</th><th>Produto no site</th><th>Produto do PDV</th><th>Ligado</th><th>Preço site</th><th>Preço calculado</th><th>Guardado (estudo)</th><th>Preço fixo</th><th></th></tr></thead>
           <tbody>
             {vis.map(({ s, p }) => (
               <tr key={s.id} style={s.nao_mexer ? { opacity: 0.5 } : null}>
-                <td>{s.nome}</td>
-                <td>{p.codigo} · {p.nome}</td>
-                <td><span className="hint">{COMO[s.ligado_como] || ""}</span></td>
+                <td style={{ whiteSpace: "nowrap" }}>{s.conferido_em
+                  ? <span title={`${s.conferido_por || ""} · ${fmtDH(s.conferido_em)}`} style={{ color: "var(--green)" }}>✓ {String(s.conferido_por || "").split("@")[0].split(".")[0]}{pode && <button className="btn ghost sm" onClick={() => conferir([s.id], false)} title="Desfazer a conferência">↺</button>}</span>
+                  : pode ? <button className="btn sm" onClick={() => conferir([s.id])}>✓ Conferir</button> : <span className="hint">falta</span>}</td>
+                <td>{s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.nome}</a> : s.nome}{s.sku ? <span className="hint"> · SKU {s.sku}</span> : null}</td>
+                <td>{p.codigo} · {p.nome}{p.marca ? <span className="hint"> · {p.marca}</span> : null}{p.unidade ? <span className="hint"> · {p.unidade}</span> : null}<br /><span className="hint">custo {p.custo_atual != null ? brl(p.custo_atual) : "—"} · saldo {p.saldo != null ? num(p.saldo) : "—"}</span></td>
+                <td><span className="hint" title={s.ligado_por || ""}>{COMO[s.ligado_como] || ""}{String(s.ligado_por || "").startsWith("Claude") ? " (sugestão)" : ""}</span></td>
                 <td>{s.preco != null ? brl(s.preco) : "—"}</td>
                 <td>{(() => { const v = precoAlvo({ ...s, preco_manual: null }, p, cfg); return v != null ? brl(v) : <span className="hint">sem custo</span>; })()}</td>
                 <td>{s.preco_calculado != null ? <span title={`Custo ${brl(s.custo_calculo)} × ${Math.round(Number(s.markup_calculo) * 100) + 100}% · site tinha ${s.preco_site_calculo != null ? brl(s.preco_site_calculo) : "—"} · ${fmtDH(s.calculado_em)}`}>{brl(s.preco_calculado)}</span> : <span className="hint">—</span>}</td>
