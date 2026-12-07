@@ -39,7 +39,7 @@ export default function SiteLoja({ ctx, pode, prods, cfgOrc, onCfg }) {
   const porId = useMemo(() => new Map((prods || []).map((p) => [p.id, p])), [prods]);
   const ligados = (sps || []).filter((s) => s.produto_id && porId.has(s.produto_id));
   const semPar = (sps || []).filter((s) => !s.produto_id || !porId.has(s.produto_id));
-  const lista = useMemo(() => ligados.map((s) => ({ s, p: porId.get(s.produto_id), m: mudancas(s, porId.get(s.produto_id), cfg) })), [sps, prods, cfgOrc]);
+  const lista = useMemo(() => (cfg.tudo_esgotado ? sps || [] : ligados).map((s) => ({ s, p: porId.get(s.produto_id), m: mudancas(s, porId.get(s.produto_id), cfg) })), [sps, prods, cfgOrc]);
   const comMud = lista.filter((x) => Object.keys(x.m).length);
 
   const salvarSp = async (id, campos) => {
@@ -74,13 +74,14 @@ export default function SiteLoja({ ctx, pode, prods, cfgOrc, onCfg }) {
           {pode && <button className="btn sm" disabled={!!busy || !(status && status.configurado)} onClick={lerSite}>{busy === "ler" ? "Lendo o site…" : "🔄 Ler produtos do site"}</button>}
         </div>
         <StatusChave status={status} cfg={cfg} />
+        {(cfg.tudo_esgotado || cfg.precos_pausados) && <span className="hint" style={{ color: "var(--amber)" }}>⏸ {[cfg.tudo_esgotado && "todos os produtos do site ficam ESGOTADOS", cfg.precos_pausados && "preços não são publicados (o calculado fica guardado em ✅ Ligados → Guardado)"].filter(Boolean).join("; ")}. Mude em ⚙ Ajustes.</span>}
       </div>
       <div className="seg cats" role="tablist" style={{ alignSelf: "flex-start" }}>
         {SUBS.filter(([k]) => pode || k !== "ajustes").map(([k, n]) => <button key={k} role="tab" aria-selected={aba === k} className={aba === k ? "on" : ""} onClick={() => setAba(k)}>{n}</button>)}
       </div>
       {aba === "publicar" && <Publicar ctx={ctx} pode={pode} cfg={cfg} comMud={comMud} status={status} pubs={pubs} onFeito={carregar} />}
       {aba === "ligar" && <Ligar pode={pode} semPar={semPar} prods={prods} ligar={ligar} salvarSp={salvarSp} />}
-      {aba === "ligados" && <Ligados pode={pode} lista={lista} cfg={cfg} ligar={ligar} salvarSp={salvarSp} />}
+      {aba === "ligados" && <Ligados pode={pode} lista={lista.filter((x) => x.p)} cfg={cfg} ligar={ligar} salvarSp={salvarSp} />}
       {aba === "ajustes" && pode && <Ajustes ctx={ctx} cfgOrc={cfgOrc} cfg={bruto} onCfg={onCfg} />}
     </div>
   );
@@ -148,7 +149,7 @@ function Publicar({ ctx, pode, cfg, comMud, status, pubs, onFeito }) {
                   <tr key={s.id}>
                     <td><input type="checkbox" checked={marc.has(s.id)} onChange={(e) => setMarc((x) => { const n = new Set(x); e.target.checked ? n.add(s.id) : n.delete(s.id); return n; })} aria-label="Publicar este" /></td>
                     <td>{s.url ? <a href={s.url} target="_blank" rel="noreferrer">{s.nome}</a> : s.nome}</td>
-                    <td><span className="hint">{p.codigo} · custo {p.custo_atual != null ? brl(p.custo_atual) : "—"} · saldo {p.saldo != null ? num(p.saldo) : "—"}</span></td>
+                    <td><span className="hint">{p ? `${p.codigo} · custo ${p.custo_atual != null ? brl(p.custo_atual) : "—"} · saldo ${p.saldo != null ? num(p.saldo) : "—"}` : "sem par no PDV"}</span></td>
                     <td>{s.preco != null ? brl(s.preco) : "—"}</td>
                     <td>{m.preco != null ? <b style={{ color: d > 0 ? "var(--amber)" : "var(--green)" }}>{brl(m.preco)} {d != null && <span className="hint">({d > 0 ? "+" : ""}{String(d).replace(".", ",")}%)</span>}</b> : <span className="hint">igual</span>}{s.preco_manual != null && <span className="tag" style={{ marginLeft: 4 }}>fixo</span>}</td>
                     <td>{ESTOQUE_TXT(s)}{s.visivel === false && <span className="tag" style={{ marginLeft: 4 }}>escondido</span>}</td>
@@ -264,7 +265,7 @@ function Ligados({ pode, lista, cfg, ligar, salvarSp }) {
       <input className="input" placeholder="Procurar entre os ligados" value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="card" style={{ overflowX: "auto" }}>
         <table className="itab compacta">
-          <thead><tr><th>Produto no site</th><th>Produto do PDV</th><th>Ligado</th><th>Preço site</th><th>Preço calculado</th><th>Preço fixo</th><th></th></tr></thead>
+          <thead><tr><th>Produto no site</th><th>Produto do PDV</th><th>Ligado</th><th>Preço site</th><th>Preço calculado</th><th>Guardado (estudo)</th><th>Preço fixo</th><th></th></tr></thead>
           <tbody>
             {vis.map(({ s, p }) => (
               <tr key={s.id} style={s.nao_mexer ? { opacity: 0.5 } : null}>
@@ -273,6 +274,7 @@ function Ligados({ pode, lista, cfg, ligar, salvarSp }) {
                 <td><span className="hint">{COMO[s.ligado_como] || ""}</span></td>
                 <td>{s.preco != null ? brl(s.preco) : "—"}</td>
                 <td>{(() => { const v = precoAlvo({ ...s, preco_manual: null }, p, cfg); return v != null ? brl(v) : <span className="hint">sem custo</span>; })()}</td>
+                <td>{s.preco_calculado != null ? <span title={`Custo ${brl(s.custo_calculo)} × ${Math.round(Number(s.markup_calculo) * 100) + 100}% · site tinha ${s.preco_site_calculo != null ? brl(s.preco_site_calculo) : "—"} · ${fmtDH(s.calculado_em)}`}>{brl(s.preco_calculado)}</span> : <span className="hint">—</span>}</td>
                 <td>{pode ? (
                   <input className="input" style={{ width: 90 }} inputMode="decimal" placeholder="—" value={edit[s.id] ?? (s.preco_manual != null ? String(s.preco_manual).replace(".", ",") : "")}
                     onChange={(e) => setEdit((x) => ({ ...x, [s.id]: e.target.value }))} onBlur={() => edit[s.id] !== undefined && salvarFixo(s)} />
@@ -292,7 +294,7 @@ function Ligados({ pode, lista, cfg, ligar, salvarSp }) {
 }
 
 function Ajustes({ ctx, cfgOrc, cfg, onCfg }) {
-  const [f, setF] = useState(() => ({ wix_site_id: cfg.wix_site_id || "", markup: String(Math.round(cfg.markup * 10000) / 100).replace(".", ","), sem_estoque: cfg.sem_estoque, quantidade: !!cfg.quantidade, orc: cfg.markup_orcamentos !== false }));
+  const [f, setF] = useState(() => ({ wix_site_id: cfg.wix_site_id || "", markup: String(Math.round(cfg.markup * 10000) / 100).replace(".", ","), sem_estoque: cfg.sem_estoque, quantidade: !!cfg.quantidade, orc: cfg.markup_orcamentos !== false, tudo: !!cfg.tudo_esgotado, pausa: !!cfg.precos_pausados }));
   const [busy, setBusy] = useState(false);
   const salvar = async () => {
     const mk = Number(String(f.markup).replace(/\./g, "").replace(",", "."));
@@ -301,7 +303,7 @@ function Ajustes({ ctx, cfgOrc, cfg, onCfg }) {
     if (id && !/^[0-9a-f-]{36}$/i.test(id)) return ctx.notify("O id do site do Wix tem 36 caracteres (ex.: ee1542b8-bce4-…).");
     setBusy(true);
     const { data: u } = await sb.auth.getUser();
-    const dados = { ...(cfgOrc || {}), site: { ...cfg, wix_site_id: id, markup: Math.round(mk * 100) / 10000, sem_estoque: f.sem_estoque, quantidade: f.quantidade, markup_orcamentos: f.orc } };
+    const dados = { ...(cfgOrc || {}), site: { ...cfg, wix_site_id: id, markup: Math.round(mk * 100) / 10000, sem_estoque: f.sem_estoque, quantidade: f.quantidade, markup_orcamentos: f.orc, tudo_esgotado: f.tudo, precos_pausados: f.pausa } };
     const { error } = await sb.from("orcamentos_config").upsert({ dados, alterado_em: new Date().toISOString(), alterado_por: u && u.user ? u.user.email : null });
     setBusy(false);
     if (error) return ctx.notify(errMsg(error));
@@ -322,6 +324,10 @@ function Ajustes({ ctx, cfgOrc, cfg, onCfg }) {
         </div>
         <label className="row-inline" style={{ gap: 8 }}><input type="checkbox" checked={f.quantidade} onChange={(e) => setF({ ...f, quantidade: e.target.checked })} />
           <span>Mandar a quantidade do PDV para o site (o Wix não deixa comprar mais do que tem). Desmarcado: só "disponível" ou "esgotado".</span></label>
+        <label className="row-inline" style={{ gap: 8 }}><input type="checkbox" checked={f.tudo} onChange={(e) => setF({ ...f, tudo: e.target.checked })} />
+          <span><b>Deixar todos os produtos do site esgotados</b> (ligados ou não, com ou sem saldo). Desmarque quando quiser voltar a seguir o estoque do PDV.</span></label>
+        <label className="row-inline" style={{ gap: 8 }}><input type="checkbox" checked={f.pausa} onChange={(e) => setF({ ...f, pausa: e.target.checked })} />
+          <span><b>Não publicar preços por enquanto</b> (o preço calculado fica guardado para o estudo; o site mantém o preço atual).</span></label>
       </div>
       <div className="card stack" style={{ gap: 8 }}>
         <b>Ligação com o Wix</b>

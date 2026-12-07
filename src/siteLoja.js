@@ -29,9 +29,12 @@ export function estoqueAlvo(sp, prod, cfg) {
 
 /** O que muda no site para um produto ligado: { preco?, em_estoque?, quantidade?, visivel? } (vazio = nada) */
 export function mudancas(sp, prod, cfg) {
-  if (!prod || sp.nao_mexer) return {};
+  if (sp.nao_mexer) return {};
+  // "tudo esgotado" (decisão do dono, 07/12/2026): todos os produtos do site esgotados, ligados ou não; preço não muda
+  if (cfg.tudo_esgotado) return sp.em_estoque !== false || sp.rastreia ? { em_estoque: false } : {};
+  if (!prod) return {};
   const m = {};
-  const p = precoAlvo(sp, prod, cfg);
+  const p = cfg.precos_pausados ? null : precoAlvo(sp, prod, cfg);
   if (p != null && (sp.preco == null || Math.abs(Number(sp.preco) - p) > Number(cfg.tolerancia ?? 0.01))) m.preco = p;
   const e = estoqueAlvo(sp, prod, cfg);
   if (e) {
