@@ -232,21 +232,25 @@ Deno.serve(async (req) => {
         (data || []).forEach((p: any) => porCod.set(String(p.codigo), p.id));
       }
       const agora = new Date().toISOString();
-      let novos = 0, ligados = 0;
+      let novos = 0;
+      const ligar: { ext_id: string; variante_id: string; produto_id: string }[] = [];
+      // todas as linhas com as MESMAS colunas: no upsert em lote, coluna que falta numa linha vira NULL nas outras
+      // (foi assim que a 1ª leitura de 07/12/2026 apagou ligações); a ligação pelo código vai depois, por update
       const linhas = lidos.map(({ _var, ...l }: any) => {
         const a: any = ja.get(`${l.ext_id}|${l.variante_id}`);
-        const linha: any = { ...l, conta_id: conta, plataforma: "wix", lido_em: agora };
         if (!a) novos++;
-        if (!a?.produto_id && l.sku && porCod.has(String(l.sku).trim())) {
-          Object.assign(linha, { produto_id: porCod.get(String(l.sku).trim()), ligado_como: "codigo", ligado_por: email, ligado_em: agora });
-          ligados++;
-        }
-        return linha;
+        if (!a?.produto_id && l.sku && porCod.has(String(l.sku).trim())) ligar.push({ ext_id: l.ext_id, variante_id: l.variante_id, produto_id: porCod.get(String(l.sku).trim())! });
+        return { ...l, inventario_id: l.inventario_id ?? null, conta_id: conta, plataforma: "wix", lido_em: agora };
       });
       for (let i = 0; i < linhas.length; i += 200) {
         const { error } = await db.from("site_produtos").upsert(linhas.slice(i, i + 200), { onConflict: "conta_id,plataforma,ext_id,variante_id" });
         if (error) throw new Error(error.message);
       }
+      for (const g of ligar) {
+        await db.from("site_produtos").update({ produto_id: g.produto_id, ligado_como: "codigo", ligado_por: email, ligado_em: agora })
+          .eq("conta_id", conta).eq("plataforma", "wix").eq("ext_id", g.ext_id).eq("variante_id", g.variante_id).is("produto_id", null);
+      }
+      const ligados = ligar.length;
       // produtos que saíram do site
       const vivos = new Set(lidos.map((l) => `${l.ext_id}|${l.variante_id}`));
       const sumiram = (antigos || []).filter((a: any) => !vivos.has(`${a.ext_id}|${a.variante_id}`)).map((a: any) => a.id);
