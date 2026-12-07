@@ -15,7 +15,9 @@ const pct = (a, b) => (a > 0 && b != null ? Math.round(((b - a) / a) * 1000) / 1
 const ESTOQUE_TXT = (sp) => (sp.em_estoque == null ? "—" : sp.em_estoque ? (sp.rastreia && sp.quantidade != null ? `tem ${num(sp.quantidade)}` : "disponível") : "esgotado");
 
 export default function SiteLoja({ ctx, pode, prods, cfgOrc, onCfg }) {
-  const cfg = { ...SITE_PADRAO, ...((cfgOrc && cfgOrc.site) || {}) };
+  const bruto = { ...SITE_PADRAO, ...((cfgOrc && cfgOrc.site) || {}) };
+  // padrão (decisão do dono, 07/12/2026): o site usa o mesmo cálculo dos orçamentos (custo × markup dos orçamentos)
+  const cfg = { ...bruto, markup: bruto.markup_orcamentos !== false ? Number((cfgOrc && cfgOrc.markup) ?? 0.55) : bruto.markup };
   const [aba, setAba] = useState("publicar");
   const [sps, setSps] = useState(null);
   const [pubs, setPubs] = useState([]);
@@ -79,7 +81,7 @@ export default function SiteLoja({ ctx, pode, prods, cfgOrc, onCfg }) {
       {aba === "publicar" && <Publicar ctx={ctx} pode={pode} cfg={cfg} comMud={comMud} status={status} pubs={pubs} onFeito={carregar} />}
       {aba === "ligar" && <Ligar pode={pode} semPar={semPar} prods={prods} ligar={ligar} salvarSp={salvarSp} />}
       {aba === "ligados" && <Ligados pode={pode} lista={lista} cfg={cfg} ligar={ligar} salvarSp={salvarSp} />}
-      {aba === "ajustes" && pode && <Ajustes ctx={ctx} cfgOrc={cfgOrc} cfg={cfg} onCfg={onCfg} />}
+      {aba === "ajustes" && pode && <Ajustes ctx={ctx} cfgOrc={cfgOrc} cfg={bruto} onCfg={onCfg} />}
     </div>
   );
 }
@@ -87,7 +89,7 @@ export default function SiteLoja({ ctx, pode, prods, cfgOrc, onCfg }) {
 function StatusChave({ status, cfg }) {
   if (!status) return <span className="hint">Conferindo a ligação com o Wix…</span>;
   if (status.erro) return <span className="hint" style={{ color: "var(--red)" }}>Ligação com o Wix: {status.erro}</span>;
-  if (status.configurado) return <span className="hint" style={{ color: "var(--green)" }}>✓ Ligado ao Wix (catálogo {String(status.catalogo || "").replace("_CATALOG", "")}). Preço do site = custo × {Math.round(cfg.markup * 1000) / 10}% a mais; sem estoque = {cfg.sem_estoque === "esconder" ? "some do site" : "esgotado"}.</span>;
+  if (status.configurado) return <span className="hint" style={{ color: "var(--green)" }}>✓ Ligado ao Wix (catálogo {String(status.catalogo || "").replace("_CATALOG", "")}). Preço do site = custo + {Math.round(cfg.markup * 1000) / 10}%{cfg.markup_orcamentos !== false ? " (mesmo markup dos orçamentos)" : ""}; sem estoque = {cfg.sem_estoque === "esconder" ? "some do site" : "esgotado"}.</span>;
   return (
     <span className="hint" style={{ color: "var(--amber)" }}>
       ⚠ Ainda não dá para ler nem publicar no site: falta {[!status.tem_chave && "a chave da API do Wix no cofre", !status.tem_site && "o id do site (⚙ Ajustes)"].filter(Boolean).join(" e ")}. Os produtos abaixo vieram das páginas públicas do site e já podem ser ligados.
@@ -284,13 +286,13 @@ function Ligados({ pode, lista, cfg, ligar, salvarSp }) {
           </tbody>
         </table>
       </div>
-      <span className="hint">Preço fixo: o site fica sempre com esse valor, sem olhar o custo. Deixe vazio para usar custo × markup do site.</span>
+      <span className="hint">Preço fixo: o site fica sempre com esse valor, sem olhar o custo. Deixe vazio para usar o cálculo do LicitaPro (custo × markup).</span>
     </div>
   );
 }
 
 function Ajustes({ ctx, cfgOrc, cfg, onCfg }) {
-  const [f, setF] = useState(() => ({ wix_site_id: cfg.wix_site_id || "", markup: String(Math.round(cfg.markup * 10000) / 100).replace(".", ","), sem_estoque: cfg.sem_estoque, quantidade: !!cfg.quantidade }));
+  const [f, setF] = useState(() => ({ wix_site_id: cfg.wix_site_id || "", markup: String(Math.round(cfg.markup * 10000) / 100).replace(".", ","), sem_estoque: cfg.sem_estoque, quantidade: !!cfg.quantidade, orc: cfg.markup_orcamentos !== false }));
   const [busy, setBusy] = useState(false);
   const salvar = async () => {
     const mk = Number(String(f.markup).replace(/\./g, "").replace(",", "."));
@@ -299,7 +301,7 @@ function Ajustes({ ctx, cfgOrc, cfg, onCfg }) {
     if (id && !/^[0-9a-f-]{36}$/i.test(id)) return ctx.notify("O id do site do Wix tem 36 caracteres (ex.: ee1542b8-bce4-…).");
     setBusy(true);
     const { data: u } = await sb.auth.getUser();
-    const dados = { ...(cfgOrc || {}), site: { ...cfg, wix_site_id: id, markup: Math.round(mk * 100) / 10000, sem_estoque: f.sem_estoque, quantidade: f.quantidade } };
+    const dados = { ...(cfgOrc || {}), site: { ...cfg, wix_site_id: id, markup: Math.round(mk * 100) / 10000, sem_estoque: f.sem_estoque, quantidade: f.quantidade, markup_orcamentos: f.orc } };
     const { error } = await sb.from("orcamentos_config").upsert({ dados, alterado_em: new Date().toISOString(), alterado_por: u && u.user ? u.user.email : null });
     setBusy(false);
     if (error) return ctx.notify(errMsg(error));
@@ -311,7 +313,8 @@ function Ajustes({ ctx, cfgOrc, cfg, onCfg }) {
         <b>Preço e estoque no site</b>
         <div className="row-inline" style={{ gap: 10, flexWrap: "wrap" }}>
           <label className="stack" style={{ gap: 4, flex: "1 1 200px" }}><span className="hint">Markup do site (%) · preço = custo × (1 + markup)</span>
-            <input className="input" inputMode="decimal" value={f.markup} onChange={(e) => setF({ ...f, markup: e.target.value })} /></label>
+            <input className="input" inputMode="decimal" disabled={f.orc} value={f.orc ? String(Math.round(Number((cfgOrc && cfgOrc.markup) ?? 0.55) * 10000) / 100).replace(".", ",") : f.markup} onChange={(e) => setF({ ...f, markup: e.target.value })} />
+            <label className="row-inline" style={{ gap: 6 }}><input type="checkbox" checked={f.orc} onChange={(e) => setF({ ...f, orc: e.target.checked })} /><span className="hint">Usar o mesmo markup dos orçamentos (muda junto em Orçamentos → Ajustes)</span></label></label>
           <label className="stack" style={{ gap: 4, flex: "1 1 220px" }}><span className="hint">Produto sem estoque no PDV</span>
             <select className="input" value={f.sem_estoque} onChange={(e) => setF({ ...f, sem_estoque: e.target.value })}>
               <option value="esgotado">Aparece como esgotado</option><option value="esconder">Some do site (volta quando tiver)</option>

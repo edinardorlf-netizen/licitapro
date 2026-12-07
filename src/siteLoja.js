@@ -1,12 +1,13 @@
 // =====================================================================
 // LicitaPro · regras da loja do site (Orçamentos → 🌐 Site, 07/12/2026, pedido do dono)
-// Preço do site = preço fixo do produto no site, senão custo atual do PDV × (1 + markup do site), em 2 casas.
+// Preço do site = preço fixo do produto no site, senão custo atual do PDV × (1 + markup), em 2 casas.
+// Markup = o mesmo dos orçamentos (padrão, decisão do dono 07/12/2026) ou um markup próprio do site.
 // Estoque: saldo do PDV > 0 = disponível; 0 = esgotado (ou escondido, conforme o ajuste); sem saldo = não mexe.
 // Sugestão de par para produto do site sem código: palavras do nome em comum + marca.
 // =====================================================================
 import { arred2 } from "./orcamento.js";
 
-export const SITE_PADRAO = { wix_site_id: "", markup: 0.7, sem_estoque: "esgotado", quantidade: false, tolerancia: 0.01 };
+export const SITE_PADRAO = { wix_site_id: "", markup_orcamentos: true, markup: 0.55, sem_estoque: "esgotado", quantidade: false, tolerancia: 0.01 };
 
 /** Preço que o site deveria ter (null = não mexe: sem custo e sem preço fixo) */
 export function precoAlvo(sp, prod, cfg) {

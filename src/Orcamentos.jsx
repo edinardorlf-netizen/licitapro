@@ -21,7 +21,7 @@ const hoje = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/S
 const STATUS = ["Em Aberto", "Aprovado", "Recusado"];
 const COR_STATUS = { "Em Aberto": "var(--amber)", Aprovado: "var(--green)", Recusado: "var(--red)" };
 const linhaVazia = () => ({ codigo: "", qtd: "", preco_manual: "" });
-const PADRAO = { markup: 0.54, validade: 7, dias_estoque: 3, vendedores: [], condicoes: ["A combinar"], cabecalho: {} };
+const PADRAO = { markup: 0.55, validade: 7, dias_estoque: 3, vendedores: [], condicoes: ["A combinar"], cabecalho: {} };
 const diasEstoque = (cfg) => Number(cfg.dias_estoque || 3);
 // Os 2 relatórios do PDV que mantêm o estoque em dia (lembrete)
 const RELATORIOS = [["custo", "Relação de Custo dos Itens", "saldo e custo"], ["marcas", "Listagem de Produtos", "produtos novos, unidade e marca"]];
