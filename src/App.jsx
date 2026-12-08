@@ -883,7 +883,10 @@ function Radar({ ctx }) {
 
   const carregar = useCallback(async () => {
     let query = sb.from("editais").select("*", { count: "exact" });
-    if (modo === "relevantes") query = query.eq("relevante", true).eq("status", "novo").gte("encerramento_propostas", new Date().toISOString());
+    // Cidade escolhida e nenhuma categoria: mostra tudo o que está aberto na cidade (mesmo fora das categorias)
+    const tudoDaCidade = !!(cidadesAchadas && cidadesAchadas.length && !selCats.length);
+    if (modo === "relevantes" && tudoDaCidade) query = query.eq("status", "novo").gte("encerramento_propostas", new Date().toISOString());
+    else if (modo === "relevantes") query = query.eq("relevante", true).eq("status", "novo").gte("encerramento_propostas", new Date().toISOString());
     else if (modo === "abertos") query = query.not("status", "in", "(descartado,acompanhando)").gte("encerramento_propostas", new Date().toISOString());
     else if (modo === "descartados") query = query.eq("status", "descartado");
     if (port !== "todos") query = port === "outros" ? query.not("portal", "in", "(pcp,licitar,comprasgov,bll,licitacoes-e)") : query.eq("portal", port);
@@ -1008,7 +1011,7 @@ function Radar({ ctx }) {
         <div className="fsel">
           <div style={{ position: "relative", flex: "1 1 260px", maxWidth: 420 }}>
             <button type="button" className="input" style={{ textAlign: "left", cursor: "pointer", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} onClick={() => setAbrirCats(!abrirCats)} aria-expanded={abrirCats} aria-label="Categorias">
-              {selCats.length === 0 ? `Todas as categorias marcadas (${catsOn.length})` : selCats.length === 1 ? nomeSel(selCats[0]) : `${selCats.length} escolhidas: ${selCats.map(nomeSel).join(", ")}`} ▾
+              {selCats.length === 0 ? (cidade.trim() ? "Sem categoria: tudo o que está aberto na cidade" : `Todas as categorias marcadas (${catsOn.length})`) : selCats.length === 1 ? nomeSel(selCats[0]) : `${selCats.length} escolhidas: ${selCats.map(nomeSel).join(", ")}`} ▾
             </button>
             {abrirCats && (
               <div className="card" style={{ position: "absolute", zIndex: 30, top: "calc(100% + 4px)", left: 0, width: "min(440px, 92vw)", maxHeight: 380, overflowY: "auto", padding: 12, boxShadow: "0 8px 24px rgba(0,0,0,.18)" }}>
