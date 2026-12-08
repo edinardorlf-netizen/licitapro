@@ -806,6 +806,7 @@ const icoMov = (m) => ({ chat: "💬", documento: "📄", resultado: "🏁", ite
 const UFS_BR = ["AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA", "PB", "PE", "PI", "PR", "RJ", "RN", "RO", "RR", "RS", "SC", "SE", "SP", "TO"];
 const lerPref = (k, pad) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : pad; } catch (e) { return pad; } };
 const gravarPref = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* ignora */ } };
+const semAcento = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 
 function Radar({ ctx }) {
   const { notify, abrir } = ctx;
@@ -817,6 +818,10 @@ function Radar({ ctx }) {
   const [regiao, setRegiao] = useState(() => lerPref("lp-radar-regiao", "todas"));
   const [ddds, setDdds] = useState(() => lerPref("lp-radar-ddds", []));
   const [mapa, setMapa] = useState([]); // [{uf, regiao, ddd, municipios}]
+  // Cidade: escolhe o estado e digita o nome (sem precisar de acento)
+  const [cidade, setCidade] = useState(() => lerPref("lp-radar-cidade", ""));
+  const [cidadeF, setCidadeF] = useState(cidade.trim());
+  const [cidades, setCidades] = useState([]); // [{nome, uf, n}] dos estados do radar
   const [q, setQ] = useState("");
   const [busca, setBusca] = useState("");
   const [lista, setLista] = useState(null);
@@ -836,12 +841,25 @@ function Radar({ ctx }) {
   useEffect(() => { const t = setTimeout(() => setBusca(q.trim()), 350); return () => clearTimeout(t); }, [q]);
   useEffect(() => { sb.rpc("regioes_uf", { p_ufs: ufsRadar }).then(({ data }) => setMapa(data || [])); }, [ufsRadar.join(",")]);
   useEffect(() => { gravarPref("lp-radar-uf", uf); gravarPref("lp-radar-regiao", regiao); gravarPref("lp-radar-ddds", ddds); }, [uf, regiao, ddds]);
+  useEffect(() => { gravarPref("lp-radar-cidade", cidade); const t = setTimeout(() => setCidadeF(cidade.trim()), 350); return () => clearTimeout(t); }, [cidade]);
+  useEffect(() => {
+    sb.from("municipios").select("nome,uf").in("uf", ufsRadar).order("nome").limit(6000)
+      .then(({ data }) => setCidades((data || []).map((m) => ({ ...m, n: semAcento(m.nome) }))));
+  }, [ufsRadar.join(",")]);
 
   // Opções de região e DDD conforme o estado escolhido
   const doUf = mapa.filter((m) => uf === "todos" || m.uf === uf);
   const regioes = [...new Set(doUf.map((m) => m.regiao).filter(Boolean))].sort();
   const dddsOp = [...new Set(doUf.filter((m) => regiao === "todas" || m.regiao === regiao).map((m) => m.ddd).filter(Boolean))].sort((a, b) => a - b);
   const multiUf = ufsRadar.length > 1;
+  const cidadesUf = cidades.filter((m) => uf === "todos" || m.uf === uf);
+  // Cidades que batem com o que foi digitado (nome exato primeiro; senão, as que contêm o texto)
+  const cidadesAchadas = useMemo(() => {
+    const t = semAcento(cidadeF);
+    if (!t) return null;
+    const exatas = cidadesUf.filter((m) => m.n === t);
+    return [...new Set((exatas.length ? exatas : cidadesUf.filter((m) => m.n.includes(t))).map((m) => m.nome))];
+  }, [cidadeF, uf, cidades]);
 
   const carregar = useCallback(async () => {
     let query = sb.from("editais").select("*", { count: "exact" });
@@ -852,6 +870,10 @@ function Radar({ ctx }) {
     if (uf !== "todos") query = query.eq("uf", uf);
     if (regiao !== "todas") query = query.eq("regiao", regiao);
     if (ddds.length) query = query.in("ddd", ddds);
+    if (cidadesAchadas) {
+      if (!cidadesAchadas.length) { setLista([]); setTotal(0); return; }
+      query = query.in("municipio", cidadesAchadas.slice(0, 300));
+    }
     if (cat !== "todas") query = query.contains("categorias", [cat]);
     if (busca) {
       const s = busca.replace(/[,()%*]/g, " ").trim();
@@ -861,7 +883,7 @@ function Radar({ ctx }) {
     const { data, count, error } = await query.limit(limite);
     if (error) { notify(errMsg(error)); setLista([]); return; }
     setLista(data); setTotal(count || 0);
-  }, [modo, port, busca, limite, uf, regiao, ddds.join(","), cat]);
+  }, [modo, port, busca, limite, uf, regiao, ddds.join(","), cat, cidadesAchadas && cidadesAchadas.join("|")]);
   useEffect(() => { carregar(); }, [carregar]);
 
   const atualizar = (e) => { setLista((l) => (l || []).map((x) => (x.id === e.id ? { ...x, ...e } : x))); setAberto((a) => (a && a.id === e.id ? { ...a, ...e } : a)); };
@@ -914,7 +936,7 @@ function Radar({ ctx }) {
     setRodando(false);
   };
   const acoes = { pode, ocupado, favoritar, acompanhar, marcar };
-  const filtrosAtivos = (uf !== "todos" ? 1 : 0) + (regiao !== "todas" ? 1 : 0) + ddds.length;
+  const filtrosAtivos = (uf !== "todos" ? 1 : 0) + (regiao !== "todas" ? 1 : 0) + ddds.length + (cidade.trim() ? 1 : 0);
 
   return (
     <div className="stack">
@@ -939,6 +961,13 @@ function Radar({ ctx }) {
             <option value="todos">{multiUf ? "Todos os estados" : `Estado: ${ufsRadar[0]}`}</option>
             {multiUf && ufsRadar.map((u) => <option key={u} value={u}>{u}</option>)}
           </select>
+          <div style={{ position: "relative", flex: "0 1 220px" }}>
+            <input className="input" list="radar-cidades" value={cidade} onChange={(e) => { setCidade(e.target.value); setLimite(50); }} placeholder="Cidade (digite o nome)" aria-label="Cidade" style={{ paddingRight: cidade ? 28 : undefined }} />
+            {cidade && <button type="button" className="linkbtn" aria-label="Limpar cidade" onClick={() => setCidade("")} style={{ position: "absolute", right: 8, top: 8 }}>✕</button>}
+            <datalist id="radar-cidades">
+              {(semAcento(cidade).length >= 2 ? cidadesUf.filter((m) => m.n.includes(semAcento(cidade))) : []).slice(0, 40).map((m) => <option key={m.uf + m.nome} value={m.nome}>{multiUf && uf === "todos" ? m.uf : ""}</option>)}
+            </datalist>
+          </div>
           <select className="input" value={regiao} onChange={(e) => { setRegiao(e.target.value); setDdds([]); setLimite(50); }} aria-label="Região" disabled={!regioes.length}>
             <option value="todas">Todas as regiões</option>
             {regioes.map((r) => <option key={r} value={r}>{r}</option>)}
@@ -950,7 +979,7 @@ function Radar({ ctx }) {
               return <button key={d} className={`chip${on ? " on" : ""}`} aria-pressed={on} onClick={() => { setDdds(on ? ddds.filter((x) => x !== d) : [...ddds, d]); setLimite(50); }}>{d}</button>;
             })}
           </div>
-          {filtrosAtivos > 0 && <button className="linkbtn" style={{ fontSize: 12.5 }} onClick={() => { setUf("todos"); setRegiao("todas"); setDdds([]); }}>Limpar local</button>}
+          {filtrosAtivos > 0 && <button className="linkbtn" style={{ fontSize: 12.5 }} onClick={() => { setUf("todos"); setRegiao("todas"); setDdds([]); setCidade(""); }}>Limpar local</button>}
         </div>
         <div className="fsel">
           <select className="input" value={cat} onChange={(e) => { setCat(e.target.value); setLimite(50); }} aria-label="Categoria" style={{ maxWidth: 360 }}>
