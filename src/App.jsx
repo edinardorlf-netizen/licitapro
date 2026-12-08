@@ -836,7 +836,15 @@ function Radar({ ctx }) {
   const catsOn = (cats || []).filter((c) => c.ativa);
   const nomeCat = Object.fromEntries((cats || []).map((c) => [c.id, c.nome]));
   useEffect(() => { gravarPref("lp-radar-cat", cat); }, [cat]);
-  useEffect(() => { if (cats && cat !== "todas" && !catsOn.some((c) => c.id === cat)) setCat("todas"); }, [cats]);
+  // Palavras extras (Incluir) também entram no seletor de categoria ("pal:<termo>")
+  const [palavrasInc, setPalavrasInc] = useState(null);
+  const carregarPalavras = useCallback(() => sb.from("palavras").select("termo").eq("tipo", "incluir").order("termo").then(({ data }) => setPalavrasInc((data || []).map((p) => p.termo))), []);
+  useEffect(() => { carregarPalavras(); }, [carregarPalavras]);
+  const catPalavra = cat.startsWith("pal:") ? cat.slice(4) : null;
+  useEffect(() => {
+    if (catPalavra) { if (palavrasInc && !palavrasInc.includes(catPalavra)) setCat("todas"); }
+    else if (cats && cat !== "todas" && !catsOn.some((c) => c.id === cat)) setCat("todas");
+  }, [cats, palavrasInc]);
 
   useEffect(() => { const t = setTimeout(() => setBusca(q.trim()), 350); return () => clearTimeout(t); }, [q]);
   useEffect(() => { sb.rpc("regioes_uf", { p_ufs: ufsRadar }).then(({ data }) => setMapa(data || [])); }, [ufsRadar.join(",")]);
@@ -874,7 +882,8 @@ function Radar({ ctx }) {
       if (!cidadesAchadas.length) { setLista([]); setTotal(0); return; }
       query = query.in("municipio", cidadesAchadas.slice(0, 300));
     }
-    if (cat !== "todas") query = query.contains("categorias", [cat]);
+    if (catPalavra) query = query.contains("termos", [catPalavra]);
+    else if (cat !== "todas") query = query.contains("categorias", [cat]);
     if (busca) {
       const s = busca.replace(/[,()%*]/g, " ").trim();
       if (s) query = query.or(`objeto.ilike.%${s}%,orgao.ilike.%${s}%,municipio.ilike.%${s}%`);
@@ -987,6 +996,9 @@ function Radar({ ctx }) {
             {[...new Set(catsOn.map((c) => c.grupo))].map((g) => (
               <optgroup key={g} label={g}>{catsOn.filter((c) => c.grupo === g).map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</optgroup>
             ))}
+            {palavrasInc && palavrasInc.length > 0 && (
+              <optgroup label="Palavras extras do radar">{palavrasInc.map((t) => <option key={t} value={`pal:${t}`}>🔤 {t}</option>)}</optgroup>
+            )}
           </select>
           <button className={`btn ${verCats ? "" : "ghost"} sm`} onClick={() => setVerCats(!verCats)} aria-expanded={verCats}>{verCats ? "Fechar categorias" : "☑ Escolher categorias"}</button>
         </div>
@@ -997,7 +1009,7 @@ function Radar({ ctx }) {
         </div>
       </div>
       {verCats && <CategoriasRadar pode={pode} notify={notify} lista={cats} recarregar={recarregarCats} onSalvo={() => { setVerCats(false); carregar(); }} />}
-      {verCats && <Palavras pode={ctx.alt("radar")} notify={notify} onMudou={carregar} />}
+      {verCats && <Palavras pode={ctx.alt("radar")} notify={notify} onMudou={() => { carregarPalavras(); carregar(); }} />}
       <div className="card">
         <div className="card-h"><h2>{lista === null ? "Carregando…" : `${total} ${total === 1 ? "edital" : "editais"}`}</h2><small>{modo === "descartados" ? "Somem sozinhos depois da data da sessão" : "Ordenados pela data da sessão · toque para ver detalhes e documentos"}</small></div>
         {lista && !lista.length && <div className="empty"><b>Nada por aqui</b>{modo === "relevantes" ? "O radar roda a cada hora. Marque mais categorias ou ajuste os filtros de local se estiver deixando algo de fora." : "Tente outro filtro ou busca."}</div>}
