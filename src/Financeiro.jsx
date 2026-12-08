@@ -1,6 +1,6 @@
 // =====================================================================
 // LicitaPro · Financeiro — v57 (02/12/2026) contas a receber do privado; completo desde 04/12/2026 (pedido do dono):
-// 📊 Métricas · 💵 Fluxo de caixa · 📈 DRE · 📥 Contas a receber (privado e licitações) · 📤 Contas a pagar ·
+// 📊 Métricas · 💵 Fluxo de caixa · 📈 DRE · 🧮 Impostos (FinImpostos.jsx, 07/12) · 📥 Contas a receber (privado e licitações) · 📤 Contas a pagar ·
 // ➕ Lançar · ⚙ Plano de contas e bancos. Tabelas fin_receber, fin_pagar, fin_categorias (plano de contas do
 // sistema de gestão), fin_bancos; área de permissão "financeiro". Regras em financeiro.js; relatórios em FinRelatorios.jsx.
 // =====================================================================
@@ -11,6 +11,7 @@ import { paginasPdf } from "./estoque.js";
 import { parcelas as parcelasDaCondicao, dataBR, nOrc } from "./orcamento.js";
 import { FORMAS, hojeISO, somaDiasISO, difDias, situacao, SITUACAO, analisar, lerBoleto, soDigitos, nomeCategoria } from "./financeiro.js";
 import { Metricas, Fluxo, DRE, PlanoBancos, Quadro, Cartao } from "./FinRelatorios.jsx";
+import Impostos from "./FinImpostos.jsx";
 
 const quem = (email) => String(email || "").split("@")[0].split(".")[0] || null;
 const pct = (v) => (v == null ? "—" : `${(v * 100).toFixed(1).replace(".", ",")}%`);
@@ -89,7 +90,7 @@ export default function Financeiro({ ctx }) {
   const abrirReceber = (f) => { setFiltroR(f); setVerRec("lista"); setSub("receber"); };
   const abrirPagar = (f) => { setFiltroP(f); setSub("pagar"); };
   const soma = (l) => l.reduce((s, c) => s + Number(c.valor || 0), 0);
-  const SUBS = [["metricas", "📊 Métricas"], ["fluxo", "💵 Fluxo de caixa"], ["dre", "📈 DRE"], ["receber", "📥 A receber", a.qtdVencidas], ["pagar", "📤 A pagar", pagVenc.length], ...(pode ? [["lancar", "➕ Lançar"]] : []), ["plano", "⚙ Plano de contas e bancos"]];
+  const SUBS = [["metricas", "📊 Métricas"], ["fluxo", "💵 Fluxo de caixa"], ["dre", "📈 DRE"], ["impostos", "🧮 Impostos"], ["receber", "📥 A receber", a.qtdVencidas], ["pagar", "📤 A pagar", pagVenc.length], ...(pode ? [["lancar", "➕ Lançar"]] : []), ["plano", "⚙ Plano de contas e bancos"]];
   return (
     <div className="stack">
       {cab}
@@ -112,6 +113,7 @@ export default function Financeiro({ ctx }) {
       {sub === "metricas" && <Metricas rec={rec} pag={pag} cats={cats} />}
       {sub === "fluxo" && <Fluxo rec={rec} pag={pag} bancos={bancos} irPlano={() => setSub("plano")} />}
       {sub === "dre" && <DRE rec={rec} pag={pag} cats={cats} />}
+      {sub === "impostos" && <Impostos ctx={ctx} pode={pode} rec={rec} pag={pag} cats={cats} />}
       {sub === "receber" && <>
         <div className="seg">{[["lista", "📋 Lista"], ["analise", "📊 Análise do a receber"]].map(([k, t]) => <button key={k} type="button" className={verRec === k ? "on" : ""} onClick={() => setVerRec(k)}>{t}</button>)}</div>
         {verRec === "analise" ? <Analises a={a} abrirLista={abrirReceber} irLancar={pode ? () => setSub("lancar") : null} />
