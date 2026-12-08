@@ -88,7 +88,7 @@ export default function Impostos({ ctx, pode, rec, pag, cats }) {
         <Cartao t={`Simples agora: faixa ${l0.simples.faixa || "—"}`} v={pct(l0.simples.efetiva, 2)} sub="alíquota efetiva (antes de descontar monofásico/ST)" />
         {["simples", "presumido", "real"].map((k) => (
           <Cartao key={k} t={`${NOMES[k]} · próximos ${r.linhas.length} meses`} v={r.totais[k] == null ? "fora do Simples" : brl(r.totais[k])}
-            sub={r.totais[k] == null ? "faturamento passa de R$ 4,8 mi" : `${pct(r.totais[k] / (r.receitaTotal || 1))} do faturamento${r.melhor === k ? " · ✅ menor" : ""}`} cor={r.melhor === k ? CORES[k] : undefined} />
+            sub={r.totais[k] == null ? "faturamento passa de R$ 4,8 mi" : `${pct(r.totais[k] / (r.receitaTotal || 1))} do faturamento${r.melhor === k && !semDados ? " · ✅ menor" : ""}`} cor={r.melhor === k && !semDados ? CORES[k] : undefined} />
         ))}
       </div>
 
