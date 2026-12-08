@@ -997,6 +997,7 @@ function Radar({ ctx }) {
         </div>
       </div>
       {verCats && <CategoriasRadar pode={pode} notify={notify} lista={cats} recarregar={recarregarCats} onSalvo={() => { setVerCats(false); carregar(); }} />}
+      {verCats && <Palavras pode={ctx.alt("radar")} notify={notify} onMudou={carregar} />}
       <div className="card">
         <div className="card-h"><h2>{lista === null ? "Carregando…" : `${total} ${total === 1 ? "edital" : "editais"}`}</h2><small>{modo === "descartados" ? "Somem sozinhos depois da data da sessão" : "Ordenados pela data da sessão · toque para ver detalhes e documentos"}</small></div>
         {lista && !lista.length && <div className="empty"><b>Nada por aqui</b>{modo === "relevantes" ? "O radar roda a cada hora. Marque mais categorias ou ajuste os filtros de local se estiver deixando algo de fora." : "Tente outro filtro ou busca."}</div>}
@@ -2680,7 +2681,7 @@ function CategoriasRadar({ pode, notify, onSalvo, lista, recarregar }) {
   );
 }
 
-function Palavras({ pode, notify }) {
+function Palavras({ pode, notify, onMudou }) {
   const [lista, setLista] = useState([]);
   const [termo, setTermo] = useState("");
   const [tipo, setTipo] = useState("incluir");
@@ -2693,8 +2694,9 @@ function Palavras({ pode, notify }) {
     const { error } = await sb.from("palavras").insert({ termo: t, tipo });
     if (error) return notify(/duplicate/i.test(error.message) ? "Essa palavra já está na lista" : errMsg(error));
     setTermo(""); carregar(); await sb.rpc("reclassificar_editais"); notify("Palavra adicionada. O radar já foi atualizado.");
+    if (onMudou) onMudou();
   };
-  const del = async (p) => { const { error } = await sb.from("palavras").delete().eq("id", p.id); if (error) return notify(errMsg(error)); carregar(); sb.rpc("reclassificar_editais"); };
+  const del = async (p) => { const { error } = await sb.from("palavras").delete().eq("id", p.id); if (error) return notify(errMsg(error)); carregar(); await sb.rpc("reclassificar_editais"); if (onMudou) onMudou(); };
   const inc = lista.filter((p) => p.tipo === "incluir");
   const exc = lista.filter((p) => p.tipo === "excluir");
   return (
