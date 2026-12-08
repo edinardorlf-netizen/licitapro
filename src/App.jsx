@@ -832,19 +832,31 @@ function Radar({ ctx }) {
   const [aberto, setAberto] = useState(null);
   const [cats, recarregarCats] = useCategoriasRadar();
   const [verCats, setVerCats] = useState(false);
-  const [cat, setCat] = useState(() => lerPref("lp-radar-cat", "todas"));
+  // Várias categorias ao mesmo tempo: ids das categorias e "pal:<termo>" das palavras extras (vazio = todas)
+  const [selCats, setSelCats] = useState(() => {
+    const v = lerPref("lp-radar-cats", null);
+    if (Array.isArray(v)) return v;
+    const antigo = lerPref("lp-radar-cat", "todas");
+    return antigo && antigo !== "todas" ? [antigo] : [];
+  });
+  const [abrirCats, setAbrirCats] = useState(false);
   const catsOn = (cats || []).filter((c) => c.ativa);
   const nomeCat = Object.fromEntries((cats || []).map((c) => [c.id, c.nome]));
-  useEffect(() => { gravarPref("lp-radar-cat", cat); }, [cat]);
+  useEffect(() => { gravarPref("lp-radar-cats", selCats); }, [selCats]);
   // Palavras extras (Incluir) também entram no seletor de categoria ("pal:<termo>")
   const [palavrasInc, setPalavrasInc] = useState(null);
   const carregarPalavras = useCallback(() => sb.from("palavras").select("termo").eq("tipo", "incluir").order("termo").then(({ data }) => setPalavrasInc((data || []).map((p) => p.termo))), []);
   useEffect(() => { carregarPalavras(); }, [carregarPalavras]);
-  const catPalavra = cat.startsWith("pal:") ? cat.slice(4) : null;
+  // Tira da escolha o que foi desmarcado em Categorias ou apagado das palavras extras
   useEffect(() => {
-    if (catPalavra) { if (palavrasInc && !palavrasInc.includes(catPalavra)) setCat("todas"); }
-    else if (cats && cat !== "todas" && !catsOn.some((c) => c.id === cat)) setCat("todas");
+    if (!cats || !palavrasInc) return;
+    const ok = selCats.filter((k) => (k.startsWith("pal:") ? palavrasInc.includes(k.slice(4)) : catsOn.some((c) => c.id === k)));
+    if (ok.length !== selCats.length) setSelCats(ok);
   }, [cats, palavrasInc]);
+  const selIds = selCats.filter((k) => !k.startsWith("pal:"));
+  const selPal = selCats.filter((k) => k.startsWith("pal:")).map((k) => k.slice(4));
+  const trocarCat = (k) => { setSelCats((v) => (v.includes(k) ? v.filter((x) => x !== k) : [...v, k])); setLimite(50); };
+  const nomeSel = (k) => (k.startsWith("pal:") ? `🔤 ${k.slice(4)}` : nomeCat[k] || k);
 
   useEffect(() => { const t = setTimeout(() => setBusca(q.trim()), 350); return () => clearTimeout(t); }, [q]);
   useEffect(() => { sb.rpc("regioes_uf", { p_ufs: ufsRadar }).then(({ data }) => setMapa(data || [])); }, [ufsRadar.join(",")]);
@@ -882,8 +894,11 @@ function Radar({ ctx }) {
       if (!cidadesAchadas.length) { setLista([]); setTotal(0); return; }
       query = query.in("municipio", cidadesAchadas.slice(0, 300));
     }
-    if (catPalavra) query = query.contains("termos", [catPalavra]);
-    else if (cat !== "todas") query = query.contains("categorias", [cat]);
+    // Edital de qualquer uma das categorias/palavras escolhidas
+    const arr = (l) => `{${l.map((x) => `"${String(x).replace(/["\\]/g, "")}"`).join(",")}}`;
+    if (selIds.length && selPal.length) query = query.or(`categorias.ov.${arr(selIds)},termos.ov.${arr(selPal)}`);
+    else if (selIds.length) query = query.overlaps("categorias", selIds);
+    else if (selPal.length) query = query.overlaps("termos", selPal);
     if (busca) {
       const s = busca.replace(/[,()%*]/g, " ").trim();
       if (s) query = query.or(`objeto.ilike.%${s}%,orgao.ilike.%${s}%,municipio.ilike.%${s}%`);
@@ -892,7 +907,7 @@ function Radar({ ctx }) {
     const { data, count, error } = await query.limit(limite);
     if (error) { notify(errMsg(error)); setLista([]); return; }
     setLista(data); setTotal(count || 0);
-  }, [modo, port, busca, limite, uf, regiao, ddds.join(","), cat, cidadesAchadas && cidadesAchadas.join("|")]);
+  }, [modo, port, busca, limite, uf, regiao, ddds.join(","), selCats.join("|"), cidadesAchadas && cidadesAchadas.join("|")]);
   useEffect(() => { carregar(); }, [carregar]);
 
   const atualizar = (e) => { setLista((l) => (l || []).map((x) => (x.id === e.id ? { ...x, ...e } : x))); setAberto((a) => (a && a.id === e.id ? { ...a, ...e } : a)); };
@@ -991,15 +1006,43 @@ function Radar({ ctx }) {
           {filtrosAtivos > 0 && <button className="linkbtn" style={{ fontSize: 12.5 }} onClick={() => { setUf("todos"); setRegiao("todas"); setDdds([]); setCidade(""); }}>Limpar local</button>}
         </div>
         <div className="fsel">
-          <select className="input" value={cat} onChange={(e) => { setCat(e.target.value); setLimite(50); }} aria-label="Categoria" style={{ maxWidth: 360 }}>
-            <option value="todas">Todas as categorias marcadas ({catsOn.length})</option>
-            {[...new Set(catsOn.map((c) => c.grupo))].map((g) => (
-              <optgroup key={g} label={g}>{catsOn.filter((c) => c.grupo === g).map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</optgroup>
-            ))}
-            {palavrasInc && palavrasInc.length > 0 && (
-              <optgroup label="Palavras extras do radar">{palavrasInc.map((t) => <option key={t} value={`pal:${t}`}>🔤 {t}</option>)}</optgroup>
+          <div style={{ position: "relative", flex: "1 1 260px", maxWidth: 420 }}>
+            <button type="button" className="input" style={{ textAlign: "left", cursor: "pointer", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} onClick={() => setAbrirCats(!abrirCats)} aria-expanded={abrirCats} aria-label="Categorias">
+              {selCats.length === 0 ? `Todas as categorias marcadas (${catsOn.length})` : selCats.length === 1 ? nomeSel(selCats[0]) : `${selCats.length} escolhidas: ${selCats.map(nomeSel).join(", ")}`} ▾
+            </button>
+            {abrirCats && (
+              <div className="card" style={{ position: "absolute", zIndex: 30, top: "calc(100% + 4px)", left: 0, width: "min(440px, 92vw)", maxHeight: 380, overflowY: "auto", padding: 12, boxShadow: "0 8px 24px rgba(0,0,0,.18)" }}>
+                <div className="row-inline" style={{ justifyContent: "space-between", marginBottom: 6 }}>
+                  <span className="hint">Mostra editais de qualquer uma das escolhidas</span>
+                  <span className="row-inline" style={{ gap: 10 }}>
+                    {selCats.length > 0 && <button type="button" className="linkbtn" onClick={() => { setSelCats([]); setLimite(50); }}>Limpar</button>}
+                    <button type="button" className="linkbtn" onClick={() => setAbrirCats(false)}>Fechar</button>
+                  </span>
+                </div>
+                {[...new Set(catsOn.map((c) => c.grupo))].map((g) => (
+                  <div key={g} style={{ marginBottom: 8 }}>
+                    <div className="flabel">{g}</div>
+                    {catsOn.filter((c) => c.grupo === g).map((c) => (
+                      <label key={c.id} style={{ display: "flex", gap: 8, alignItems: "center", padding: "3px 0", cursor: "pointer" }}>
+                        <input type="checkbox" checked={selCats.includes(c.id)} onChange={() => trocarCat(c.id)} />{c.nome}
+                      </label>
+                    ))}
+                  </div>
+                ))}
+                {palavrasInc && palavrasInc.length > 0 && (
+                  <div>
+                    <div className="flabel">Palavras extras do radar</div>
+                    {palavrasInc.map((t) => (
+                      <label key={t} style={{ display: "flex", gap: 8, alignItems: "center", padding: "3px 0", cursor: "pointer" }}>
+                        <input type="checkbox" checked={selCats.includes(`pal:${t}`)} onChange={() => trocarCat(`pal:${t}`)} />🔤 {t}
+                      </label>
+                    ))}
+                  </div>
+                )}
+                {!catsOn.length && !(palavrasInc && palavrasInc.length) && <div className="hint">Nenhuma categoria marcada. Use “☑ Escolher categorias”.</div>}
+              </div>
             )}
-          </select>
+          </div>
           <button className={`btn ${verCats ? "" : "ghost"} sm`} onClick={() => setVerCats(!verCats)} aria-expanded={verCats}>{verCats ? "Fechar categorias" : "☑ Escolher categorias"}</button>
         </div>
         <div className="chips">
