@@ -122,7 +122,7 @@ function quente(d, s) {
   const ini = d.data_sessao ? Date.parse(d.data_sessao) : null;
   if (d.iniciada) return true; // "Iniciar a disputa" no Arremate: sala aberta e leitura de 3 em 3 s já
   const perto = ini && Date.now() > ini - 20 * 60e3 && Date.now() < ini + 12 * 3600e3;
-  const emDisputa = [...s.itens.values()].some((i) => ["aberto", "reta_final", "aleatorio", "fechado"].includes(portal.faseDe(i.situacao)));
+  const emDisputa = [...s.itens.values()].some((i) => ["aberto", "reta_final", "aleatorio", "fechado", "desempate"].includes(portal.faseDe(i.situacao)));
   return !!(perto || emDisputa);
 }
 
@@ -271,7 +271,9 @@ function decidirItens(d, s) {
           if (contraditoria) somosMelhor = null;
         }
         const estado = {
-          numero: it.numero, piso: it.piso, estrategia: it.estrategia, ativo: it.ativo, fase,
+          numero: it.numero, piso: it.piso, estrategia: it.estrategia, ativo: it.ativo, fase, exclusivoMe: !!it.exclusivo_me,
+          // Sala logada: nosso melhor lance (margem de preferência) e, no desempate, se o campo de lance abriu para nós.
+          nosso: ls?.nosso ?? null, convocado: fase === "desempate" && !!ls?.temForm && ls.status !== "fechado",
           melhor: ls && ls.melhor != null ? ls.melhor : p.melhor, somosMelhor: !!somosMelhor, elegivelFechado: false, lanceFechadoDado: false,
           lancesDados: Math.max(it.lances_dados || 0, s.lancesLocal.get(Number(it.numero)) || 0), ultimoNossoEm: s.enviadoEm.has(Number(it.numero)) ? s.enviadoEm.get(Number(it.numero)) / 1000 : null, ultimoOutroEm: a?.outroEm ?? null, restante: null,
         };
@@ -319,7 +321,7 @@ async function enviarLance(d, s, it, dec, conf) {
   const difMin = conf.difMinima?.tipo === "pct" ? (dec.valor * Number(conf.difMinima.valor || 0)) / 100 : Number(conf.difMinima?.valor || 0.01);
   try {
     log(`Item ${n}: ENVIANDO lance de ${rs(dec.valor)} (${d.orgao || ""} ${d.numero || ""}).`);
-    const r = await portal.darLance(s.aba, n, dec.valor, { piso: it.piso, difMinima: difMin });
+    const r = await portal.darLance(s.aba, n, dec.valor, { piso: it.piso, difMinima: difMin, intermediario: !!dec.intermediario });
     if (r.enviado) {
       s.enviadoEm.set(n, Date.now());
       s.lancesLocal.set(n, dados + 1);

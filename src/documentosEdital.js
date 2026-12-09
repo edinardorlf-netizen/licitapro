@@ -166,6 +166,54 @@ export function pontosAtencao(textoOriginal) {
   return { pontos, faltou };
 }
 
+// ---------------------------------------------------------------------
+// Prioridade regional ME/EPP (pedido do dono, 09/12/2026): LC 123/2006 art. 48 §3º e Decreto 8.538/2015
+// art. 9º, II — ME/EPP sediada local ou regionalmente com oferta até X% (máx. 10%) acima do melhor preço
+// é chamada para cobrir o vencedor. Só vale se o edital prever. Não confundir com a "margem de preferência"
+// do art. 26 da Lei 14.133 (produto nacional/reciclado), que é outra coisa.
+// Devolve { pct, item, pagina, trecho, regiao } ou null. % que não estiver escrito perto vem null (confirmar).
+// ---------------------------------------------------------------------
+const RE_REGIONAL = /(sediad\w+ (no ambito )?(local ou regionalmente|local(mente)?|regional(mente)?|no municipio|na (micro|meso)?regiao)|prioridade de contratacao[^.]{0,160}?(microempresa|pequeno porte|me\/epp|me e epp)|48,?\s*(§|paragrafo)\s*3|paragrafo terceiro do (art\.?|artigo) 48)/g;
+const PCT_PERTO = /(ate|limite de)\s*(o limite de\s*)?(\d{1,2}(?:[.,]\d{1,2})?)\s*(\(\s*[a-z\s]+\)\s*)?(%|por cento)/;
+const PCT_EXTENSO = { um: 1, dois: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10 };
+const RE_REGIAO = /(ambito (local|regional)|consideram?-se? (local|regional)|entende-se por (local|regional)|(micro|meso)rregiao|regiao (geografica|imediata|intermediaria|metropolitana)|raio de \d+\s*(km|quilometros))[^.]{0,220}/;
+
+export function prioridadeRegional(textoOriginal) {
+  const orig = String(textoOriginal || "").replace(/\r/g, "").replace(/[ \t]+/g, " ");
+  const o = orig.normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const t = o.toLowerCase();
+  let m, achado = null;
+  RE_REGIONAL.lastIndex = 0;
+  while ((m = RE_REGIONAL.exec(t))) {
+    const pos = m.index;
+    if (/\.{5,}/.test(t.slice(pos, pos + 120))) continue; // sumário
+    // citação negativa ("não se aplica", "não será concedida") não conta
+    const perto = t.slice(Math.max(0, pos - 160), pos + 260);
+    if (/nao (se aplica|sera (concedid|aplicad|adotad))|nao havera|sem (a )?aplicacao/.test(perto)) continue;
+    achado = m; break;
+  }
+  if (!achado) return null;
+  const pos = achado.index;
+  const janela = t.slice(Math.max(0, pos - 200), pos + 400);
+  let pct = null;
+  const mp = PCT_PERTO.exec(janela);
+  if (mp) pct = Number(mp[3].replace(",", "."));
+  else {
+    const me = /(ate|limite de) (o limite de )?(um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez) por cento/.exec(janela);
+    if (me) pct = PCT_EXTENSO[me[3]];
+  }
+  if (!(pct > 0 && pct <= 10)) pct = null;
+  const a = Math.max(t.lastIndexOf(". ", pos), t.lastIndexOf(";", pos), t.lastIndexOf("\n\n", pos), pos - 240);
+  let b = t.indexOf(". ", pos + achado[0].length); if (b < 0 || b - pos > 500) b = Math.min(t.length, pos + 500);
+  const limpa = (x) => x.replace(/\[\[pag \d+\]\]/g, " ").replace(/\s+/g, " ").trim();
+  const mr = RE_REGIAO.exec(t);
+  return {
+    pct, item: itemAntes(t, pos), pagina: paginaAntes(t, pos),
+    trecho: limpa(o.slice(a + 1, b + 1)).slice(0, 700),
+    regiao: mr ? limpa(o.slice(mr.index, mr.index + mr[0].length)).slice(0, 300) : null,
+  };
+}
+
 /**
  * Acha os documentos exigidos no texto do edital.
  * Devolve [{ nome, categoria, item, pagina, secao, validade, status:"Pendente", obs, trecho, confirmar, vezes }].

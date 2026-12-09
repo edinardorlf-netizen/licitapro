@@ -13,6 +13,15 @@
 //  4. Limite de lances por item.
 //  5. Botão de parar: com ele acionado, nenhuma decisão vira lance.
 //  6. Não cobre o próprio lance (se já estamos à frente, espera).
+//
+// Margem de preferência da ME/EPP (pedido do dono, 09/12/2026):
+//  - Prioridade regional (LC 123/2006 art. 48 §3º; Decreto 8.538/2015 art. 9º, II): quando o edital
+//    prevê, a ME/EPP sediada local/regionalmente com oferta até X% (máx. 10%) acima do melhor preço é
+//    chamada no fim para cobrir o vencedor com preço MENOR que o dele.
+//  - Empate ficto (LC 123 arts. 44 e 45): ME/EPP até 5% (pregão) acima de vencedor que não é ME/EPP.
+//  "Segurar na margem": na fase de lances o robô só lança para ficar dentro da margem (lance intermediário,
+//  acima do melhor e abaixo do nosso); quando o portal chama para o desempate, cobre o vencedor uma vez.
+//  Risco: se quem está na frente também tiver o benefício (outra ME/EPP da região), não há desempate.
 // =====================================================================
 
 export const ESTRATEGIAS = {
@@ -31,7 +40,21 @@ export const CONFIG_PADRAO = {
   retaFinal: 120, // segundos: "reta final" para a estratégia "guardar para o fim"
   lanceFechado: "decremento", // no modo aberto e fechado: "decremento" (melhor lance menos o decremento) ou "piso"
   parado: false, // botão de parar
+  margemRegional: 0, // % da prioridade regional prevista no edital e confirmada pela equipe (0 = não usa; máx. 10)
+  empateMe: 0, // % do empate ficto ME/EPP para segurar na margem (0 = não usa; pregão 5). Não vale em item exclusivo ME/EPP.
 };
+
+/** Margem de preferência (%) do item: regional, senão empate ficto (fora de item exclusivo ME/EPP). */
+export function margemDoItem(item, cfg) {
+  const reg = Math.min(Math.max(Number(cfg.margemRegional) || 0, 0), 10);
+  const emp = item.exclusivoMe ? 0 : Math.min(Math.max(Number(cfg.empateMe) || 0, 0), 10);
+  return Math.max(reg, emp);
+}
+
+/** Maior valor que ainda fica dentro da margem (melhor + m%), arredondado para baixo. */
+export function tetoMargem(melhor, m) {
+  return cent(Math.floor(melhor * (1 + m / 100) * 100 + 1e-6) / 100);
+}
 
 const cent = (v) => Math.round(v * 100) / 100;
 const rs = (v) => Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -51,8 +74,10 @@ export function proximoLance(melhor, piso, cfg) {
 /**
  * item: {
  *   numero, piso, estrategia, ativo,
- *   fase: "aguardando" | "aberto" | "reta_final" | "aleatorio" | "fechado" | "encerrado",
+ *   fase: "aguardando" | "aberto" | "reta_final" | "aleatorio" | "fechado" | "desempate" | "encerrado",
  *   melhor (melhor lance atual, unitário), somosMelhor (bool),
+ *   nosso (nosso melhor lance na sala, se conhecido), exclusivoMe (item exclusivo ME/EPP),
+ *   convocado (desempate: o portal abriu o campo de lance para nós),
  *   elegivelFechado (bool, modo aberto e fechado), lanceFechadoDado (bool),
  *   lancesDados, ultimoNossoEm (s), ultimoOutroEm (s), restante (s até o fim previsto, se conhecido)
  * }
@@ -78,8 +103,42 @@ export function decidir(item, cfg, agora) {
     return { acao: "lance", valor, motivo: cfg.lanceFechado === "piso" ? "Lance fechado no valor mínimo." : "Lance fechado: melhor lance menos o decremento." };
   }
 
+  const m = margemDoItem(item, cfg);
+
+  // Desempate (fim da disputa): quem tem a preferência é chamado para cobrir o vencedor uma única vez.
+  if (item.fase === "desempate") {
+    if (!(m > 0)) return esperar("Desempate no portal: o item não tem margem de preferência configurada.");
+    if (item.somosMelhor) return esperar("Desempate: já estamos com o melhor lance.");
+    if (!item.convocado) return esperar("Desempate: aguardando o portal nos chamar para cobrir o vencedor.");
+    if (item.melhor == null) return esperar("Desempate: sem o valor do vencedor.");
+    const v = proximoLance(item.melhor, item.piso, cfg);
+    if (v == null) return parar(`Desempate: cobrir o vencedor (${rs(item.melhor)}) passaria do mínimo (${rs(item.piso)}).`);
+    if (item.estrategia === "observar") return esperar(`Só observando: no desempate daria lance de ${rs(v)}.`);
+    return { acao: "lance", valor: v, motivo: `Desempate (preferência ME/EPP ${m}%): cobrindo o vencedor de ${rs(item.melhor)}.` };
+  }
+
   if (item.somosMelhor) return esperar("Já estamos com o melhor lance.");
   if (item.melhor == null) return esperar("Sem lance de referência ainda.");
+
+  // Segurar na margem: não briga pelo 1º lugar; só fica dentro de melhor + m%.
+  if (m > 0) {
+    const teto = tetoMargem(item.melhor, m);
+    if (item.nosso == null) return esperar(`Segurando na margem de ${m}%: sem o nosso lance da sala, não sei se estamos dentro (teto ${rs(teto)}).`);
+    if (item.nosso <= teto + 1e-9) return esperar(`Dentro da margem de ${m}%: nosso ${rs(item.nosso)} ≤ ${rs(teto)} (melhor ${rs(item.melhor)} + ${m}%). Sem lance à toa; no desempate cobre o vencedor.`);
+    if (teto < item.piso - 1e-9) return parar(`Ficar na margem de ${m}% (${rs(teto)}) passaria do mínimo (${rs(item.piso)}).`);
+    // Folga de 1% abaixo do teto (ou a diferença mínima, o que for maior) para não sair da margem no próximo lance de outro.
+    const folga = Math.max(desconto(item.melhor, cfg.difMinima), item.melhor * 0.01, 0.01);
+    let alvo = cent(Math.floor((teto - folga) * 100 + 1e-6) / 100);
+    if (alvo <= item.melhor) alvo = teto; // margem pequena: encosta no teto
+    if (alvo < item.piso) alvo = cent(Math.ceil(item.piso * 100 - 1e-6) / 100);
+    const difNosso = desconto(item.nosso, cfg.difMinima);
+    if (alvo > item.nosso - difNosso + 1e-9) return esperar(`Margem de ${m}%: não há lance intermediário válido abaixo do nosso (${rs(item.nosso)}).`);
+    if (item.ultimoNossoEm != null && agora - item.ultimoNossoEm < cfg.intervaloProprio) {
+      return esperar(`Intervalo mínimo entre nossos lances (faltam ${Math.ceil(cfg.intervaloProprio - (agora - item.ultimoNossoEm))} s).`);
+    }
+    if (item.estrategia === "observar") return esperar(`Só observando: daria lance de ${rs(alvo)} para voltar à margem.`);
+    return { acao: "lance", valor: alvo, intermediario: true, motivo: `Voltando para a margem de ${m}% (teto ${rs(teto)}): lance intermediário, sem brigar pelo 1º lugar.` };
+  }
 
   const valor = proximoLance(item.melhor, item.piso, cfg);
   if (valor == null) return parar(`Cobrir o lance de ${rs(item.melhor)} passaria do mínimo (${rs(item.piso)}).`);
