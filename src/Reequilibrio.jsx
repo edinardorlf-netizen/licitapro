@@ -9,12 +9,33 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { sb, brl, num, fmtData, errMsg, chamarRobo, parseNum } from "./util.js";
 import { diasDesde, DIAS_CUSTO_VELHO } from "./produtos.js";
-import { carregarProdutos, carregarGanhos, carregarItensNossos } from "./dados.js";
+import { carregarProdutos, carregarGanhos, carregarItensNossos, todas } from "./dados.js";
+import { montarRefsCompras, custoReferencia } from "./reequilibrioCompras.js";
 import { carregarExcel, baixar } from "./cotacao.js";
 
 const pct = (v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`);
 const c2 = (v) => Math.round(v * 100) / 100;
 const DIA = 864e5;
+const dBR = (iso) => (iso ? String(iso).slice(0, 10).split("-").reverse().join("/") : "");
+const mkTxt = (v) => (v == null ? "" : `markup ${v.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`);
+// cor do markup contra o preço vendido (mesmas faixas de Compras: ≥30% ok, 25–30% atenção, <25% pedir reequilíbrio)
+const mkCor = (v) => (v == null ? undefined : v >= 30 ? "#166534" : v >= 25 ? "#92400E" : "var(--red)");
+
+/** Célula com o preço de Compras (cotação ou última compra) */
+function RefCompra({ r, mk, tipo }) {
+  if (!r) return <span className="hint">—</span>;
+  const quem = [r.fornecedor, r.marca].filter(Boolean).join(" · ");
+  const tit = tipo === "cot" ? `${r.cotacao} · ${r.fornecedores} fornecedor(es) com preço` : `${r.de}${r.conta ? ` · ${r.conta}` : ""}`;
+  return (
+    <div title={tit}>
+      <b>{brl(r.preco)}</b>{r.und ? <span className="hint"> /{r.und}</span> : null}
+      {quem && <div className="hint">{quem}</div>}
+      {r.data && <div className="hint">{dBR(r.data)}</div>}
+      {mk != null && <div className="hint" style={{ color: mkCor(mk), fontWeight: 600 }}>{mkTxt(mk)}</div>}
+      {!r.mesmaUnd && <div className="hint" style={{ color: "var(--red)" }}>⚠ unidade diferente do item ({r.und}); fora da conta</div>}
+    </div>
+  );
+}
 
 export default function Reequilibrio({ ctx }) {
   const { pode, notify, config, empresas, abrir, perm } = ctx;
@@ -27,7 +48,25 @@ export default function Reequilibrio({ ctx }) {
   const carregar = async () => {
     try {
       const [ganhos, produtos, itens] = await Promise.all([carregarGanhos(), carregarProdutos(), carregarItensNossos()]);
-      setD({ ganhos, produtos: new Map(produtos.map((p) => [p.id, p])), itens: new Map(itens.map((i) => [i.id, i])) });
+      // Compras (cotações, pedidos, última compra) e o produto do estoque ligado — quem não vê Compras fica sem (não trava a tela)
+      const vazio = () => [];
+      const eids = [...new Set(produtos.map((p) => p.estoque_id).filter(Boolean))];
+      const [linhas, cotacoes, precos, pedidos, estoque] = await Promise.all([
+        todas(() => sb.from("compras_linhas").select("id,item_ganho_id,produto_id,codigo,descritivo,und,unidades_item,venda,custo,fornecedor,marca,qtde,status,pedido_em,atualizado_em,compra_pedido_id").order("id")).catch(vazio),
+        todas(() => sb.from("compras_cotacoes").select("id,nome,criado_em,itens").order("id")).catch(vazio),
+        todas(() => sb.from("compras_precos").select("cotacao_id,fornecedor,item_n,marca,preco,em").order("id")).catch(vazio),
+        todas(() => sb.from("compras_pedidos").select("id,numero,status,fornecedor,itens,aprovado_em,criado_em").eq("status", "aprovado").order("id")).catch(vazio),
+        (async () => {
+          const out = [];
+          for (let i = 0; i < eids.length; i += 150) {
+            const { data } = await sb.from("produtos").select("id,codigo,nome,unidade,custo_atual,custo_em,custo_ultima,custo_ultima_em,custo_ultima_fornecedor").in("id", eids.slice(i, i + 150));
+            out.push(...(data || []));
+          }
+          return out;
+        })().catch(vazio),
+      ]);
+      const refs = montarRefsCompras({ linhas, cotacoes, precos, pedidos, estoque: new Map(estoque.map((p) => [p.id, p])) });
+      setD({ ganhos, refs, produtos: new Map(produtos.map((p) => [p.id, p])), itens: new Map(itens.map((i) => [i.id, i])) });
       return ganhos;
     } catch (e) { setErro(errMsg(e)); return null; }
   };
@@ -79,18 +118,27 @@ export default function Reequilibrio({ ctx }) {
         const prod = g.produto_id ? d.produtos.get(g.produto_id) : null;
         const venda = g.valor_unitario != null ? Number(g.valor_unitario) : null;
         const cProp = g.custo_unit != null ? Number(g.custo_unit) : it && it.custo != null ? Number(it.custo) : null;
-        const cAtual = prod && prod.custo_atual != null ? Number(prod.custo_atual) : null;
-        const idade = prod ? diasDesde(prod.custo_em) : null;
+        const ref = d.refs(g, prod);
+        const est = ref.estoque;
+        const cRef = custoReferencia({ cotacao: ref.cotacao, ultima: ref.ultima,
+          custoProduto: prod && prod.custo_atual != null ? Number(prod.custo_atual) : null,
+          custoEstoque: est && est.custo_atual != null ? Number(est.custo_atual) : null });
+        const cAtual = cRef ? cRef.v : null;
+        const fonte = cRef ? cRef.de : null;
+        const dataCusto = cRef && cRef.data ? cRef.data : fonte === "custo do produto" ? prod.custo_em : fonte === "custo do estoque" ? est.custo_em : null;
+        const idade = dataCusto ? diasDesde(dataCusto) : null;
+        const mkCot = ref.cotacao && venda ? ((venda - ref.cotacao.preco) / ref.cotacao.preco) * 100 : null;
+        const mkUlt = ref.ultima && venda ? ((venda - ref.ultima.preco) / ref.ultima.preco) * 100 : null;
         const varC = cProp && cAtual ? ((cAtual - cProp) / cProp) * 100 : null;
         const mkOrig = cProp && venda ? (venda - cProp) / cProp : null;
         const novo = cAtual != null && mkOrig != null ? c2(cAtual * (1 + mkOrig)) : null;
         const mkAtual = cAtual && venda ? ((venda - cAtual) / cAtual) * 100 : null;
         const saldo = Math.max(0, (Number(g.quantidade) || 0) - (Number(g.quantidade_entregue) || 0));
         const impacto = novo != null && venda != null && novo > venda ? c2((novo - venda) * saldo) : 0;
-        return { g, prod, venda, cProp, cAtual, idade, velho: idade != null && idade > DIAS_CUSTO_VELHO, varC, mkOrig, novo, mkAtual, saldo, impacto };
+        return { g, prod, ref, fonte, mkCot, mkUlt, venda, cProp, cAtual, idade, velho: idade != null && idade > DIAS_CUSTO_VELHO, varC, mkOrig, novo, mkAtual, saldo, impacto };
       });
       const subiu = linhas.filter((l) => l.varC != null && l.varC > 0);
-      return { ...x, ini, dias, vence, vencida: vence != null && vence < agora, linhas, subiu, impacto: linhas.reduce((a, l) => a + l.impacto, 0), semCusto: linhas.filter((l) => l.cAtual == null).length };
+      return { ...x, ini, dias, vence, vencida: vence != null && vence < agora, linhas, subiu, impacto: linhas.reduce((a, l) => a + l.impacto, 0), semCusto: linhas.filter((l) => l.cAtual == null).length, comCompras: linhas.filter((l) => l.ref.cotacao || l.ref.ultima).length };
     });
   }, [d]);
 
@@ -133,13 +181,13 @@ export default function Reequilibrio({ ctx }) {
             if (!ls.length || !sem) return null;
             return (
               <div className="banner warn" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-                <span><b>{sem} de {ls.length}</b> itens com saldo a entregar estão sem custo atual e ficam fora do cálculo do reequilíbrio. Junte as descrições iguais e cadastre o custo em Produtos.</span>
+                <span><b>{sem} de {ls.length}</b> itens com saldo a entregar estão sem custo atual (nem cotação, nem última compra, nem custo do produto/estoque) e ficam fora do cálculo do reequilíbrio. Ligue os produtos ao estoque em Contratos → 💲 Custo pelo estoque, ou cote o item em Compras.</span>
                 {perm("catalogo") && <button type="button" className="btn sm" onClick={() => ctx.ir("catalogo")}>Abrir Produtos</button>}
               </div>
             );
           })()}
           <div className="row-inline" style={{ justifyContent: "space-between" }}>
-            <span className="hint">O custo atual vem da aba Produtos; o custo da proposta, da cotação do item ou do custo digitado no item ganho.</span>
+            <span className="hint">Custo atual = preço da cotação mais recente em Compras; sem cotação, a última compra; sem as duas, o custo do produto (Produtos ou estoque ligado em Contratos). O custo da proposta vem da cotação do item ou do custo digitado no item ganho.</span>
             <input className="input" style={{ maxWidth: 260 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar órgão ou número" aria-label="Buscar" />
           </div>
           {!vencidos.length ? <div className="card empty"><b>Nenhum processo com a proposta vencida</b>Quando a validade da proposta de um processo ganho vencer, ele aparece aqui sozinho.</div> : (
@@ -152,6 +200,7 @@ export default function Reequilibrio({ ctx }) {
                     <span className="tag ok">🏆 {x.linhas.length} item(ns)</span>
                     {x.subiu.length > 0 && <span className="tag warn">📈 {x.subiu.length} com custo maior</span>}
                     {x.semCusto > 0 && <span className="tag">{x.semCusto} sem custo atual</span>}
+                    {x.comCompras > 0 && <span className="tag">💬 {x.comCompras} com preço de Compras</span>}
                   </div>
                   <div className="estado">
                     Proposta de {fmtData(x.p.data_sessao)} · validade {x.dias} dias{x.p.validade_fonte === "manual" ? " (informada)" : ""}
@@ -199,7 +248,11 @@ function Detalhe({ x, ctx, voltar, definirValidade }) {
   const minimo = config ? Number(config.markup_minimo) : 20;
 
   const texto = () => {
-    const linhas = pedir.map((l) => `Item ${l.g.numero} – ${String(l.g.descricao || "").slice(0, 90)} – marca ${l.g.marca || "—"}: preço registrado ${brl(l.venda)}; custo na proposta ${brl(l.cProp)}; custo atual ${brl(l.cAtual)} (${pct(l.varC)}); preço solicitado ${brl(l.novo)}.`);
+    const prova = (l) => [
+      l.ref.cotacao && l.ref.cotacao.mesmaUnd && `cotação de ${dBR(l.ref.cotacao.data)} com ${l.ref.cotacao.fornecedores} fornecedor(es), menor preço ${brl(l.ref.cotacao.preco)}${l.ref.cotacao.fornecedor ? ` (${l.ref.cotacao.fornecedor})` : ""}`,
+      l.ref.ultima && l.ref.ultima.mesmaUnd && `última compra ${brl(l.ref.ultima.preco)}${l.ref.ultima.data ? ` em ${dBR(l.ref.ultima.data)}` : ""}${l.ref.ultima.fornecedor ? ` (${l.ref.ultima.fornecedor})` : ""}`,
+    ].filter(Boolean).join("; ");
+    const linhas = pedir.map((l) => { const pv = prova(l); return `Item ${l.g.numero} – ${String(l.g.descricao || "").slice(0, 90)} – marca ${l.g.marca || "—"}: preço registrado ${brl(l.venda)}; custo na proposta ${brl(l.cProp)}; custo atual ${brl(l.cAtual)} (${pct(l.varC)})${pv ? ` – ${pv}` : ""}; preço solicitado ${brl(l.novo)}.`; });
     return [
       `Ao ${x.p.orgao}${x.p.municipio ? ` – ${x.p.municipio}` : ""}`,
       `Ref.: ${x.p.numero ? `Pregão Eletrônico nº ${x.p.numero}` : "Pregão Eletrônico"}${atas.length ? ` – Ata de Registro de Preços nº ${atas.join(", ")}` : ""}${ctrs.length ? ` – Contrato nº ${ctrs.join(", ")}` : ""}`,
@@ -221,16 +274,18 @@ function Detalhe({ x, ctx, voltar, definirValidade }) {
       const ExcelJS = await carregarExcel();
       const wb = new ExcelJS.Workbook();
       const ws = wb.addWorksheet("Reequilíbrio");
-      ws.columns = [8, 60, 18, 8, 10, 10, 16, 16, 16, 12, 16, 16].map((w) => ({ width: w }));
+      ws.columns = [8, 60, 18, 8, 10, 10, 16, 16, 16, 12, 16, 16, 16, 24, 16, 24].map((w) => ({ width: w }));
       ws.addRow([`Pedido de reequilíbrio – ${x.p.orgao}${x.p.numero ? ` – Pregão ${x.p.numero}` : ""}`]).font = { bold: true, size: 13 };
       ws.addRow([`Proposta de ${fmtData(x.p.data_sessao)} · validade ${x.dias} dias · vencida em ${fmtData(new Date(x.vence).toISOString())}${atas.length ? ` · Ata ${atas.join(", ")}` : ""}`]);
       ws.addRow([]);
-      const cab = ws.addRow(["Item", "Descrição", "Marca", "Unid.", "Qtd", "Saldo", "Preço registrado", "Custo na proposta", "Custo atual", "Variação", "Preço solicitado", "Impacto no saldo"]);
+      const cab = ws.addRow(["Item", "Descrição", "Marca", "Unid.", "Qtd", "Saldo", "Preço registrado", "Custo na proposta", "Custo atual", "Variação", "Preço solicitado", "Impacto no saldo", "Cotação (menor)", "Cotação: fornecedor / data", "Última compra", "Última compra: fornecedor / data"]);
       cab.eachCell((c) => { c.font = { bold: true, color: { argb: "FFFFFFFF" } }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F4E78" } }; c.alignment = { wrapText: true, vertical: "middle" }; });
       x.linhas.forEach((l) => {
-        const r = ws.addRow([l.g.numero, l.g.descricao, l.g.marca || "", l.g.unidade || "", Number(l.g.quantidade) || 0, l.saldo, l.venda, l.cProp, l.cAtual, l.varC != null ? l.varC / 100 : null, l.novo, l.impacto || null]);
+        const r = ws.addRow([l.g.numero, l.g.descricao, l.g.marca || "", l.g.unidade || "", Number(l.g.quantidade) || 0, l.saldo, l.venda, l.cProp, l.cAtual, l.varC != null ? l.varC / 100 : null, l.novo, l.impacto || null,
+          l.ref.cotacao ? l.ref.cotacao.preco : null, l.ref.cotacao ? [l.ref.cotacao.fornecedor, dBR(l.ref.cotacao.data), l.ref.cotacao.und && `/${l.ref.cotacao.und}`].filter(Boolean).join(" · ") : "",
+          l.ref.ultima ? l.ref.ultima.preco : null, l.ref.ultima ? [l.ref.ultima.fornecedor, dBR(l.ref.ultima.data), l.ref.ultima.und && `/${l.ref.ultima.und}`].filter(Boolean).join(" · ") : ""]);
         r.getCell(2).alignment = { wrapText: true, vertical: "top" };
-        [7, 8, 9, 11, 12].forEach((i) => (r.getCell(i).numFmt = '"R$" #,##0.00'));
+        [7, 8, 9, 11, 12, 13, 15].forEach((i) => (r.getCell(i).numFmt = '"R$" #,##0.00'));
         r.getCell(10).numFmt = "0.0%";
       });
       const tot = ws.addRow(["", "TOTAL", "", "", "", "", "", "", "", "", "", x.impacto]);
@@ -273,7 +328,7 @@ function Detalhe({ x, ctx, voltar, definirValidade }) {
       <div className="card" style={{ padding: 0 }}>
         <div style={{ overflowX: "auto" }}>
           <table className="itab">
-            <thead><tr><th>Item</th><th>Descrição</th><th>Marca</th><th className="n">Qtd / saldo</th><th className="n">Preço registrado</th><th className="n">Custo na proposta</th><th className="n">Custo atual</th><th className="n">Variação do custo</th><th className="n">Markup hoje</th><th className="n">Preço p/ manter a margem</th><th className="n">Impacto</th></tr></thead>
+            <thead><tr><th>Item</th><th>Descrição</th><th>Marca</th><th className="n">Qtd / saldo</th><th className="n">Preço registrado</th><th className="n">Custo na proposta</th><th className="n">Cotação (Compras)</th><th className="n">Última compra</th><th className="n">Custo atual</th><th className="n">Variação do custo</th><th className="n">Markup hoje</th><th className="n">Preço p/ manter a margem</th><th className="n">Impacto</th></tr></thead>
             <tbody>
               {x.linhas.map((l) => (
                 <tr key={l.g.id} style={l.novo != null && l.venda != null && l.novo > l.venda ? { background: "var(--amber-soft)" } : null}>
@@ -283,7 +338,9 @@ function Detalhe({ x, ctx, voltar, definirValidade }) {
                   <td className="n">{num(l.g.quantidade)}<div className="hint">saldo {num(l.saldo)}</div></td>
                   <td className="n">{brl(l.venda)}</td>
                   <td className="n">{l.cProp != null ? brl(l.cProp) : <span className="hint">sem custo da proposta</span>}</td>
-                  <td className="n">{l.cAtual != null ? brl(l.cAtual) : <span className="hint">sem custo atual</span>}{l.velho && <div className="hint" style={{ color: "var(--red)" }}>⚠ custo de {l.idade} dias</div>}</td>
+                  <td className="n" style={{ minWidth: 120 }}><RefCompra r={l.ref.cotacao} mk={l.mkCot} tipo="cot" /></td>
+                  <td className="n" style={{ minWidth: 120 }}><RefCompra r={l.ref.ultima} mk={l.mkUlt} tipo="ult" /></td>
+                  <td className="n">{l.cAtual != null ? <>{brl(l.cAtual)}<div className="hint">{l.fonte}</div></> : <span className="hint">sem custo atual</span>}{l.velho && <div className="hint" style={{ color: "var(--red)" }}>⚠ custo de {l.idade} dias</div>}</td>
                   <td className="n" style={{ color: l.varC > 0 ? "var(--red)" : undefined, fontWeight: 600 }}>{pct(l.varC)}</td>
                   <td className="n" style={{ color: l.mkAtual != null && l.mkAtual < minimo ? "var(--red)" : undefined }}>{l.mkAtual != null ? `${l.mkAtual.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%` : "—"}</td>
                   <td className="n"><b>{l.novo != null ? brl(l.novo) : "—"}</b></td>
@@ -294,7 +351,7 @@ function Detalhe({ x, ctx, voltar, definirValidade }) {
           </table>
         </div>
       </div>
-      <p className="hint">“Preço p/ manter a margem” = custo atual × (preço registrado ÷ custo na proposta). Itens em amarelo têm o custo atual acima do custo da proposta. Para itens sem custo, preencha o custo na aba Produtos (custo atual) ou no item ganho, aba Contratos (custo da proposta).</p>
+      <p className="hint">“Cotação” = menor preço da cotação mais recente de Compras para o item; “Última compra” = último pedido de compra aprovado (ou linha marcada PEDIDO). O markup de cada um é contra o preço registrado (vermelho, abaixo de 25% = pedir reequilíbrio). Preço com unidade diferente da do item só aparece, não entra na conta. “Preço p/ manter a margem” = custo atual × (preço registrado ÷ custo na proposta). Itens em amarelo têm o custo atual acima do custo da proposta. Para itens sem custo, preencha o custo na aba Produtos (custo atual) ou no item ganho, aba Contratos (custo da proposta).</p>
       {pedir.length > 0 && (
         <div className="card stack" style={{ gap: 6 }}>
           <b>Texto do pedido (rascunho)</b>
