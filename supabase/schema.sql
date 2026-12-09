@@ -3330,3 +3330,6 @@ create policy "alterar" on public.fin_dividas_plano for all to authenticated usi
 --   em aberto com a data/valor/banco do extrato (ou só liga o já pago); fin_conciliar_novo(linha, categoria, nome, descricao, por)
 --   cria o título já pago; fin_desconciliar(linha) reabre o que a conciliação baixou e apaga o que ela criou.
 -- RLS igual às outras fin_*.
+
+-- Migração robo_estacoes_navegador (09/12/2026): navegador do robô escolhido pela nuvem (robô v17 obedece antes do config.env)
+alter table public.robo_estacoes add column if not exists navegador text check (navegador in ('chrome','msedge'));

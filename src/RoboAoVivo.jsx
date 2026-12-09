@@ -42,6 +42,7 @@ export default function RoboAoVivo({ ctx, foco = null }) {
   const [som, setSom] = useState(true);
   const [preparar, setPreparar] = useState("");
   const [abertos, setAbertos] = useState({});
+  const [verTodos, setVerTodos] = useState({}); // por processo: mostrar todos os itens (padrão: só os com lance aberto)
   const ultimoId = useRef(0);
   const somRef = useRef(som); somRef.current = som;
   const pode = ctx.pode;
@@ -305,6 +306,9 @@ Para confirmar, digite LANCE REAL:`);
         const its = rItens.filter((r) => r.processo_id === d.processo_id).sort((a, b) => a.numero - b.numero);
         const dados = new Map(itens.filter((i) => i.processo_id === d.processo_id).map((i) => [i.numero, i]));
         const semPiso = its.filter((r) => !(Number(dados.get(r.numero)?.valor_minimo) > 0)).length;
+        // 09/12/2026 (pedido do dono): por padrão só os itens com lance aberto (a tela com todos fica grande demais)
+        const todosVis = !!verTodos[d.processo_id];
+        const itensVisiveis = todosVis ? its : its.filter((r) => lanceAberto(ultimaLeitura(d.processo_id, r.numero)?.dados?.situacao));
         const conf = { ...CONFIG_PADRAO, ...(d.config || {}) };
         const ped = pedidos.find((x) => x.processo_id === d.processo_id);
         const setConf = (k, v) => mudarDisputa(d.processo_id, { config: { ...(d.config || {}), [k]: v } });
@@ -316,7 +320,7 @@ Para confirmar, digite LANCE REAL:`);
             <div className="card" style={{ cursor: "pointer" }} onClick={() => setAbertos({ ...abertos, [d.processo_id]: !aberto })}>
               <div className="card-h" style={{ marginBottom: 0, flexWrap: "wrap", gap: 8 }}>
                 <h2 style={{ margin: 0 }}>{aberto ? "▾" : "▸"} {nomeProc(d.processo_id)}</h2>
-                <small>{donoDe(d) ? <>▶ <b>{nomePessoa(ctx.equipe, donoDe(d))}</b></> : <>⏸ <b>disputa não iniciada</b> (só acompanha)</>}{!donoDe(d) ? "" : titularDe(donoDe(d)) ? ` (${titularDe(donoDe(d)).nome})` : " (computador desligado)"} · Sessão {dataHora(p?.data_sessao)} · {its.length} item(ns) no robô{semPiso ? ` · ${semPiso} sem valor mínimo` : ""}{d.criado_por === "automático" ? " · entrou sozinho" : ""} · modo: {licitar ? <b>Licitar · só observar (login à mão na janela do robô)</b> : lr ? <b style={{ color: "#DC2626" }}>🔴 LANCE REAL ({its.filter((r) => r.lance_liberado).length} item(ns) liberado(s))</b> : "só observar"}</small>
+                <small>{donoDe(d) ? <>▶ <b>{nomePessoa(ctx.equipe, donoDe(d))}</b></> : <>⏸ <b>disputa não iniciada</b> (só acompanha)</>}{!donoDe(d) ? "" : titularDe(donoDe(d)) ? ` (${titularDe(donoDe(d)).nome})` : " (computador desligado)"} · Sessão {dataHora(p?.data_sessao)} · {its.length} item(ns) no robô{semPiso ? ` · ${semPiso} sem valor mínimo` : ""}{d.criado_por === "automático" ? " · entrou sozinho" : ""} · modo: {licitar ? <b>Licitar · pelo Assistente no Chrome de quem disputa</b> : lr ? <b style={{ color: "#DC2626" }}>🔴 LANCE REAL ({its.filter((r) => r.lance_liberado).length} item(ns) liberado(s))</b> : "só observar"}</small>
               </div>
             </div>
             {aberto && <>
@@ -355,7 +359,8 @@ Para confirmar, digite LANCE REAL:`);
                       ? <button className="btn" onClick={() => lanceReal(d, false)}>⚪ Desligar lance real</button>
                       : <button className="btn danger" onClick={() => lanceReal(d, true)}>🔴 Ligar lance real</button>)}
                   </div>
-                  {pode && !ctx.celular && <div className="row-inline" style={{ flexWrap: "wrap" }}>
+                  {licitar && <AssistenteLicitar p={p} ctx={ctx} />}
+                  {pode && !ctx.celular && !licitar && <div className="row-inline" style={{ flexWrap: "wrap" }}>
                     {temLance && !licitar && !ctx.celular && !lr && (!d.pessoa || d.pessoa === quem) && <button className="btn danger" onClick={() => iniciarValendo(d)}>🔴 Iniciar disputa</button>}
                     {(!d.pessoa || d.pessoa === quem) && <button className="btn" onClick={() => iniciarDisputa(d)}>{d.pessoa === quem && d.iniciada_em ? "↻ Iniciar de novo" : lr ? "▶ Iniciar a disputa" : "▶ Iniciar só observando"}</button>}
                     {d.pessoa && <span className="hint">▶ Disputa com <b>{nomePessoa(ctx.equipe, d.pessoa)}</b>{titularDe(d.pessoa) ? <> · robô de <b>{titularDe(d.pessoa).nome}</b>{titularDe(d.pessoa).no_portal ? " · 🔐 na sala" : ""}</> : <> · <b style={{ color: "#B45309" }}>robô desligado</b></>}</span>}
@@ -376,13 +381,14 @@ Para confirmar, digite LANCE REAL:`);
               </div>
 
               <div className="card">
-                <div className="card-h"><h2>Itens e estratégia</h2><small>Defina o valor mínimo (piso) de cada item: sem ele, o robô não lança</small></div>
+                <div className="card-h"><h2>Itens e estratégia</h2><small>{todosVis ? "Todos os itens · defina o valor mínimo (piso): sem ele, o robô não lança" : `Só os itens com lance aberto agora (${itensVisiveis.length} de ${its.length})`}</small>
+                  <button type="button" className="btn sm ghost" style={{ marginLeft: "auto" }} onClick={() => setVerTodos({ ...verTodos, [d.processo_id]: !todosVis })}>{todosVis ? "Só lances abertos" : `Ver todos os ${its.length} itens`}</button></div>
                 <div style={{ overflowX: "auto" }}>
                   <table className="itab">
                     <thead><tr><th>Item</th><th>Descrição</th><th className="n">Valor ref.</th><th className="n">Nosso mínimo</th><th>Estratégia</th><th>Robô</th>{lr && <th>Lance real</th>}
                       <th>Fase</th><th className="n">Fecha</th><th className="n">Melhor lance</th><th>Quem</th><th className="n">Nossos lances</th><th>O robô agora</th></tr></thead>
                     <tbody>
-                      {its.map((r) => {
+                      {itensVisiveis.map((r) => {
                         const it = dados.get(r.numero) || {};
                         const dec = ultimaDecisao(d.processo_id, r.numero);
                         const a = dec ? ACAO[dec.acao] || { t: dec.acao, c: "#475569" } : null;
@@ -423,6 +429,7 @@ Para confirmar, digite LANCE REAL:`);
                           </tr>
                         );
                       })}
+                      {!!its.length && !itensVisiveis.length && <tr><td colSpan={lr ? 13 : 12} className="hint">Nenhum item com lance aberto agora: eles aparecem aqui sozinhos quando o portal abrir o lance.{" "}<button type="button" className="linkbtn" onClick={() => setVerTodos({ ...verTodos, [d.processo_id]: true })}>Ver todos os {its.length} itens</button></td></tr>}
                       {!its.length && <tr><td colSpan={lr ? 13 : 12} className="hint">Nenhum item. Marque os itens como “Vamos disputar” no processo: eles entram aqui sozinhos quando o robô estiver ligado.</td></tr>}
                     </tbody>
                   </table>
@@ -479,6 +486,51 @@ Para confirmar, digite LANCE REAL:`);
 }
 
 // ---------------------------------------------------------------------
+// Item com lance aberto agora (mesma leitura do robô: faseDe em robo-lances/portal.js): aberto, prorrogação/iminência,
+// tempo aleatório, lance fechado e desempate ME/EPP. "Fechado" sozinho = suspenso; encerrado/arrematado = acabou.
+const semAcento = (t) => " " + String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim() + " ";
+export function lanceAberto(situacao) {
+  const s = semAcento(situacao);
+  if (!s.trim()) return false;
+  if (/ imin| prorrog| aleatori| desempat/.test(s)) return true;
+  if (/ fechad/.test(s) && / lance/.test(s)) return true;
+  if (/ arremat| encerrad| divulgad| homolog| habilit| document| fracass| desert| cancel| revog| anulad| adjudic| recurso| negocia| julgament| vencedor| aceit| finalizad| suspens/.test(s)) return false;
+  return / disputa| em lance| lances? abert| aberto para lance| etapa de lance| fase de lance| aberto /.test(s);
+}
+
+// Licitar Digital (09/12/2026, decisão do dono): o robô do desktop não entra no Licitar (o portal proíbe robô de lance e a
+// verificação barra a janela dele). Cada computador que disputa tem o Assistente LicitaPro no Chrome (favorito): ele
+// sugere, avisa e preenche; a pessoa envia. Aqui: copiar os mínimos para colar no assistente.
+const LINK_ASSISTENTE = (window.SITE_BASE || "") + "assistente-licitar.html";
+async function copiarMinimosAssistente(its, disp, ctx) {
+  const minimos = {};
+  for (const i of its || []) if (Number(i.valor_minimo) > 0) minimos[i.numero] = Number(i.valor_minimo);
+  if (!Object.keys(minimos).length) return ctx.notify("Nenhum item com valor mínimo para copiar.");
+  const txt = JSON.stringify({ licitapro: "minimos", minimos, intervalo: disp?.config?.difMinima?.valor || null });
+  try { await navigator.clipboard.writeText(txt); ctx.notify(`${Object.keys(minimos).length} mínimo(s) copiados. Na sala do Licitar: favorito → colar mínimos → Ctrl+V.`); }
+  catch { window.prompt("Copie (Ctrl+C) e cole no assistente:", txt); }
+}
+function AssistenteLicitar({ p, ctx }) {
+  const copiar = async () => {
+    const [a, b] = await Promise.all([
+      sb.from("itens").select("numero,valor_minimo").eq("processo_id", p.id).eq("participar", true),
+      sb.from("robo_disputas").select("config").eq("processo_id", p.id).maybeSingle(),
+    ]);
+    if (a.error) return ctx.notify(a.error.message);
+    copiarMinimosAssistente(a.data, b.data, ctx);
+  };
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <div className="hint">🧭 <b>Licitar Digital:</b> a disputa é feita no <b>Chrome do computador de quem vai disputar</b>, com o <b>Assistente LicitaPro</b> (favorito). Ele mostra os lotes, avisa quando perdemos, sugere o lance (nunca abaixo do mínimo) e preenche o campo; <b>quem clica em “Enviar” é a pessoa</b>. O robô do desktop não entra no Licitar.</div>
+      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
+        <button type="button" className="btn" onClick={copiar}>📋 Copiar mínimos para o assistente</button>
+        <a className="btn" href={LINK_ASSISTENTE} target="_blank" rel="noopener">⚖ Instalar o assistente neste computador</a>
+        {p?.link_origem && <a className="linkbtn" href={p.link_origem} target="_blank" rel="noopener">abrir o processo no Licitar ↗</a>}
+      </div>
+    </div>
+  );
+}
+
 // Preparar lances com antecedência (03/12/2026, pedido do dono): só os itens "Vamos disputar" do processo,
 // com preço, valor mínimo (editável) e o intervalo mínimo de lances do edital. No dia, o robô usa isso.
 // ---------------------------------------------------------------------
@@ -519,14 +571,7 @@ function Preparar({ p, ctx, pode }) {
     return salvarConfig({ [k]: v }, v ? `${nome}: ${v}%. O robô segura na margem.` : `${nome} desligada.`);
   };
   // Licitar (09/12/2026): o robô não dá lance lá; o Assistente (favorito na sala) sugere e a pessoa envia.
-  const copiarMinimos = async () => {
-    const minimos = {};
-    for (const i of its || []) if (Number(i.valor_minimo) > 0) minimos[i.numero] = Number(i.valor_minimo);
-    if (!Object.keys(minimos).length) return ctx.notify("Nenhum item com valor mínimo para copiar.");
-    const txt = JSON.stringify({ licitapro: "minimos", minimos, intervalo: disp?.config?.difMinima?.valor || null });
-    try { await navigator.clipboard.writeText(txt); ctx.notify(`${Object.keys(minimos).length} mínimo(s) copiados. Na sala do Licitar: favorito → colar mínimos → Ctrl+V.`); }
-    catch { window.prompt("Copie (Ctrl+C) e cole no assistente:", txt); }
-  };
+  const copiarMinimos = () => copiarMinimosAssistente(its, disp, ctx);
   if (!its) return <div className="hint">Carregando…</div>;
   const interv = disp?.config?.difMinima?.valor;
   const sem = its.filter((i) => !(Number(i.valor_minimo) > 0)).length;
@@ -546,7 +591,7 @@ function Preparar({ p, ctx, pode }) {
         {disp && disp.ligado === false && <span className="tag warn">processo tirado do robô: não entra sozinho</span>}
         <span className="hint">{its.length} item(ns) “Vamos disputar”{sem ? ` · ${sem} sem valor mínimo` : " · todos com valor mínimo"}</span>
         {p.portal === "licitar" && <button type="button" className="btn sm" onClick={copiarMinimos} title="Para colar no Assistente LicitaPro, dentro da sala do Licitar">📋 Copiar mínimos para o assistente</button>}
-        {p.portal === "licitar" && <a className="linkbtn" href="assistente-licitar.html" target="_blank" rel="noopener">instalar o assistente</a>}
+        {p.portal === "licitar" && <a className="linkbtn" href={LINK_ASSISTENTE} target="_blank" rel="noopener">instalar o assistente</a>}
       </div>
       {!its.length ? <div className="hint">Nenhum item marcado “Vamos disputar”.</div> : (
         <div style={{ overflowX: "auto" }}>

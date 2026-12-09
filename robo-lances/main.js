@@ -20,7 +20,7 @@ import * as portal from "./portal.js";
 import * as licitar from "./licitar.js";
 import { preencherProposta } from "./proposta.js";
 
-export const VERSAO = 16;
+export const VERSAO = 17;
 // v16 (09/12/2026): Licitar — verificação de segurança na janela = não recarrega; espera uma pessoa resolver à mão.
 // v15 (09/12/2026, decisão do dono): Licitar Digital SÓ OBSERVANDO — lê a sala logada (login à mão na janela do robô),
 // mostra no app o que faria; envio de lance no Licitar ainda não existe (licitar.js).
@@ -418,6 +418,8 @@ async function credenciais(empresaId) {
 let loginBloqueadoAte = 0;
 let navUsadoEm = 0;
 let pedidoEmAndamento = false;
+let canalAberto = null;
+const navegadorNuvem = () => { const n = ultimoPulso && ultimoPulso.navegador; return n === "chrome" || n === "msedge" ? n : null; };
 let loginTentativas = [];
 async function navegador() {
   if (ctxNav) return ctxNav;
@@ -425,10 +427,14 @@ async function navegador() {
   // v5 (25/11/2026, pedido do dono): usa o Google Chrome. Se o Chrome não estiver instalado, avisa e usa o Edge.
   // Cada navegador tem a sua pasta de perfil (o Chrome não abre o perfil do Edge).
   const abrir = (canal) => chromium.launchPersistentContext(path.join(AQUI, (canal === "msedge" ? "perfil" : `perfil-${canal}`) + SUF), { headless: false, channel: canal, viewport: null, args: ["--start-maximized"] });
-  const canal = cfg.NAVEGADOR || "chrome";
+  // v17 (09/12/2026, pedido do dono): o navegador escolhido no LicitaPro (robo_estacoes.navegador) manda sobre o config.env,
+  // para trocar sem mexer no computador.
+  const canal = navegadorNuvem() || cfg.NAVEGADOR || "chrome";
+  canalAberto = canal;
   try { ctxNav = await abrir(canal); }
   catch (e) {
-    if (cfg.NAVEGADOR || canal === "msedge") throw e;
+    if (cfg.NAVEGADOR || navegadorNuvem() || canal === "msedge") throw e;
+    canalAberto = "msedge";
     evento({ tipo: "aviso", motivo: `Não consegui abrir o Google Chrome neste computador (${String(e.message).slice(0, 120)}). Usei o Edge por enquanto: instale o Chrome para o robô passar a usá-lo.` });
     ctxNav = await abrir("msedge");
   }
@@ -578,6 +584,11 @@ async function pulso() {
     const r = await api("pulso", { ligado_em: LIGOU_EM, no_portal: !!ctxNav, versao: VERSAO, status: statusTxt, maquina: cfg.MAQUINA || os.hostname(), mensagem: `${ativas} disputa(s) sendo lida(s) · ${fila.length} evento(s) na fila` });
     if (!pulsoOkEm || Date.now() - pulsoOkEm > 30000) log(`Conectado ao LicitaPro. ${r.disputas.length} disputa(s) ligada(s).`);
     ultimoPulso = r; pulsoOkEm = Date.now();
+    // Trocaram o navegador no LicitaPro: fecha o aberto (sem lance em andamento) e o próximo abre no escolhido.
+    if (ctxNav && canalAberto && navegadorNuvem() && navegadorNuvem() !== canalAberto && !pedidoEmAndamento && ![...salas.values()].some((x) => x.enviando)) {
+      log(`Navegador trocado no LicitaPro para ${navegadorNuvem()}: reabrindo.`);
+      const c = ctxNav; ctxNav = null; canalAberto = null; c.close().catch(() => {});
+    }
     // A leitura do Acesso Rápido pediu a sessão deste robô (estamos no portal com o mesmo login): manda os cookies
     // do portal para a nuvem ler com a mesma sessão, sem login novo (que derrubaria a sala). Nada fica guardado.
     if (r.sinc && ctxNav && !sincEnviando) {
