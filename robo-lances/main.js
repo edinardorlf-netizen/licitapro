@@ -20,7 +20,8 @@ import * as portal from "./portal.js";
 import * as licitar from "./licitar.js";
 import { preencherProposta } from "./proposta.js";
 
-export const VERSAO = 15;
+export const VERSAO = 16;
+// v16 (09/12/2026): Licitar — verificação de segurança na janela = não recarrega; espera uma pessoa resolver à mão.
 // v15 (09/12/2026, decisão do dono): Licitar Digital SÓ OBSERVANDO — lê a sala logada (login à mão na janela do robô),
 // mostra no app o que faria; envio de lance no Licitar ainda não existe (licitar.js).
 // v11 (03/12/2026, Arremate Auraxis): cada computador tem a sua chave (baixada no app Arremate pela pessoa logada).
@@ -516,7 +517,7 @@ async function cuidarDoNavegador(disputas) {
     } catch (e) {
       const tipo = e.tipo || "nav";
       erro(`nav-${d.processo_id}-${tipo}`, `${d.orgao || ""} ${d.numero || ""}: ${e.message.split("\n")[0]}`, { processo_id: d.processo_id });
-      if (tipo === "captcha" || tipo === "login") loginBloqueadoAte = Date.now() + (tipo === "login" ? (d.portal === "licitar" ? 60000 : 15 * 60e3) : 20000);
+      if (tipo === "captcha" || tipo === "login") loginBloqueadoAte = Date.now() + (d.portal === "licitar" ? 60000 : tipo === "login" ? 15 * 60e3 : 20000);
       else loginBloqueadoAte = Date.now() + 60000;
       return;
     }
