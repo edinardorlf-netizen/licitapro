@@ -42,6 +42,7 @@ export default function RoboAoVivo({ ctx, foco = null }) {
   const [som, setSom] = useState(true);
   const [preparar, setPreparar] = useState("");
   const [abertos, setAbertos] = useState({});
+  const [verTodos, setVerTodos] = useState({}); // por processo: mostrar todos os itens (padrão: só os com lance aberto)
   const ultimoId = useRef(0);
   const somRef = useRef(som); somRef.current = som;
   const pode = ctx.pode;
@@ -305,6 +306,9 @@ Para confirmar, digite LANCE REAL:`);
         const its = rItens.filter((r) => r.processo_id === d.processo_id).sort((a, b) => a.numero - b.numero);
         const dados = new Map(itens.filter((i) => i.processo_id === d.processo_id).map((i) => [i.numero, i]));
         const semPiso = its.filter((r) => !(Number(dados.get(r.numero)?.valor_minimo) > 0)).length;
+        // 09/12/2026 (pedido do dono): por padrão só os itens com lance aberto (a tela com todos fica grande demais)
+        const todosVis = !!verTodos[d.processo_id];
+        const itensVisiveis = todosVis ? its : its.filter((r) => lanceAberto(ultimaLeitura(d.processo_id, r.numero)?.dados?.situacao));
         const conf = { ...CONFIG_PADRAO, ...(d.config || {}) };
         const ped = pedidos.find((x) => x.processo_id === d.processo_id);
         const setConf = (k, v) => mudarDisputa(d.processo_id, { config: { ...(d.config || {}), [k]: v } });
@@ -377,13 +381,14 @@ Para confirmar, digite LANCE REAL:`);
               </div>
 
               <div className="card">
-                <div className="card-h"><h2>Itens e estratégia</h2><small>Defina o valor mínimo (piso) de cada item: sem ele, o robô não lança</small></div>
+                <div className="card-h"><h2>Itens e estratégia</h2><small>{todosVis ? "Todos os itens · defina o valor mínimo (piso): sem ele, o robô não lança" : `Só os itens com lance aberto agora (${itensVisiveis.length} de ${its.length})`}</small>
+                  <button type="button" className="btn sm ghost" style={{ marginLeft: "auto" }} onClick={() => setVerTodos({ ...verTodos, [d.processo_id]: !todosVis })}>{todosVis ? "Só lances abertos" : `Ver todos os ${its.length} itens`}</button></div>
                 <div style={{ overflowX: "auto" }}>
                   <table className="itab">
                     <thead><tr><th>Item</th><th>Descrição</th><th className="n">Valor ref.</th><th className="n">Nosso mínimo</th><th>Estratégia</th><th>Robô</th>{lr && <th>Lance real</th>}
                       <th>Fase</th><th className="n">Fecha</th><th className="n">Melhor lance</th><th>Quem</th><th className="n">Nossos lances</th><th>O robô agora</th></tr></thead>
                     <tbody>
-                      {its.map((r) => {
+                      {itensVisiveis.map((r) => {
                         const it = dados.get(r.numero) || {};
                         const dec = ultimaDecisao(d.processo_id, r.numero);
                         const a = dec ? ACAO[dec.acao] || { t: dec.acao, c: "#475569" } : null;
@@ -424,6 +429,7 @@ Para confirmar, digite LANCE REAL:`);
                           </tr>
                         );
                       })}
+                      {!!its.length && !itensVisiveis.length && <tr><td colSpan={lr ? 13 : 12} className="hint">Nenhum item com lance aberto agora: eles aparecem aqui sozinhos quando o portal abrir o lance.{" "}<button type="button" className="linkbtn" onClick={() => setVerTodos({ ...verTodos, [d.processo_id]: true })}>Ver todos os {its.length} itens</button></td></tr>}
                       {!its.length && <tr><td colSpan={lr ? 13 : 12} className="hint">Nenhum item. Marque os itens como “Vamos disputar” no processo: eles entram aqui sozinhos quando o robô estiver ligado.</td></tr>}
                     </tbody>
                   </table>
@@ -480,6 +486,18 @@ Para confirmar, digite LANCE REAL:`);
 }
 
 // ---------------------------------------------------------------------
+// Item com lance aberto agora (mesma leitura do robô: faseDe em robo-lances/portal.js): aberto, prorrogação/iminência,
+// tempo aleatório, lance fechado e desempate ME/EPP. "Fechado" sozinho = suspenso; encerrado/arrematado = acabou.
+const semAcento = (t) => " " + String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim() + " ";
+export function lanceAberto(situacao) {
+  const s = semAcento(situacao);
+  if (!s.trim()) return false;
+  if (/ imin| prorrog| aleatori| desempat/.test(s)) return true;
+  if (/ fechad/.test(s) && / lance/.test(s)) return true;
+  if (/ arremat| encerrad| divulgad| homolog| habilit| document| fracass| desert| cancel| revog| anulad| adjudic| recurso| negocia| julgament| vencedor| aceit| finalizad| suspens/.test(s)) return false;
+  return / disputa| em lance| lances? abert| aberto para lance| etapa de lance| fase de lance| aberto /.test(s);
+}
+
 // Licitar Digital (09/12/2026, decisão do dono): o robô do desktop não entra no Licitar (o portal proíbe robô de lance e a
 // verificação barra a janela dele). Cada computador que disputa tem o Assistente LicitaPro no Chrome (favorito): ele
 // sugere, avisa e preenche; a pessoa envia. Aqui: copiar os mínimos para colar no assistente.
