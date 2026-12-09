@@ -3319,3 +3319,12 @@ drop policy if exists "ver" on public.fin_dividas_plano;
 create policy "ver" on public.fin_dividas_plano for select to authenticated using ((select public.is_equipe()) and (select public.tem_perm('financeiro')));
 drop policy if exists "alterar" on public.fin_dividas_plano;
 create policy "alterar" on public.fin_dividas_plano for all to authenticated using ((select public.pode_alterar('financeiro'))) with check ((select public.pode_alterar('financeiro')));
+-- Migração fin_conciliacao (09/12/2026) · Financeiro → 🏦 Conciliação bancária. Texto completo em supabase/migracoes/fin_conciliacao.sql.
+-- fin_extrato_importacoes (banco_id, arquivo, formato, inicio, fim, linhas, novas, criado_por): cada extrato enviado.
+-- fin_extrato_linhas (banco_id, importacao_id, chave, data, valor (+ entrada / − saída), descricao, fitid,
+--   status pendente/conciliado/ignorado, vinculo_tipo pagar/receber, vinculo_id, baixou, criou, conciliado_em/por);
+--   unique (conta_id, banco_id, chave): chave = FITID do OFX ou data|valor|descrição#n → reenviar não duplica.
+-- RPCs (security invoker, exigem pode_alterar('financeiro')): fin_conciliar(linha, tipo, título, por) baixa o título
+--   em aberto com a data/valor/banco do extrato (ou só liga o já pago); fin_conciliar_novo(linha, categoria, nome, descricao, por)
+--   cria o título já pago; fin_desconciliar(linha) reabre o que a conciliação baixou e apaga o que ela criou.
+-- RLS igual às outras fin_*.

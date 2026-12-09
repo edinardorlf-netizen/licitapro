@@ -1,6 +1,6 @@
 // =====================================================================
 // LicitaPro · Financeiro — v57 (02/12/2026) contas a receber do privado; completo desde 04/12/2026 (pedido do dono):
-// 📊 Métricas · 💵 Fluxo de caixa · 📈 DRE · 🧮 Impostos (FinImpostos.jsx, 07/12) · 💳 Dívidas (FinDividas.jsx, 09/12) · 📥 Contas a receber (privado e licitações) · 📤 Contas a pagar ·
+// 📊 Métricas · 💵 Fluxo de caixa · 📈 DRE · 🧮 Impostos (FinImpostos.jsx, 07/12) · 💳 Dívidas (FinDividas.jsx, 09/12) · 🏦 Conciliação (FinConciliacao.jsx, 09/12) · 📥 Contas a receber (privado e licitações) · 📤 Contas a pagar ·
 // ➕ Lançar · ⚙ Plano de contas e bancos. Tabelas fin_receber, fin_pagar, fin_categorias (plano de contas do
 // sistema de gestão), fin_bancos; área de permissão "financeiro". Regras em financeiro.js; relatórios em FinRelatorios.jsx.
 // =====================================================================
@@ -13,6 +13,7 @@ import { FORMAS, hojeISO, somaDiasISO, difDias, situacao, SITUACAO, analisar, le
 import { Metricas, Fluxo, DRE, PlanoBancos, Quadro, Cartao } from "./FinRelatorios.jsx";
 import Impostos from "./FinImpostos.jsx";
 import Dividas from "./FinDividas.jsx";
+import Conciliacao from "./FinConciliacao.jsx";
 
 const quem = (email) => String(email || "").split("@")[0].split(".")[0] || null;
 const pct = (v) => (v == null ? "—" : `${(v * 100).toFixed(1).replace(".", ",")}%`);
@@ -91,7 +92,7 @@ export default function Financeiro({ ctx }) {
   const abrirReceber = (f) => { setFiltroR(f); setVerRec("lista"); setSub("receber"); };
   const abrirPagar = (f) => { setFiltroP(f); setSub("pagar"); };
   const soma = (l) => l.reduce((s, c) => s + Number(c.valor || 0), 0);
-  const SUBS = [["metricas", "📊 Métricas"], ["fluxo", "💵 Fluxo de caixa"], ["dre", "📈 DRE"], ["impostos", "🧮 Impostos"], ["dividas", "💳 Dívidas"], ["receber", "📥 A receber", a.qtdVencidas], ["pagar", "📤 A pagar", pagVenc.length], ...(pode ? [["lancar", "➕ Lançar"]] : []), ["plano", "⚙ Plano de contas e bancos"]];
+  const SUBS = [["metricas", "📊 Métricas"], ["fluxo", "💵 Fluxo de caixa"], ["dre", "📈 DRE"], ["impostos", "🧮 Impostos"], ["dividas", "💳 Dívidas"], ["receber", "📥 A receber", a.qtdVencidas], ["pagar", "📤 A pagar", pagVenc.length], ["conciliacao", "🏦 Conciliação"], ...(pode ? [["lancar", "➕ Lançar"]] : []), ["plano", "⚙ Plano de contas e bancos"]];
   return (
     <div className="stack">
       {cab}
@@ -122,6 +123,7 @@ export default function Financeiro({ ctx }) {
           : <Contas ctx={ctx} pode={pode} tipo="receber" contas={rec} setContas={setRec} filtro={filtroR} setFiltro={setFiltroR} orcs={orcs} cats={cats} catsL={catsL} bancos={bancos} procs={procs} pcs={pcs} />}
       </>}
       {sub === "pagar" && <Contas ctx={ctx} pode={pode} tipo="pagar" contas={pag} setContas={setPag} filtro={filtroP} setFiltro={setFiltroP} orcs={orcs} cats={cats} catsL={catsL} bancos={bancos} procs={procs} pcs={pcs} />}
+      {sub === "conciliacao" && <Conciliacao ctx={ctx} pode={pode} bancos={bancos} rec={rec} pag={pag} catsL={catsL} recarregar={carregar} irPlano={() => setSub("plano")} />}
       {sub === "lancar" && pode && <Lancar ctx={ctx} clientes={clientes} orcs={orcs} semConta={a.semConta} catsL={catsL} procs={procs} pcs={pcs} pag={pag} depois={carregar} />}
       {sub === "plano" && <PlanoBancos ctx={ctx} pode={pode} cats={catsL} setCats={setCats} bancos={bancos} recarregar={carregar} />}
       {!pode && <p className="hint">Seu perfil (ou este aparelho) só consulta o financeiro. Lançar e dar baixa é no computador, por quem tem “Altera” em Financeiro.</p>}
