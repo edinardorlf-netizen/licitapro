@@ -518,6 +518,15 @@ function Preparar({ p, ctx, pode }) {
     if (v === (Number(disp?.config?.[k]) || 0)) return;
     return salvarConfig({ [k]: v }, v ? `${nome}: ${v}%. O robô segura na margem.` : `${nome} desligada.`);
   };
+  // Licitar (09/12/2026): o robô não dá lance lá; o Assistente (favorito na sala) sugere e a pessoa envia.
+  const copiarMinimos = async () => {
+    const minimos = {};
+    for (const i of its || []) if (Number(i.valor_minimo) > 0) minimos[i.numero] = Number(i.valor_minimo);
+    if (!Object.keys(minimos).length) return ctx.notify("Nenhum item com valor mínimo para copiar.");
+    const txt = JSON.stringify({ licitapro: "minimos", minimos, intervalo: disp?.config?.difMinima?.valor || null });
+    try { await navigator.clipboard.writeText(txt); ctx.notify(`${Object.keys(minimos).length} mínimo(s) copiados. Na sala do Licitar: favorito → colar mínimos → Ctrl+V.`); }
+    catch { window.prompt("Copie (Ctrl+C) e cole no assistente:", txt); }
+  };
   if (!its) return <div className="hint">Carregando…</div>;
   const interv = disp?.config?.difMinima?.valor;
   const sem = its.filter((i) => !(Number(i.valor_minimo) > 0)).length;
@@ -536,6 +545,8 @@ function Preparar({ p, ctx, pode }) {
           : <b>{disp?.config?.empateMe ? `${disp.config.empateMe}%` : "não"}</b>}
         {disp && disp.ligado === false && <span className="tag warn">processo tirado do robô: não entra sozinho</span>}
         <span className="hint">{its.length} item(ns) “Vamos disputar”{sem ? ` · ${sem} sem valor mínimo` : " · todos com valor mínimo"}</span>
+        {p.portal === "licitar" && <button type="button" className="btn sm" onClick={copiarMinimos} title="Para colar no Assistente LicitaPro, dentro da sala do Licitar">📋 Copiar mínimos para o assistente</button>}
+        {p.portal === "licitar" && <a className="linkbtn" href="assistente-licitar.html" target="_blank" rel="noopener">instalar o assistente</a>}
       </div>
       {!its.length ? <div className="hint">Nenhum item marcado “Vamos disputar”.</div> : (
         <div style={{ overflowX: "auto" }}>
