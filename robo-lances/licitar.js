@@ -55,6 +55,9 @@ async function esperarVerificacao(page) {
  */
 export async function abrirSala(ctx, link, abrirPagina) {
   const page = await abrirPagina();
+  // Verificação de segurança na tela (09/12: no Chrome do robô ela NÃO passou sozinha): não recarrega por cima;
+  // a janela fica parada para uma pessoa resolver à mão. O robô não tenta passar nem disfarçar que é automático.
+  if ((await emVerificacao(page)) || (await temCaptcha(page))) throw erroTipo("captcha", "O Licitar está pedindo a verificação de segurança na janela do robô. Uma pessoa precisa resolver À MÃO ali; o robô espera e confere de novo em 1 minuto.");
   // A pessoa pode estar digitando o login nessa janela: não recarrega por cima dela.
   if (await pedeSenha(page)) throw erroTipo("login", "O Licitar pediu login. Entre À MÃO na janela do robô (no computador da empresa); o robô não digita a senha do Licitar. Depois ele abre a sala sozinho.");
   await page.goto(link, { waitUntil: "domcontentloaded", timeout: 45000 });
