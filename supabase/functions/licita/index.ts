@@ -1096,6 +1096,12 @@ async function cadastrar(contaId: string, entrada: string, email: string | null,
 }
 
 // ---------- Entrada ----------
+// Permissão por área, igual ao app (perm/alt em App.jsx): o administrador da conta vê e altera tudo;
+// os demais precisam de "<área>" (Ver) e, para mudar dados, também de "<área>_alterar" (painel Auraxis).
+const podeVer = (m: any, a: string) => m?.papel === "admin" || m?.permissoes?.[a] === true;
+const podeAlterar = (m: any, a: string) => m?.papel === "admin" || (m?.permissoes?.[a] === true && m?.permissoes?.[`${a}_alterar`] === true);
+const SEM_PERMISSAO = (o: string) => ({ erro: `Seu usuário não tem permissão para ${o}. Peça ao administrador.` });
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const url = new URL(req.url);
@@ -1125,12 +1131,13 @@ Deno.serve(async (req) => {
     const { data: u } = await db.auth.getUser(token);
     const email = (u?.user?.email || "").toLowerCase();
     if (!email) return json({ erro: "Faça login novamente." }, 401);
-    const { data: membro } = await db.from("equipe").select("papel,ativo,conta_id,contas(ativa)").eq("email", email).maybeSingle();
+    const { data: membro } = await db.from("equipe").select("papel,ativo,conta_id,permissoes,contas(ativa)").eq("email", email).maybeSingle();
     if (!membro || !membro.ativo || !(membro as any).contas?.ativa) return json({ erro: "Seu acesso ainda não foi liberado pelo administrador." }, 403);
 
     const body = await req.json().catch(() => ({}));
     if (body.acao === "cadastrar") {
-      if (membro.papel === "acompanha") return json({ erro: "Seu perfil só acompanha disputas. Peça a alguém da equipe para cadastrar." }, 403);
+      // Cadastrar cria um processo: vale quem altera o Acompanhamento ou a Busca de Editais ("Vamos acompanhar" no edital).
+      if (!podeAlterar(membro, "processos") && !podeAlterar(membro, "radar")) return json(SEM_PERMISSAO("cadastrar processos"), 403);
       const emp = typeof body.empresa_id === "string" && /^[0-9a-f-]{36}$/i.test(body.empresa_id) ? body.empresa_id : null;
       const portalK = typeof body.portal === "string" && /^[a-z-]{2,15}$/.test(body.portal) ? body.portal : null;
       const dataDica = typeof body.data === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.data) ? body.data : null;
@@ -1141,6 +1148,7 @@ Deno.serve(async (req) => {
       return json({ ok: true, enviados });
     }
     if (body.acao === "verificar") {
+      if (!podeVer(membro, "processos")) return json(SEM_PERMISSAO("ver o Acompanhamento"), 403);
       const { data: p } = await db.from("processos").select("*").eq("id", body.id).eq("conta_id", membro.conta_id).maybeSingle();
       if (!p) return json({ erro: "Processo não encontrado." }, 404);
       return json(await verificarProcesso(p));

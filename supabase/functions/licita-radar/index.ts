@@ -250,6 +250,12 @@ async function documentos(deadline: number, contaId?: string) {
 }
 
 // ---------- Entrada ----------
+// Permissão por área, igual ao app (perm/alt em App.jsx): o administrador da conta vê e altera tudo;
+// os demais precisam de "<área>" (Ver) e, para mudar dados, também de "<área>_alterar" (painel Auraxis).
+const podeVer = (m: any, a: string) => m?.papel === "admin" || m?.permissoes?.[a] === true;
+const podeAlterar = (m: any, a: string) => m?.papel === "admin" || (m?.permissoes?.[a] === true && m?.permissoes?.[`${a}_alterar`] === true);
+const SEM_PERMISSAO = (o: string) => ({ erro: `Seu usuário não tem permissão para ${o}. Peça ao administrador.` });
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const url = new URL(req.url);
@@ -268,17 +274,18 @@ Deno.serve(async (req) => {
     const { data: u } = await db.auth.getUser(token);
     const email = (u?.user?.email || "").toLowerCase();
     if (!email) return json({ erro: "Faça login novamente." }, 401);
-    const { data: membro } = await db.from("equipe").select("papel,ativo,conta_id,contas(ativa)").eq("email", email).maybeSingle();
+    const { data: membro } = await db.from("equipe").select("papel,ativo,conta_id,permissoes,contas(ativa)").eq("email", email).maybeSingle();
     if (!membro || !membro.ativo || !(membro as any).contas?.ativa) return json({ erro: "Seu acesso ainda não foi liberado pelo administrador." }, 403);
 
     const body = await req.json().catch(() => ({}));
     if (body.acao === "edital") {
+      if (!podeVer(membro, "radar")) return json(SEM_PERMISSAO("ver a Busca de Editais"), 403);
       const { data: ed } = await db.from("editais").select("id,cnpj,ano,seq").eq("id", String(body.id || "")).eq("conta_id", membro.conta_id).maybeSingle();
       if (!ed) return json({ erro: "Edital não encontrado." }, 404);
       return json({ edital: await detalharEdital(ed) });
     }
     if (body.acao === "radar") {
-      if (membro.papel === "acompanha") return json({ erro: "Seu perfil não pode rodar o radar." }, 403);
+      if (!podeAlterar(membro, "radar")) return json(SEM_PERMISSAO("rodar a Busca de Editais"), 403);
       return json(await radar(membro.conta_id, deadline));
     }
     return json({ erro: "Ação desconhecida." }, 400);
