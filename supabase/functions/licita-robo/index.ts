@@ -165,10 +165,10 @@ async function pulso(C: string, body: any, E: any) {
   const { data: pedTodos } = await db.from("robo_pedidos").select("id,processo_id,tipo,criado_em").eq("conta_id", C).eq("status", "pendente").order("criado_em").limit(20);
   const dono = new Map((dispTodas || []).map((d: any) => [d.processo_id, d]));
   const pedidos = (pedTodos || []).filter((p: any) => { const d = dono.get(p.processo_id); return d ? !!d.pessoa && meu(d) : false; }).slice(0, 5);
-  const { data: est } = E.id ? await db.from("robo_estacoes").select("parado,sinc_pedido_em").eq("id", E.id).maybeSingle() : { data: null as any };
+  const { data: est } = E.id ? await db.from("robo_estacoes").select("parado,sinc_pedido_em,navegador").eq("id", E.id).maybeSingle() : { data: null as any };
   // A leitura do Acesso Rápido pediu a sessão deste robô (há menos de 10 min): o robô manda pela ação sinc_sessao
   const sinc = !!est?.sinc_pedido_em && Date.now() - Date.parse(est.sinc_pedido_em) < 600000;
-  return { agora, parado_geral: !!estado?.parado_geral || !!est?.parado, versao_publicada: ver && ver[0] ? ver[0].versao : null, disputas, pedidos, sinc, estacao: { nome: E.nome, pessoa: E.pessoa, titular: souTitular } };
+  return { agora, parado_geral: !!estado?.parado_geral || !!est?.parado, versao_publicada: ver && ver[0] ? ver[0].versao : null, disputas, pedidos, sinc, estacao: { nome: E.nome, pessoa: E.pessoa, titular: souTitular }, navegador: est?.navegador || null };
 }
 
 async function login(C: string, body: any, E: any) {

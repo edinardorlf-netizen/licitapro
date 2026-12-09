@@ -3319,3 +3319,6 @@ drop policy if exists "ver" on public.fin_dividas_plano;
 create policy "ver" on public.fin_dividas_plano for select to authenticated using ((select public.is_equipe()) and (select public.tem_perm('financeiro')));
 drop policy if exists "alterar" on public.fin_dividas_plano;
 create policy "alterar" on public.fin_dividas_plano for all to authenticated using ((select public.pode_alterar('financeiro'))) with check ((select public.pode_alterar('financeiro')));
+
+-- Migração robo_estacoes_navegador (09/12/2026): navegador do robô escolhido pela nuvem (robô v17 obedece antes do config.env)
+alter table public.robo_estacoes add column if not exists navegador text check (navegador in ('chrome','msedge'));
