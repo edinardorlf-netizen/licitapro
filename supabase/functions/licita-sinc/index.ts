@@ -391,6 +391,12 @@ async function historico(ano: number, empresaId: string | undefined, deadline: n
   return { resultados };
 }
 
+// Permissão por área, igual ao app (perm/alt em App.jsx): o administrador da conta vê e altera tudo;
+// os demais precisam de "<área>" (Ver) e, para mudar dados, também de "<área>_alterar" (painel Auraxis).
+const podeVer = (m: any, a: string) => m?.papel === "admin" || m?.permissoes?.[a] === true;
+const podeAlterar = (m: any, a: string) => m?.papel === "admin" || (m?.permissoes?.[a] === true && m?.permissoes?.[`${a}_alterar`] === true);
+const SEM_PERMISSAO = (o: string) => ({ erro: `Seu usuário não tem permissão para ${o}. Peça ao administrador.` });
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const deadline = Date.now() + 110_000;
@@ -411,10 +417,13 @@ Deno.serve(async (req) => {
     const { data: u } = await db.auth.getUser(token);
     const email = (u?.user?.email || "").toLowerCase();
     if (!email) return json({ erro: "Faça login novamente." }, 401);
-    const { data: membro } = await db.from("equipe").select("papel,ativo,conta_id,nome,contas(ativa)").eq("email", email).maybeSingle();
+    const { data: membro } = await db.from("equipe").select("papel,ativo,conta_id,nome,permissoes,contas(ativa)").eq("email", email).maybeSingle();
     if (!membro || !membro.ativo || !(membro as any).contas?.ativa) return json({ erro: "Seu acesso ainda não foi liberado pelo administrador." }, 403);
-    if (membro.papel === "acompanha") return json({ erro: "Seu perfil só acompanha disputas." }, 403);
     const body = await req.json().catch(() => ({}));
+    // Ler o portal cadastra/remove processos: precisa alterar o Acompanhamento.
+    // "meus" (Arremate) também vale para quem altera os Lances (robô).
+    if (body.acao === "meus" ? !podeAlterar(membro, "processos") && !podeAlterar(membro, "robo") : !podeAlterar(membro, "processos"))
+      return json(SEM_PERMISSAO("buscar processos no portal"), 403);
     const emp = typeof body.empresa_id === "string" && /^[0-9a-f-]{36}$/i.test(body.empresa_id) ? body.empresa_id : undefined;
     const quem = (membro.nome || email.split("@")[0]).slice(0, 40);
     if (body.acao === "historico") {
