@@ -41,6 +41,9 @@ function iguais(a: string, b: string) {
 const UUID = /^[0-9a-f-]{36}$/i;
 // Etapas em que o processo ainda pode mudar no portal (fora "Em análise" e o pós-vitória).
 const VIGENTES = ["participar", "proposta", "suspenso", "disputa", "julgamento", "habilitacao", "recurso", "homologacao"];
+// 09/12/2026 (decisão do dono): o Licitar sai do robô do desktop; a disputa lá é pelo Assistente LicitaPro no Chrome de
+// cada computador que disputa. O código do robô para o Licitar fica guardado (true aqui volta a mandar).
+const ROBO_LICITAR = false;
 const LICITAR_LINK = /^https:\/\/[a-z0-9.-]+\/pesquisa\/\d+/i; // link do processo no Licitar Digital (ou AMM Licita, mesma plataforma)
 
 // O robô viu mudança no portal (chat, situação, lance): pede ao acompanhamento da nuvem
@@ -91,7 +94,7 @@ async function pulso(C: string, body: any, E: any) {
   // Se a equipe tirar (ligado = false), ele não volta; os ligados à mão ficam.
   const hojeSP = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
   // Licitar Digital (09/12/2026, decisão do dono): entra também, SÓ OBSERVANDO (a sala é lida pelo robô com login feito à mão).
-  const { data: cand } = await db.from("processos").select("id,data_sessao,etapa,portal,pcp_codigo,link_origem").eq("conta_id", C).in("portal", ["pcp", "licitar"]).eq("ativo", true).in("etapa", VIGENTES)
+  const { data: cand } = await db.from("processos").select("id,data_sessao,etapa,portal,pcp_codigo,link_origem").eq("conta_id", C).in("portal", ROBO_LICITAR ? ["pcp", "licitar"] : ["pcp"]).eq("ativo", true).in("etapa", VIGENTES)
     .or(`and(data_sessao.gte.${hojeSP}T00:00:00-03:00,data_sessao.lte.${hojeSP}T23:59:59-03:00),etapa.eq.disputa`);
   const candIds = (cand || []).filter((p: any) => p.portal === "pcp" ? !!p.pcp_codigo : LICITAR_LINK.test(String(p.link_origem || ""))).map((p: any) => p.id);
   const { data: cotados } = candIds.length
