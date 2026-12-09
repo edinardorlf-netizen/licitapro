@@ -41,6 +41,7 @@ function iguais(a: string, b: string) {
 const UUID = /^[0-9a-f-]{36}$/i;
 // Etapas em que o processo ainda pode mudar no portal (fora "Em análise" e o pós-vitória).
 const VIGENTES = ["participar", "proposta", "suspenso", "disputa", "julgamento", "habilitacao", "recurso", "homologacao"];
+const LICITAR_LINK = /^https:\/\/[a-z0-9.-]+\/pesquisa\/\d+/i; // link do processo no Licitar Digital (ou AMM Licita, mesma plataforma)
 
 // O robô viu mudança no portal (chat, situação, lance): pede ao acompanhamento da nuvem
 // (função licita, a cada 2 min) para olhar este processo já na próxima rodada.
@@ -89,9 +90,10 @@ async function pulso(C: string, body: any, E: any) {
   // O acompanhamento dos demais continua pela nuvem (função licita, a cada 2 min).
   // Se a equipe tirar (ligado = false), ele não volta; os ligados à mão ficam.
   const hojeSP = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
-  const { data: cand } = await db.from("processos").select("id,data_sessao,etapa").eq("conta_id", C).eq("portal", "pcp").eq("ativo", true).not("pcp_codigo", "is", null).in("etapa", VIGENTES)
+  // Licitar Digital (09/12/2026, decisão do dono): entra também, SÓ OBSERVANDO (a sala é lida pelo robô com login feito à mão).
+  const { data: cand } = await db.from("processos").select("id,data_sessao,etapa,portal,pcp_codigo,link_origem").eq("conta_id", C).in("portal", ["pcp", "licitar"]).eq("ativo", true).in("etapa", VIGENTES)
     .or(`and(data_sessao.gte.${hojeSP}T00:00:00-03:00,data_sessao.lte.${hojeSP}T23:59:59-03:00),etapa.eq.disputa`);
-  const candIds = (cand || []).map((p: any) => p.id);
+  const candIds = (cand || []).filter((p: any) => p.portal === "pcp" ? !!p.pcp_codigo : LICITAR_LINK.test(String(p.link_origem || ""))).map((p: any) => p.id);
   const { data: cotados } = candIds.length
     ? await db.from("itens").select("processo_id").in("processo_id", candIds).eq("participar", true).not("preco_unit", "is", null)
     : { data: [] as any[] };
@@ -114,7 +116,7 @@ async function pulso(C: string, body: any, E: any) {
   const ids = disp.map((d: any) => d.processo_id);
   const disputas: any[] = [];
   if (ids.length) {
-    const { data: procs } = await db.from("processos").select("id,pcp_codigo,pcp_path,portal,orgao,numero,data_sessao,empresa_id,situacao_portal,etapa").eq("conta_id", C).in("id", ids);
+    const { data: procs } = await db.from("processos").select("id,pcp_codigo,pcp_path,portal,link_origem,orgao,numero,data_sessao,empresa_id,situacao_portal,etapa").eq("conta_id", C).in("id", ids);
     // Só os itens que vão ser disputados (03/12/2026, pedido do dono): "Vamos disputar" + os postos no robô à mão.
     const CAMPOS = "processo_id,numero,descricao,quantidade,unidade,valor_ref,valor_minimo,participar,participacao";
     let { data: rItens } = await db.from("robo_itens").select("processo_id,numero,ativo,parado,estrategia,lances_dados,lance_liberado").in("processo_id", ids).limit(5000);
@@ -146,13 +148,16 @@ async function pulso(C: string, body: any, E: any) {
       const ontemSP = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(Date.now() - 864e5));
       if (!(diaP === hojeSP || (p.etapa === "disputa" && diaP >= ontemSP && diaP <= hojeSP) || iniciadaHoje(d))) continue;
       const e: any = porEmp.get(p.empresa_id);
+      // Licitar: lance real não existe (só observar); o robô abre a sala pelo link do processo (…/pesquisa/<id>).
+      const lic = p.portal === "licitar";
       disputas.push({
         processo_id: p.id, pcp_codigo: p.pcp_codigo, pcp_path: p.pcp_path, portal: p.portal, orgao: p.orgao, numero: p.numero,
-        data_sessao: p.data_sessao, etapa: p.etapa, empresa_id: p.empresa_id, modo: d.modo, login: !!d.pessoa, pessoa: d.pessoa || null, iniciada: iniciadaHoje(d), parado: d.parado, config: d.config || {},
+        data_sessao: p.data_sessao, etapa: p.etapa, empresa_id: p.empresa_id, modo: lic ? "observar" : d.modo,
+        licitar_link: lic && LICITAR_LINK.test(String(p.link_origem || "")) ? p.link_origem : null, login: !!d.pessoa, pessoa: d.pessoa || null, iniciada: iniciadaHoje(d), parado: d.parado, config: d.config || {},
         empresa: { nome: e?.nome || cfgG?.empresa_nome || "", apelidos: e?.apelidos || "", cnpj: e?.cnpj || "" },
         itens: (rItens || []).filter((r: any) => r.processo_id === p.id).map((r: any) => {
           const i: any = porItem.get(`${p.id}:${r.numero}`) || {};
-          return { numero: r.numero, descricao: i.descricao || "", quantidade: i.quantidade, unidade: i.unidade, valor_ref: i.valor_ref, piso: i.valor_minimo != null ? Number(i.valor_minimo) : null, ativo: r.ativo, parado: r.parado, estrategia: r.estrategia, lances_dados: r.lances_dados, lance_liberado: d.modo === "lance" && !!r.lance_liberado, exclusivo_me: /exclusiv/i.test(String(i.participacao || "")) };
+          return { numero: r.numero, descricao: i.descricao || "", quantidade: i.quantidade, unidade: i.unidade, valor_ref: i.valor_ref, piso: i.valor_minimo != null ? Number(i.valor_minimo) : null, ativo: r.ativo, parado: r.parado, estrategia: r.estrategia, lances_dados: r.lances_dados, lance_liberado: !lic && d.modo === "lance" && !!r.lance_liberado, exclusivo_me: /exclusiv/i.test(String(i.participacao || "")) };
         }).sort((a: any, b: any) => a.numero - b.numero),
       });
     }

@@ -17,9 +17,12 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { decidir, CONFIG_PADRAO } from "./cerebro.js";
 import * as portal from "./portal.js";
+import * as licitar from "./licitar.js";
 import { preencherProposta } from "./proposta.js";
 
-export const VERSAO = 14;
+export const VERSAO = 15;
+// v15 (09/12/2026, decisão do dono): Licitar Digital SÓ OBSERVANDO — lê a sala logada (login à mão na janela do robô),
+// mostra no app o que faria; envio de lance no Licitar ainda não existe (licitar.js).
 // v11 (03/12/2026, Arremate Auraxis): cada computador tem a sua chave (baixada no app Arremate pela pessoa logada).
 // A nuvem manda os processos só para o computador "titular" de cada pessoa; os outros ficam na reserva (sem processos)
 // e assumem sozinhos se o titular desligar. O login do portal é o da pessoa dona do robô.
@@ -116,13 +119,15 @@ function sala(pid) {
   if (!salas.has(pid)) salas.set(pid, { lidoEm: Date.now() - Math.random() * 300000, okEm: 0, itens: new Map(), arrem: new Map(), chatVisto: new Set(), decisoes: new Map(), situacoesNovas: new Set(), aba: null, conferidaEm: 0, capturas: 0, capturaEm: 0, problema: null, citadas: new Set(), sala: null, enviando: false, enviadoEm: new Map(), lancesLocal: new Map(), travados: new Map() });
   return salas.get(pid);
 }
+// Fase do item: no Licitar vem pronta da leitura da sala (licitar.faseLicitar); no PCP, da situação pública.
+const faseItem = (i) => (i && i.fase !== undefined ? i.fase : portal.faseDe(i?.situacao));
 
 // A disputa está "quente" (ler a cada 3 s) perto da hora da sessão ou com item em disputa.
 function quente(d, s) {
   const ini = d.data_sessao ? Date.parse(d.data_sessao) : null;
   if (d.iniciada) return true; // "Iniciar a disputa" no Arremate: sala aberta e leitura de 3 em 3 s já
   const perto = ini && Date.now() > ini - 20 * 60e3 && Date.now() < ini + 12 * 3600e3;
-  const emDisputa = [...s.itens.values()].some((i) => ["aberto", "reta_final", "aleatorio", "fechado", "desempate"].includes(portal.faseDe(i.situacao)));
+  const emDisputa = [...s.itens.values()].some((i) => ["aberto", "reta_final", "aleatorio", "fechado", "desempate"].includes(faseItem(i)));
   return !!(perto || emDisputa);
 }
 
@@ -145,7 +150,7 @@ async function enviarVerificacoes() {
 // ---------- Leitura de uma disputa + decisões ----------
 // Está na hora de ler? Fora da sessão: a cada 5 min (a nuvem também acompanha a cada 2 min). Na sessão: a cada 3 s.
 function devido(d, s) {
-  if (!d.pcp_codigo) return true; // lerDisputa avisa (uma vez por minuto) que falta o código
+  if (!d.pcp_codigo && !d.licitar_link) return true; // lerDisputa avisa (uma vez por minuto) que falta o código
   const intervalo = s.bloqueioAte && Date.now() < s.bloqueioAte ? 30000 : quente(d, s) ? 3000 : 300000;
   if (Date.now() - s.lidoEm < intervalo) return false;
   if (!quente(d, s) && Date.now() < pausaGeralAte) return false; // portal pediu calma: só a sessão em andamento continua
@@ -153,6 +158,7 @@ function devido(d, s) {
 }
 
 async function lerDisputa(d) {
+  if (d.portal === "licitar") return lerDisputaLicitar(d);
   const s = sala(d.processo_id);
   if (!d.pcp_codigo) { erro(`cod-${d.processo_id}`, `Processo ${d.numero || ""} sem código do Portal de Compras Públicas: o robô não sabe qual sala ler.`, { processo_id: d.processo_id }); return; }
   if (!devido(d, s)) return;
@@ -199,12 +205,63 @@ async function lerDisputa(d) {
   registrarLeitura(d, s);
 }
 
+// ---------- Licitar Digital (09/12/2026, decisão do dono; SÓ OBSERVAR) ----------
+// O Licitar não tem dados públicos de lances: tudo vem da sala logada, aberta depois de "Iniciar a disputa".
+// Lê a página da sala; com lote nosso recebendo lances, gira só entre as páginas onde eles estão.
+async function lerDisputaLicitar(d) {
+  const s = sala(d.processo_id);
+  if (!devido(d, s)) return;
+  if (!usarLogin() || !s.aba || s.aba.isClosed() || s.enviando) {
+    if (!s.avisouSemSala && !d.iniciada) { s.avisouSemSala = true; evento({ tipo: "aviso", processo_id: d.processo_id, motivo: "Licitar: o robô só lê a disputa com a sala aberta. Clique em “▶ Iniciar só observando” para ele entrar (com o login feito à mão na janela do robô)." }); }
+    decidirItens(d, s);
+    return;
+  }
+  s.lidoEm = Date.now();
+  try {
+    const r = await licitar.lerSala(s.aba);
+    const agoraOk = Date.now();
+    if (s.okEm && quente(d, s)) { const m = (s.met ||= { n: 0, maior: 0, sala: 0, desde: agoraOk }); m.n++; m.sala++; m.maior = Math.max(m.maior, agoraOk - s.okEm); }
+    s.okEm = agoraOk;
+    if (s.problema) { evento({ tipo: "aviso", processo_id: d.processo_id, motivo: "Leitura da sala do Licitar voltou ao normal." }); s.problema = null; }
+    if (r.fornecedor && s.fornecedor !== r.fornecedor) { s.fornecedor = r.fornecedor; evento({ tipo: "status", processo_id: d.processo_id, motivo: `Licitar: nesta sala a empresa é o “fornecedor ${r.fornecedor}”${r.modo ? ` · modo ${r.modo}` : ""}.` }); }
+    if (!s.sala) s.sala = { linhas: new Map(), paginaDe: new Map() };
+    let mudou = false;
+    const pag = r.pagina || s.sala.pagina || 1;
+    for (const l of r.linhas) {
+      const a = s.itens.get(l.numero);
+      if (a && (a.fase !== l.fase || a.melhor !== l.melhor || a.situacao !== l.etapa)) mudou = true;
+      s.itens.set(l.numero, { situacao: `${l.etapa || "sem etapa"}${l.aberto ? " (recebendo lance)" : ""}`, melhor: l.melhor, fase: l.fase });
+      s.sala.linhas.set(l.numero, { ...licitar.leituraDaLinha(l), em: agoraOk });
+      s.sala.paginaDe.set(l.numero, pag);
+      // Calibração: guarda a 1ª vez que cada lote nosso aparece recebendo lance (etapa, tempo, cor do melhor valor)
+      if (l.aberto && d.itens.some((it) => Number(it.numero) === l.numero) && !(s.vistosAbertos ||= new Set()).has(l.numero)) {
+        s.vistosAbertos.add(l.numero);
+        evento({ tipo: "aviso", processo_id: d.processo_id, numero: l.numero, motivo: `Licitar: lote ${l.numero} recebendo lances (etapa “${l.etapa || "—"}”, tempo ${l.tempo || "—"}, melhor ${rs(l.melhor)}, nosso ${rs(l.nosso)}).`, dados: { calibrar: l } });
+      }
+    }
+    if (mudou) pedirVerificacao(d.processo_id);
+    s.sala.em = agoraOk;
+    // Próxima página: com lote nosso aberto, só as páginas onde eles estão; senão, todas, uma por leitura.
+    const nossos = new Set(d.itens.map((it) => Number(it.numero)));
+    const abertas = [...new Set([...s.itens.entries()].filter(([n, i]) => nossos.has(n) && ["aberto", "reta_final", "aleatorio", "fechado"].includes(i.fase)).map(([n]) => s.sala.paginaDe.get(n)).filter(Boolean))].sort((a, b) => a - b);
+    const ciclo = abertas.length ? abertas : Array.from({ length: Math.max(1, r.paginas || 1) }, (_, i) => i + 1);
+    const prox = ciclo.find((x) => x > pag) || ciclo[0];
+    if (prox !== pag) { if (await licitar.irParaPagina(s.aba, prox)) s.sala.pagina = prox; }
+    else s.sala.pagina = pag;
+  } catch (e) {
+    s.problema = e.message;
+    erro(`ler-${d.processo_id}`, `${d.orgao || ""} ${d.numero || ""}: não consegui ler a sala do Licitar (${String(e.message).split("\n")[0]}).`, { processo_id: d.processo_id });
+  }
+  decidirItens(d, s);
+  registrarLeitura(d, s);
+}
+
 // Métricas (03/12/2026, pedido do dono): durante a sessão, a cada minuto grava quantas leituras foram feitas e o maior
 // intervalo entre elas — o painel Métricas do Arremate avisa se o robô ficou "cego" (leitura lenta ou parada).
 function registrarLeitura(d, s) {
   const m = s.met;
   if (!m || Date.now() - m.desde < 60000) return;
-  const emLances = [...s.itens.values()].some((i) => ["aberto", "reta_final", "aleatorio"].includes(portal.faseDe(i.situacao)));
+  const emLances = [...s.itens.values()].some((i) => ["aberto", "reta_final", "aleatorio"].includes(faseItem(i)));
   evento({ tipo: "leitura", processo_id: d.processo_id, motivo: `${m.n} leitura(s) em ${Math.round((Date.now() - m.desde) / 1000)} s; maior intervalo ${Math.round(m.maior / 1000)} s; sala lida ${m.sala}x.`,
     dados: { leituras: m.n, segundos: Math.round((Date.now() - m.desde) / 1000), maior_intervalo_s: Math.round(m.maior / 100) / 10, sala_lidas: m.sala, em_lances: emLances, na_sala: !!(s.aba && !s.aba.isClosed()) } });
   s.met = { n: 0, maior: 0, sala: 0, desde: Date.now() };
@@ -215,7 +272,7 @@ function registrarLeitura(d, s) {
 async function lerSala(d, s) {
   if (!usarLogin() || !s.aba || s.aba.isClosed() || s.enviando) return;
   try {
-    const emLances = [...s.itens.values()].some((i) => ["aberto", "reta_final", "aleatorio"].includes(portal.faseDe(i.situacao)));
+    const emLances = [...s.itens.values()].some((i) => ["aberto", "reta_final", "aleatorio"].includes(faseItem(i)));
     if (emLances) await portal.abrirAbaAbertos(s.aba);
     const r = await portal.lerSalaLogada(s.aba);
     if (!s.sala) s.sala = { linhas: new Map() };
@@ -249,7 +306,7 @@ function decidirItens(d, s) {
     else if (!p) dec = { acao: "esperar", motivo: "Item não aparece na lista do portal." };
     else if (it.parado) dec = { acao: "parar", motivo: "Item parado pelo botão Parar do item." };
     else {
-      const fase = portal.faseDe(p.situacao);
+      const fase = faseItem(p);
       if (!fase) {
         if (p.situacao && !s.situacoesNovas.has(p.situacao)) {
           s.situacoesNovas.add(p.situacao);
@@ -289,7 +346,8 @@ function decidirItens(d, s) {
     }
     // Lance real só no processo em modo "lance" (o dono liga) e no item liberado por ele; o resto só observa.
     if (dec.acao === "lance" && s.travados.has(Number(it.numero))) dec = { acao: "parar", motivo: `Item travado: ${s.travados.get(Number(it.numero))}` };
-    const real = dec.acao === "lance" && d.modo === "lance" && it.lance_liberado === true;
+    // Licitar (09/12/2026): só observar nesta versão — o envio do lance no Licitar ainda não existe.
+    const real = dec.acao === "lance" && d.modo === "lance" && it.lance_liberado === true && d.portal !== "licitar";
     if (real) enviarLance(d, s, it, dec, conf);
     const obs = dec.acao === "lance" && !real;
     // Sala logada (quando lida há pouco): posição, nosso melhor lance e hora de fechamento, para o painel Ao vivo.
@@ -310,7 +368,7 @@ function decidirItens(d, s) {
 // intervalo mínimo entre os nossos lances, limite de lances do item. Dúvida ou erro = trava o item e avisa.
 async function enviarLance(d, s, it, dec, conf) {
   const n = Number(it.numero);
-  if (s.enviando || !s.aba || s.aba.isClosed() || !usarLogin()) return;
+  if (d.portal === "licitar" || s.enviando || !s.aba || s.aba.isClosed() || !usarLogin()) return;
   if (Date.now() - pulsoOkEm > 15000 || !s.okEm || Date.now() - s.okEm > 10000 || !linhaSala(s, n)) return;
   const ult = s.enviadoEm.get(n);
   if (ult && Date.now() - ult < (Number(conf.intervaloProprio) || 20) * 1000) return;
@@ -406,7 +464,7 @@ async function cuidarDoNavegador(disputas) {
   // Sala aberta com o login só onde a empresa tem proposta (etapa proposta/disputa) e na hora da sessão.
   // v11 (Arremate): só nos processos em que alguém clicou "Participar" (d.login). Sem disputa com login, o robô sai
   // do portal (fecha o navegador) depois de 10 min sem uso: não fica logado à toa (pedido do dono, 03/12/2026).
-  const precisam = disputas.filter((d) => d.login !== false && d.pcp_codigo && (d.iniciada || (["proposta", "disputa"].includes(d.etapa) && quente(d, sala(d.processo_id)))));
+  const precisam = disputas.filter((d) => d.login !== false && (d.pcp_codigo || d.licitar_link) && (d.iniciada || (["proposta", "disputa"].includes(d.etapa) && quente(d, sala(d.processo_id)))));
   if (precisam.length) navUsadoEm = Date.now();
   else if (ctxNav && !pedidoEmAndamento && Date.now() - navUsadoEm > 10 * 60e3) {
     log("Nenhuma disputa com participante agora: saindo do portal (navegador fechado).");
@@ -421,7 +479,14 @@ async function cuidarDoNavegador(disputas) {
     const s = sala(d.processo_id);
     if (s.aba && Date.now() - s.conferidaEm < 15000) continue;
     try {
-      if (!s.aba || s.aba.isClosed()) {
+      if ((!s.aba || s.aba.isClosed()) && d.portal === "licitar") {
+        // Licitar: o login é feito à mão na janela do robô (o robô não digita a senha); ele só abre a sala.
+        // Reaproveita a janela do Licitar que já está aberta (ex.: na tela de login, onde a pessoa está entrando).
+        const jaAberta = () => ctx.pages().find((pg) => !pg.isClosed() && /licitardigital|ammlicita/.test(pg.url()) && !/\/\/disputa\./.test(pg.url()) && ![...salas.values()].some((x) => x.aba === pg));
+        s.aba = await licitar.abrirSala(ctx, d.licitar_link, async () => jaAberta() || novaJanela(ctx));
+        evento({ tipo: "status", processo_id: d.processo_id, motivo: `Sala de disputa do Licitar aberta no navegador do robô (${d.orgao || ""} ${d.numero || ""}): só observando.` });
+        log(`Sala do Licitar aberta: ${d.orgao} ${d.numero}`);
+      } else if (!s.aba || s.aba.isClosed()) {
         loginTentativas = loginTentativas.filter((t) => Date.now() - t < 3600e3);
         if (loginTentativas.length >= 4) { erro("login-max", "Muitas tentativas de login na última hora. O robô parou de tentar: confira o portal e reinicie."); loginBloqueadoAte = Date.now() + 30 * 60e3; return; }
         loginTentativas.push(Date.now());
@@ -432,7 +497,7 @@ async function cuidarDoNavegador(disputas) {
         log(`Sala aberta: ${d.orgao} ${d.numero}`);
       }
       s.conferidaEm = Date.now();
-      const c = await portal.conferirSala(s.aba);
+      const c = d.portal === "licitar" ? await licitar.conferirSala(s.aba) : await portal.conferirSala(s.aba);
       if (!c.ok) {
         erro(`sala-${d.processo_id}-${c.tipo}`, `${d.orgao || ""} ${d.numero || ""}: ${c.msg}`, { processo_id: d.processo_id });
         if (c.tipo === "captcha") { loginBloqueadoAte = Date.now() + 20000; return; } // espera o dono resolver
@@ -442,7 +507,7 @@ async function cuidarDoNavegador(disputas) {
       }
       // Cópia da sala para calibrar a leitura e o botão de lance (até 12 por execução, a cada 2 min;
       // com item aberto para lances, até 60, a cada 45 s — é dela que sai o envio do lance)
-      const emLances = [...s.itens.values()].some((i) => /aberto|imin|aleat|prorrog|desempate/i.test(String(i.situacao || "")));
+      const emLances = [...s.itens.values()].some((i) => ["aberto", "reta_final", "aleatorio", "fechado", "desempate"].includes(faseItem(i)));
       if (s.capturas < (emLances ? 60 : 12) && Date.now() - s.capturaEm > (emLances ? 45000 : 120000)) {
         s.capturaEm = Date.now(); s.capturas++;
         const html = await s.aba.content().catch(() => "");
@@ -451,7 +516,7 @@ async function cuidarDoNavegador(disputas) {
     } catch (e) {
       const tipo = e.tipo || "nav";
       erro(`nav-${d.processo_id}-${tipo}`, `${d.orgao || ""} ${d.numero || ""}: ${e.message.split("\n")[0]}`, { processo_id: d.processo_id });
-      if (tipo === "captcha" || tipo === "login") loginBloqueadoAte = Date.now() + (tipo === "login" ? 15 * 60e3 : 20000);
+      if (tipo === "captcha" || tipo === "login") loginBloqueadoAte = Date.now() + (tipo === "login" ? (d.portal === "licitar" ? 60000 : 15 * 60e3) : 20000);
       else loginBloqueadoAte = Date.now() + 60000;
       return;
     }
@@ -658,6 +723,21 @@ async function testePublico(codigo) {
 // Calibrar: acompanha processos de QUALQUER empresa (dados públicos) e anota cada mudança de
 // situação, de melhor lance e de arrematante, para aprender como o portal mostra a disputa.
 //   node main.js calibrar 522130 522430   (para com Ctrl+C; grava em logs\calibrar-AAAA-MM-DD.txt)
+// Teste do Licitar (09/12/2026): node main.js licitar <link do processo> → abre a sala no navegador do robô (login à mão),
+// lê as páginas de lotes uma vez e mostra o que leu. Só leitura: não preenche nem envia nada.
+async function testeLicitar(link) {
+  if (!licitar.idDoLink(link)) { console.log("Use: node main.js licitar https://app2.licitardigital.com.br/pesquisa/<id>"); return; }
+  const ctx = await navegador();
+  const aba = await licitar.abrirSala(ctx, link, async () => ctx.pages()[0] || ctx.newPage());
+  let r = await licitar.lerSala(aba);
+  log(`Licitar: fornecedor ${r.fornecedor || "?"} · modo ${r.modo || "?"} · ${r.paginas} página(s).`);
+  for (let pg = 1; pg <= Math.min(r.paginas || 1, 15); pg++) {
+    if (pg > 1) { await licitar.irParaPagina(aba, pg); r = await licitar.lerSala(aba); }
+    for (const l of r.linhas) log(`  lote ${l.numero}: “${l.etapa}” ${l.tempo} → fase ${l.fase || "?"} · melhor ${rs(l.melhor)} · nosso ${rs(l.nosso)}${l.aberto ? " · RECEBENDO LANCE" : ""} · cor ${l.corMelhor}`);
+  }
+  log("Fim do teste (nada foi enviado). Feche o navegador para sair.");
+}
+
 async function calibrar(codigos) {
   if (!codigos.length) { console.log("Use: node main.js calibrar <código> [<código>...]"); return; }
   const arq = path.join(AQUI, "logs", `calibrar-${new Date().toISOString().slice(0, 10)}.txt`);
@@ -726,5 +806,6 @@ else if (modo === "ligado" && CHAVES.length > 1 && !process.env.ROBO_EMPRESA) aw
 else if (modo === "ligado") await ligado();
 else if (modo === "login") await testeLogin();
 else if (modo === "teste") await testePublico(Number(process.argv[3]));
+else if (modo === "licitar") await testeLicitar(process.argv[3] || "");
 else if (modo === "calibrar") await calibrar(process.argv.slice(3).map(Number).filter(Boolean));
 else console.log("Modos: (nada) | login | teste <código> | calibrar <código>...");
