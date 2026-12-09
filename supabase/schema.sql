@@ -3274,3 +3274,48 @@ drop policy if exists "ver" on public.fin_impostos;
 create policy "ver" on public.fin_impostos for select to authenticated using ((select public.is_equipe()) and (select public.tem_perm('financeiro')));
 drop policy if exists "alterar" on public.fin_impostos;
 create policy "alterar" on public.fin_impostos for all to authenticated using ((select public.pode_alterar('financeiro'))) with check ((select public.pode_alterar('financeiro')));
+-- Migração fin_dividas (09/12/2026) · Financeiro → 💳 Dívidas: cadastro de empréstimos/parcelamentos e plano de pagamento.
+create table if not exists public.fin_dividas (
+  id uuid primary key default gen_random_uuid(),
+  conta_id uuid not null default public.minha_conta() references public.contas(id) on delete cascade,
+  credor text not null,
+  tipo text not null default 'banco' check (tipo in ('banco','pessoa','imposto','financiamento','fornecedor','outro')),
+  saldo numeric not null default 0,
+  juros_mes numeric not null default 0,
+  parcela numeric,
+  parcelas_restantes integer,
+  so_juros boolean not null default false,
+  dia_vencimento integer check (dia_vencimento between 1 and 31),
+  garantia text,
+  negociavel boolean not null default true,
+  prioridade integer,
+  ativo boolean not null default true,
+  obs text,
+  criado_em timestamptz not null default now(),
+  criado_por text,
+  alterado_em timestamptz,
+  alterado_por text
+);
+create index if not exists fin_dividas_conta on public.fin_dividas(conta_id);
+alter table public.fin_dividas enable row level security;
+drop policy if exists "so a minha conta" on public.fin_dividas;
+create policy "so a minha conta" on public.fin_dividas as restrictive for all to authenticated using (conta_id = (select public.minha_conta())) with check (conta_id = (select public.minha_conta()));
+drop policy if exists "ver" on public.fin_dividas;
+create policy "ver" on public.fin_dividas for select to authenticated using ((select public.is_equipe()) and (select public.tem_perm('financeiro')));
+drop policy if exists "alterar" on public.fin_dividas;
+create policy "alterar" on public.fin_dividas for all to authenticated using ((select public.pode_alterar('financeiro'))) with check ((select public.pode_alterar('financeiro')));
+
+-- Ajustes do plano (quanto dá para pagar por mês, estratégia, ordem manual): um por conta.
+create table if not exists public.fin_dividas_plano (
+  conta_id uuid primary key default public.minha_conta() references public.contas(id) on delete cascade,
+  dados jsonb not null default '{}'::jsonb,
+  alterado_por text,
+  alterado_em timestamptz not null default now()
+);
+alter table public.fin_dividas_plano enable row level security;
+drop policy if exists "so a minha conta" on public.fin_dividas_plano;
+create policy "so a minha conta" on public.fin_dividas_plano as restrictive for all to authenticated using (conta_id = (select public.minha_conta())) with check (conta_id = (select public.minha_conta()));
+drop policy if exists "ver" on public.fin_dividas_plano;
+create policy "ver" on public.fin_dividas_plano for select to authenticated using ((select public.is_equipe()) and (select public.tem_perm('financeiro')));
+drop policy if exists "alterar" on public.fin_dividas_plano;
+create policy "alterar" on public.fin_dividas_plano for all to authenticated using ((select public.pode_alterar('financeiro'))) with check ((select public.pode_alterar('financeiro')));
