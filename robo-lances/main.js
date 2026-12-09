@@ -19,7 +19,7 @@ import { decidir, CONFIG_PADRAO } from "./cerebro.js";
 import * as portal from "./portal.js";
 import { preencherProposta } from "./proposta.js";
 
-export const VERSAO = 13;
+export const VERSAO = 14;
 // v11 (03/12/2026, Arremate Auraxis): cada computador tem a sua chave (baixada no app Arremate pela pessoa logada).
 // A nuvem manda os processos só para o computador "titular" de cada pessoa; os outros ficam na reserva (sem processos)
 // e assumem sozinhos se o titular desligar. O login do portal é o da pessoa dona do robô.
@@ -264,6 +264,12 @@ function decidirItens(d, s) {
         // Sala logada: o ícone de posição no melhor lance diz se estamos na frente (icoPerdendo = concorrente na frente).
         const ls = linhaSala(s, it.numero);
         if (ls && ls.ganhando != null) somosMelhor = ls.ganhando;
+        // Leitura da sala contraditória (posição × "Sua melhor proposta" × melhor lance) = dúvida: não decide por ela.
+        // Visto em Bocaiúva 107/2026 (03/12/2026, item 41): "posição 1º" com nosso R$ 15,00 e melhor lance R$ 14,00.
+        if (ls && ls.nosso != null && ls.melhor != null && ls.ganhando != null) {
+          const contraditoria = ls.ganhando ? ls.nosso > ls.melhor + 0.005 : ls.nosso < ls.melhor - 0.005;
+          if (contraditoria) somosMelhor = null;
+        }
         const estado = {
           numero: it.numero, piso: it.piso, estrategia: it.estrategia, ativo: it.ativo, fase,
           melhor: ls && ls.melhor != null ? ls.melhor : p.melhor, somosMelhor: !!somosMelhor, elegivelFechado: false, lanceFechadoDado: false,
