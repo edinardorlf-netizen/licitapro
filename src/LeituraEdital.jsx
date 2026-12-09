@@ -9,7 +9,7 @@
 // =====================================================================
 import React, { useState, useRef } from "react";
 import { sb, errMsg, fmtDH, chamarRobo } from "./util.js";
-import { acharDocumentos, pontosAtencao, CATEGORIAS_DOC, GRUPOS_PONTOS } from "./documentosEdital.js";
+import { acharDocumentos, pontosAtencao, prioridadeRegional, CATEGORIAS_DOC, GRUPOS_PONTOS } from "./documentosEdital.js";
 
 function Trecho({ texto, item, pagina }) {
   const [ver, setVer] = useState(false);
@@ -38,7 +38,7 @@ export default function LeituraEdital({ p, pode, notify, salvar }) {
   const montar = (r) => {
     const docs = acharDocumentos(r.texto).map((d, i) => ({ ...d, id: i, usar: !d.confirmar || d.vezes > 1 }));
     const { pontos, faltou } = pontosAtencao(r.texto);
-    setLido({ arquivo: r.arquivo, paginas: r.paginas, parcial: r.parcial, docs, pontos, faltou, tamanho: r.texto.length, processo: numeroProcessoDoEdital(r.texto) });
+    setLido({ arquivo: r.arquivo, paginas: r.paginas, parcial: r.parcial, docs, pontos, faltou, regional: prioridadeRegional(r.texto), tamanho: r.texto.length, processo: numeroProcessoDoEdital(r.texto) });
     setParte("atencao");
   };
   const lerDoPortal = async () => {
@@ -65,16 +65,26 @@ export default function LeituraEdital({ p, pode, notify, salvar }) {
     const docs = lido.docs.filter((d) => d.usar).map(({ id, usar, vezes, ...d }) => d);
     await salvar({
       documentos_edital: docs,
-      edital_resumo: { arquivo: lido.arquivo, paginas: lido.paginas, parcial: !!lido.parcial, pontos: lido.pontos, faltou: lido.faltou },
+      edital_resumo: { arquivo: lido.arquivo, paginas: lido.paginas, parcial: !!lido.parcial, pontos: lido.pontos, faltou: lido.faltou, regional: lido.regional || null },
       documentos_lidos_em: new Date().toISOString(),
       ...(!p.numero_processo && lido.processo ? { numero_processo: lido.processo } : {}),
     }, `${!p.numero_processo && lido.processo ? `Nº do processo ${lido.processo} gravado. ` : ""}Leitura do edital gravada: ${lido.pontos.length} pontos de atenção e ${docs.length} documentos (vão para a aba Documentos da planilha)`);
     setLido(null);
   };
+  // Prioridade regional ME/EPP achada no edital → margem do robô (config da disputa; cria como "automático")
+  const usarNoRobo = async (pct) => {
+    const { data: d, error: e1 } = await sb.from("robo_disputas").select("processo_id,config").eq("processo_id", p.id).maybeSingle();
+    if (e1) return notify(errMsg(e1));
+    const config = { ...((d && d.config) || {}), margemRegional: pct };
+    const r = d ? await sb.from("robo_disputas").update({ config, atualizado_em: new Date().toISOString() }).eq("processo_id", p.id)
+      : await sb.from("robo_disputas").insert({ processo_id: p.id, ligado: true, criado_por: "automático", config });
+    if (r.error) return notify(errMsg(r.error));
+    notify(`Prioridade regional de ${pct}% ligada no robô deste processo: ele segura na margem e cobre o vencedor no desempate.`);
+  };
   const mudaDoc = (id, patch) => setLido((l) => ({ ...l, docs: l.docs.map((d) => (d.id === id ? { ...d, ...patch } : d)) }));
 
   // O que mostrar: a leitura nova (em revisão) ou a gravada
-  const gravado = p.edital_resumo || p.documentos_edital ? { pontos: (p.edital_resumo || {}).pontos || [], faltou: (p.edital_resumo || {}).faltou || [], docs: (p.documentos_edital || []).map((d, i) => ({ ...d, id: i, usar: true })), arquivo: (p.edital_resumo || {}).arquivo, paginas: (p.edital_resumo || {}).paginas } : null;
+  const gravado = p.edital_resumo || p.documentos_edital ? { pontos: (p.edital_resumo || {}).pontos || [], faltou: (p.edital_resumo || {}).faltou || [], docs: (p.documentos_edital || []).map((d, i) => ({ ...d, id: i, usar: true })), arquivo: (p.edital_resumo || {}).arquivo, paginas: (p.edital_resumo || {}).paginas, regional: (p.edital_resumo || {}).regional || null } : null;
   const v = lido || gravado;
   const revisando = !!lido;
   const docsProposta = v ? v.docs.filter((d) => d.categoria === "PROPOSTA") : [];
@@ -133,6 +143,13 @@ export default function LeituraEdital({ p, pode, notify, salvar }) {
       {!v ? <div className="empty">Edital ainda não lido.</div> : <>
         {revisando && <div className="banner info">Leitura de <b>{v.arquivo}</b>{v.paginas ? ` (${v.paginas} páginas)` : ""}{lido.parcial ? " · ⚠ o arquivo é grande e foi lido só em parte" : ""}. Confira e clique em <b>Gravar</b>.</div>}
         {lido && lido.tamanho < 5000 && <div className="alerta-lance ruim">Pouco texto lido: o PDF pode ser escaneado (imagem). Confira o edital à mão.</div>}
+        {v.regional && <div className="banner info" style={{ display: "block" }}>
+          🎯 <b>Prioridade regional ME/EPP no edital</b>{v.regional.pct ? <>: até <b>{v.regional.pct}%</b> acima do melhor preço</> : <> (percentual não achado perto: <b>confirmar</b>)</>}{v.regional.item ? ` · item ${v.regional.item}` : ""}{v.regional.pagina ? ` · pág. ${v.regional.pagina}` : ""}.
+          {v.regional.regiao && <div className="hint">Região: “{v.regional.regiao}”</div>}
+          <div className="hint">Confira se a nossa sede está dentro da região do edital. Quem fica dentro da margem é chamado no fim para cobrir o vencedor com preço menor que o dele.</div>
+          <Trecho texto={v.regional.trecho} item={v.regional.item} pagina={v.regional.pagina} />
+          {pode && v.regional.pct && <button type="button" className="btn sm" style={{ marginTop: 6 }} onClick={() => usarNoRobo(v.regional.pct)}>Confirmar: usar {v.regional.pct}% no robô</button>}
+        </div>}
         <div className="seg" role="tablist" style={{ alignSelf: "flex-start" }}>
           <button role="tab" aria-selected={parte === "atencao"} className={parte === "atencao" ? "on" : ""} onClick={() => setParte("atencao")}>⚠ Pontos de atenção ({v.pontos.length})</button>
           <button role="tab" aria-selected={parte === "proposta"} className={parte === "proposta" ? "on" : ""} onClick={() => setParte("proposta")}>📝 Proposta ({pontosProposta.length + docsProposta.length})</button>

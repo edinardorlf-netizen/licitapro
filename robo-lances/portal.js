@@ -107,6 +107,8 @@ export function faseDe(situacao) {
   if (!s.trim()) return null;
   if (/ imin| prorrog/.test(s)) return "reta_final";
   if (/ aleatori/.test(s)) return "aleatorio";
+  // Visto em Bocaiúva 107/2026 (03/12/2026): "Em Processo de Desempate" = desempate ME/EPP no fim do item.
+  if (/ desempat/.test(s)) return "desempate";
   if (/ fechad/.test(s) && / lance/.test(s)) return "fechado";
   // Visto em 13/11/2026: "Fechado" sozinho = processo suspenso/fechado pelo pregoeiro (sem lances).
   if (s === " fechado ") return "aguardando";
@@ -271,7 +273,7 @@ async function modalAberto(page) {
  * conferido (valor exato), captcha ou aviso "muito abaixo/acima" = cancela e não envia.
  * Devolve { enviado, motivo, resposta }.
  */
-export async function darLance(page, numero, valor, { piso, difMinima = 0.01 } = {}) {
+export async function darLance(page, numero, valor, { piso, difMinima = 0.01, intermediario = false } = {}) {
   const v = Math.round(Number(valor) * 100) / 100;
   if (!(v > 0) || !(Number(piso) > 0) || v < Number(piso) - 1e-9) return { enviado: false, motivo: `Trava: ${reais(v)} abaixo do valor mínimo (${reais(piso)}). Não enviado.` };
   if (await modalAberto(page)) return { enviado: false, motivo: "Há uma janela do portal aberta na sala; o robô não envia com ela aberta." };
@@ -283,7 +285,14 @@ export async function darLance(page, numero, valor, { piso, difMinima = 0.01 } =
   const melhorSala = pi !== "" && Number.isFinite(Number(pi)) ? Number(pi) : numeroBR(await tr.locator("td[id^='lstLances'] span").first().innerText().catch(() => ""));
   const interSala = numeroBR(await tr.locator("span.minBidValue").first().innerText().catch(() => ""));
   if (interSala != null && interSala > difMinima) difMinima = interSala; // o intervalo mostrado na sala manda
-  if (melhorSala != null && v > melhorSala - difMinima + 1e-9) return { enviado: false, motivo: `Trava: ${reais(v)} não cobre o melhor lance da sala (${reais(melhorSala)}) com a diferença mínima (${reais(difMinima)}). Não enviado.` };
+  if (intermediario) {
+    // Lance intermediário (segurar na margem de preferência ME/EPP): acima do melhor e abaixo do nosso.
+    const tit = (await tr.locator("td[id^='lstLances'] a.stateIMGLink").first().getAttribute("title").catch(() => "")) || "";
+    const nossoSala = numeroBR((tit.match(/melhor proposta:\s*R?\$?\s*([\d.,]+)/i) || [])[1]);
+    if (nossoSala == null) return { enviado: false, motivo: "Trava: não li o nosso lance na sala; lance intermediário não enviado." };
+    if (v > nossoSala - difMinima + 1e-9) return { enviado: false, motivo: `Trava: ${reais(v)} não fica abaixo do nosso lance (${reais(nossoSala)}) com a diferença mínima. Não enviado.` };
+    if (melhorSala != null && v < melhorSala - 1e-9) return { enviado: false, motivo: `Trava: lance intermediário de ${reais(v)} ficaria abaixo do melhor (${reais(melhorSala)}): diferente do esperado. Não enviado.`, duvida: true };
+  } else if (melhorSala != null && v > melhorSala - difMinima + 1e-9) return { enviado: false, motivo: `Trava: ${reais(v)} não cobre o melhor lance da sala (${reais(melhorSala)}) com a diferença mínima (${reais(difMinima)}). Não enviado.` };
   const campo = form.locator("input[name=ttPRECO_UNITARIO]").first();
   // Casas decimais do campo: classe preco0…preco4 (máscara do portal, jquery.mascaraPreco.js). Taxa/percentual: não.
   const classe = (await campo.getAttribute("class").catch(() => "")) || "";

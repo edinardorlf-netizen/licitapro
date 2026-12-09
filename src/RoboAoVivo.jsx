@@ -11,7 +11,8 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { sb, brl, parseNum, fmtIn } from "./util.js";
 import { todas } from "./dados.js";
-import { ESTRATEGIAS, CONFIG_PADRAO } from "./robo.js";
+import { ESTRATEGIAS, CONFIG_PADRAO, margemDoItem, tetoMargem } from "./robo.js";
+import MargemPreferencia from "./MargemPreferencia.jsx";
 import { useComputadores, ligadoAgora, nomePessoa } from "./Arremate.jsx";
 
 const hora = (iso) => (iso ? new Date(iso).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "");
@@ -68,7 +69,7 @@ export default function RoboAoVivo({ ctx, foco = null }) {
     if (!ids.length) { setRItens([]); setItens([]); }
     else {
       try {
-        const CAMPOS = "id,processo_id,numero,descricao,quantidade,unidade,valor_ref,valor_minimo,piso_sugerido,melhor_lance,participar,preco_unit";
+        const CAMPOS = "id,processo_id,numero,descricao,quantidade,unidade,valor_ref,valor_minimo,piso_sugerido,melhor_lance,participar,preco_unit,participacao";
         const [ri, disputar] = await Promise.all([
           todas(() => sb.from("robo_itens").select("*").in("processo_id", ids).order("processo_id").order("numero")),
           todas(() => sb.from("itens").select(CAMPOS).in("processo_id", ids).eq("participar", true).order("processo_id").order("numero")),
@@ -247,6 +248,10 @@ Para confirmar, digite LANCE REAL:`);
   const numero = (conf, setConf, k, min) => (editaRegras
     ? <input key={`${k}-${conf[k]}`} className="input num" type="number" min={min} defaultValue={conf[k]} onBlur={(e) => setConf(k, Number(e.target.value) || min)} />
     : <b>{conf[k]}</b>);
+  // Margem de preferência ME/EPP (%): 0 = não usa.
+  const pct = (conf, setConf, k) => (editaRegras
+    ? <input key={`${k}-${conf[k]}`} className="input num" type="number" min={0} max={10} step={0.5} defaultValue={conf[k] || 0} onBlur={(e) => setConf(k, Math.min(Math.max(Number(String(e.target.value).replace(",", ".")) || 0, 0), 10))} />
+    : <b>{conf[k] ? `${conf[k]}%` : "não usa"}</b>);
 
   return (
     <div className="stack">
@@ -255,6 +260,7 @@ Para confirmar, digite LANCE REAL:`);
       </div>
 
       <div className="banner info"><span>O robô decide sozinho a cada instante: <b>dar lance</b>, <b>esperar</b> ou <b>parar</b>, sempre com o motivo. Ele nunca passa do valor mínimo do item, respeita a diferença mínima entre lances e os intervalos, e para na hora pelo botão vermelho.</span></div>
+      <MargemPreferencia />
 
       <div className="grid2">
         <div className="card form">
@@ -331,8 +337,11 @@ Para confirmar, digite LANCE REAL:`);
                         <option value="decremento">Melhor lance menos o desconto</option><option value="piso">Direto no valor mínimo</option>
                       </select> : <b>{conf.lanceFechado === "piso" ? "Direto no valor mínimo" : "Melhor lance menos o desconto"}</b>}</div>}
                     <div className="field"><label>“Reta final” para a estratégia guardar (s)</label>{numero(conf, setConf, "retaFinal", 0)}</div>
+                    <div className="field"><label>Prioridade regional ME/EPP (%) — só se o edital prever</label>{pct(conf, setConf, "margemRegional")}</div>
+                    <div className="field"><label>Empate ME/EPP (%) — pregão 5; não vale em item exclusivo</label>{pct(conf, setConf, "empateMe")}</div>
                   </div>
                   <p className="hint" style={{ margin: 0 }}>O intervalo mínimo mostrado na sala do portal manda, se for maior que o daqui.</p>
+                  {(conf.margemRegional > 0 || conf.empateMe > 0) && <p className="hint" style={{ margin: 0 }}>🎯 <b>Segurando na margem:</b> o robô não briga pelo 1º lugar; só lança para ficar até {Math.max(conf.margemRegional || 0, conf.empateMe || 0)}% acima do melhor lance e, quando o portal chamar para o desempate, cobre o vencedor uma vez (nunca abaixo do mínimo). Se quem está na frente também tiver o benefício, não há desempate.</p>}
                 </div>
                 <div className="card form">
                   <div className="card-h" style={{ marginBottom: 0 }}><h2>Disputa</h2></div>
@@ -376,6 +385,9 @@ Para confirmar, digite LANCE REAL:`);
                         const a = dec ? ACAO[dec.acao] || { t: dec.acao, c: "#475569" } : null;
                         const dd = ultimaLeitura(d.processo_id, r.numero)?.dados || {};
                         const nos = dd.ganhando === true || dd.posicao === 1;
+                        const mg = margemDoItem({ exclusivoMe: /exclusiv/i.test(String(it.participacao || "")) }, conf);
+                        const melhorAgora = dd.melhor != null ? Number(dd.melhor) : it.melhor_lance != null ? Number(it.melhor_lance) : null;
+                        const teto = mg > 0 && melhorAgora != null ? tetoMargem(melhorAgora, mg) : null;
                         return (
                           <tr key={r.numero} style={r.parado ? { background: "#FEF2F2" } : nos ? { background: "#DCFCE7" } : undefined}>
                             <td>{r.numero}</td>
@@ -401,7 +413,8 @@ Para confirmar, digite LANCE REAL:`);
                             <td>{dd.situacao || <span className="hint">—</span>}</td>
                             <td className="n">{dd.fecha || "—"}</td>
                             <td className="n"><b>{dd.melhor != null ? brl(dd.melhor) : it.melhor_lance != null ? brl(it.melhor_lance) : "—"}</b></td>
-                            <td>{nos ? <span className="tag ok">Nós</span> : dd.posicao ? `Concorrente (nós ${dd.posicao}º)` : dd.ganhando === false ? "Concorrente" : <span className="hint">—</span>}{dd.nosso != null && !nos && <div className="hint">nosso {brl(dd.nosso)}</div>}</td>
+                            <td>{nos ? <span className="tag ok">Nós</span> : dd.posicao ? `Concorrente (nós ${dd.posicao}º)` : dd.ganhando === false ? "Concorrente" : <span className="hint">—</span>}{dd.nosso != null && !nos && <div className="hint">nosso {brl(dd.nosso)}</div>}
+                              {teto != null && !nos && <div className="hint" style={{ color: dd.nosso != null ? (Number(dd.nosso) <= teto + 1e-9 ? "#15803D" : "#B91C1C") : undefined }}>margem {mg}%: até {brl(teto)}{dd.nosso != null ? (Number(dd.nosso) <= teto + 1e-9 ? " ✓ dentro" : " ✗ fora") : ""}</div>}</td>
                             <td className="n">{r.lances_dados || 0}</td>
                             <td style={{ minWidth: 220, fontSize: 12 }}>{a ? <><b style={{ color: a.c }}>{a.t}{dec.valor != null ? ` ${brl(dec.valor)}` : ""}</b> · {hora(dec.criado_em)}<div>{dec.motivo}</div></> : <span className="hint">sem leitura ainda</span>}</td>
                           </tr>
@@ -485,14 +498,22 @@ function Preparar({ p, ctx, pode }) {
     if (error) return ctx.notify(error.message);
     setIts((l) => l.map((x) => (x.id === it.id ? { ...x, valor_minimo: novo } : x)));
   };
-  // Intervalo mínimo entre lances (edital) → config da disputa; cria a disputa como "automático" para entrar sozinha no dia
-  const salvarIntervalo = async (texto) => {
-    const v = parseNum(texto); if (!(v > 0)) return ctx.notify("Informe o intervalo em reais, ex.: 0,10.");
-    const config = { ...((disp && disp.config) || {}), difMinima: { tipo: "valor", valor: v }, decremento: { tipo: "valor", valor: v } };
+  // Regras do edital → config da disputa; cria a disputa como "automático" para entrar sozinha no dia
+  const salvarConfig = async (mudou, aviso) => {
+    const config = { ...((disp && disp.config) || {}), ...mudou };
     const r = disp ? await sb.from("robo_disputas").update({ config, atualizado_em: new Date().toISOString() }).eq("processo_id", p.id)
       : await sb.from("robo_disputas").insert({ processo_id: p.id, ligado: true, criado_por: "automático", config });
     if (r.error) return ctx.notify(r.error.message);
-    ctx.notify("Intervalo de lances guardado."); carregar();
+    ctx.notify(aviso); carregar();
+  };
+  const salvarIntervalo = (texto) => {
+    const v = parseNum(texto); if (!(v > 0)) return ctx.notify("Informe o intervalo em reais, ex.: 0,10.");
+    return salvarConfig({ difMinima: { tipo: "valor", valor: v }, decremento: { tipo: "valor", valor: v } }, "Intervalo de lances guardado.");
+  };
+  const salvarPct = (k, texto, nome) => {
+    const v = Math.min(Math.max(parseNum(texto) || 0, 0), 10);
+    if (v === (Number(disp?.config?.[k]) || 0)) return;
+    return salvarConfig({ [k]: v }, v ? `${nome}: ${v}%. O robô segura na margem.` : `${nome} desligada.`);
   };
   if (!its) return <div className="hint">Carregando…</div>;
   const interv = disp?.config?.difMinima?.valor;
@@ -504,6 +525,12 @@ function Preparar({ p, ctx, pode }) {
         {pode ? <input key={String(interv)} className="input num mini" style={{ width: 90 }} defaultValue={interv != null ? fmtIn(interv) : ""} placeholder="0,01" onBlur={(e) => e.target.value && salvarIntervalo(e.target.value)} aria-label="Intervalo mínimo de lances" />
           : <b>{interv != null ? brl(interv) : "padrão R$ 0,01"}</b>}
         {interv == null && <span className="tag warn">confira no edital</span>}
+        <span className="hint">Prioridade regional ME/EPP (%):</span>
+        {pode ? <input key={`r-${disp?.config?.margemRegional}`} className="input num mini" style={{ width: 60 }} defaultValue={disp?.config?.margemRegional ? fmtIn(disp.config.margemRegional) : ""} placeholder="não" onBlur={(e) => salvarPct("margemRegional", e.target.value, "Prioridade regional")} aria-label="Prioridade regional ME/EPP em %" />
+          : <b>{disp?.config?.margemRegional ? `${disp.config.margemRegional}%` : "não"}</b>}
+        <span className="hint">Empate ME/EPP (%):</span>
+        {pode ? <input key={`e-${disp?.config?.empateMe}`} className="input num mini" style={{ width: 60 }} defaultValue={disp?.config?.empateMe ? fmtIn(disp.config.empateMe) : ""} placeholder="não" onBlur={(e) => salvarPct("empateMe", e.target.value, "Empate ME/EPP")} aria-label="Empate ME/EPP em %" />
+          : <b>{disp?.config?.empateMe ? `${disp.config.empateMe}%` : "não"}</b>}
         {disp && disp.ligado === false && <span className="tag warn">processo tirado do robô: não entra sozinho</span>}
         <span className="hint">{its.length} item(ns) “Vamos disputar”{sem ? ` · ${sem} sem valor mínimo` : " · todos com valor mínimo"}</span>
       </div>

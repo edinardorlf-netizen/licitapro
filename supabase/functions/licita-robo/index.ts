@@ -116,7 +116,7 @@ async function pulso(C: string, body: any, E: any) {
   if (ids.length) {
     const { data: procs } = await db.from("processos").select("id,pcp_codigo,pcp_path,portal,orgao,numero,data_sessao,empresa_id,situacao_portal,etapa").eq("conta_id", C).in("id", ids);
     // Só os itens que vão ser disputados (03/12/2026, pedido do dono): "Vamos disputar" + os postos no robô à mão.
-    const CAMPOS = "processo_id,numero,descricao,quantidade,unidade,valor_ref,valor_minimo,participar";
+    const CAMPOS = "processo_id,numero,descricao,quantidade,unidade,valor_ref,valor_minimo,participar,participacao";
     let { data: rItens } = await db.from("robo_itens").select("processo_id,numero,ativo,parado,estrategia,lances_dados,lance_liberado").in("processo_id", ids).limit(5000);
     const { data: disputar } = await db.from("itens").select(CAMPOS).in("processo_id", ids).eq("participar", true).limit(5000);
     const itens: any[] = [...(disputar || [])];
@@ -152,7 +152,7 @@ async function pulso(C: string, body: any, E: any) {
         empresa: { nome: e?.nome || cfgG?.empresa_nome || "", apelidos: e?.apelidos || "", cnpj: e?.cnpj || "" },
         itens: (rItens || []).filter((r: any) => r.processo_id === p.id).map((r: any) => {
           const i: any = porItem.get(`${p.id}:${r.numero}`) || {};
-          return { numero: r.numero, descricao: i.descricao || "", quantidade: i.quantidade, unidade: i.unidade, valor_ref: i.valor_ref, piso: i.valor_minimo != null ? Number(i.valor_minimo) : null, ativo: r.ativo, parado: r.parado, estrategia: r.estrategia, lances_dados: r.lances_dados, lance_liberado: d.modo === "lance" && !!r.lance_liberado };
+          return { numero: r.numero, descricao: i.descricao || "", quantidade: i.quantidade, unidade: i.unidade, valor_ref: i.valor_ref, piso: i.valor_minimo != null ? Number(i.valor_minimo) : null, ativo: r.ativo, parado: r.parado, estrategia: r.estrategia, lances_dados: r.lances_dados, lance_liberado: d.modo === "lance" && !!r.lance_liberado, exclusivo_me: /exclusiv/i.test(String(i.participacao || "")) };
         }).sort((a: any, b: any) => a.numero - b.numero),
       });
     }
