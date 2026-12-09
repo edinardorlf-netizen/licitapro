@@ -11,7 +11,7 @@ import { sb, chamarRobo } from "./util.js";
 
 const URL_ROBO = "https://ginvqrnyvtpmorgvtcun.supabase.co/functions/v1/licita-robo";
 // Arquivos do programa (pasta robo-lances do site). main.js e portal.js se atualizam sozinhos depois pela nuvem.
-const ARQUIVOS = ["main.js", "portal.js", "cerebro.js", "proposta.js", "juntar-config.js", "package.json", "package-lock.json",
+const ARQUIVOS = ["main.js", "portal.js", "licitar.js", "cerebro.js", "proposta.js", "juntar-config.js", "package.json", "package-lock.json",
   "INSTALAR.bat", "INICIAR.bat", "LIGAR.bat", "PARAR.bat", "TESTE-LOGIN.bat", "VER-LOG.bat", "REMOVER-INICIO-AUTOMATICO.bat", "ROBO-OCULTO.vbs", "LEIA-ME.txt"];
 const ONLINE_MS = 30000;
 

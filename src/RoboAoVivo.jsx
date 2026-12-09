@@ -226,14 +226,16 @@ Para confirmar, digite LANCE REAL:`);
   const lista = foco ? disputas.filter((d) => d.processo_id === foco) : disputas.filter((d) => d.ligado && aindaNao(procs.find((x) => x.id === d.processo_id)) && (d.criado_por !== "automático" || (doDia(procs.find((x) => x.id === d.processo_id)) && cotados(d.processo_id) > 0)))
     .sort((a, b) => String(sessao(a.processo_id)).localeCompare(String(sessao(b.processo_id))));
   const perto = (pid) => { const t = Date.parse(sessao(pid)); return Number.isFinite(t) && t - Date.now() < 36 * 3600e3 && Date.now() - t < 3 * 24 * 3600e3; };
-  const candidatos = procs.filter((p) => p.portal === "pcp" && !ligados.has(p.id) && aindaNao(p))
+  // Licitar Digital (09/12/2026, decisão do dono): entra também, só observando (lance real só no PCP).
+  const portalRobo = (p) => p.portal === "pcp" || p.portal === "licitar";
+  const candidatos = procs.filter((p) => portalRobo(p) && !ligados.has(p.id) && aindaNao(p))
     .sort((a, b) => String(a.data_sessao || "9").localeCompare(String(b.data_sessao || "9")));
   const ultimaDecisao = (pid, n) => eventos.find((e) => e.processo_id === pid && e.numero === n && (e.tipo === "decisao" || e.tipo === "lance"));
   // Última leitura da sala do item (fase, melhor lance, posição): vem das decisões, não do evento de lance enviado
   const ultimaLeitura = (pid, n) => eventos.find((e) => e.processo_id === pid && e.numero === n && e.tipo === "decisao" && e.dados && e.dados.situacao !== undefined);
   // Próximas sessões (7 dias) do Portal: o que vai entrar no robô no dia e o que ainda falta
   const naLista = new Set(lista.map((d) => d.processo_id));
-  const proximas = procs.filter((p) => p.portal === "pcp" && !naLista.has(p.id) && ["analise", "participar", "proposta", "suspenso"].includes(p.etapa)
+  const proximas = procs.filter((p) => portalRobo(p) && !naLista.has(p.id) && ["analise", "participar", "proposta", "suspenso"].includes(p.etapa)
     && p.data_sessao && Date.parse(p.data_sessao) > Date.now() - 3600e3 && Date.parse(p.data_sessao) < Date.now() + 10 * 24 * 3600e3)
     .sort((a, b) => String(a.data_sessao).localeCompare(String(b.data_sessao)));
 
@@ -307,13 +309,14 @@ Para confirmar, digite LANCE REAL:`);
         const ped = pedidos.find((x) => x.processo_id === d.processo_id);
         const setConf = (k, v) => mudarDisputa(d.processo_id, { config: { ...(d.config || {}), [k]: v } });
         const aberto = abertos[d.processo_id] ?? perto(d.processo_id);
-        const lr = d.modo === "lance";
+        const licitar = p?.portal === "licitar";
+        const lr = d.modo === "lance" && !licitar;
         return (
           <React.Fragment key={d.processo_id}>
             <div className="card" style={{ cursor: "pointer" }} onClick={() => setAbertos({ ...abertos, [d.processo_id]: !aberto })}>
               <div className="card-h" style={{ marginBottom: 0, flexWrap: "wrap", gap: 8 }}>
                 <h2 style={{ margin: 0 }}>{aberto ? "▾" : "▸"} {nomeProc(d.processo_id)}</h2>
-                <small>{donoDe(d) ? <>▶ <b>{nomePessoa(ctx.equipe, donoDe(d))}</b></> : <>⏸ <b>disputa não iniciada</b> (só acompanha)</>}{!donoDe(d) ? "" : titularDe(donoDe(d)) ? ` (${titularDe(donoDe(d)).nome})` : " (computador desligado)"} · Sessão {dataHora(p?.data_sessao)} · {its.length} item(ns) no robô{semPiso ? ` · ${semPiso} sem valor mínimo` : ""}{d.criado_por === "automático" ? " · entrou sozinho" : ""} · modo: {lr ? <b style={{ color: "#DC2626" }}>🔴 LANCE REAL ({its.filter((r) => r.lance_liberado).length} item(ns) liberado(s))</b> : "só observar"}</small>
+                <small>{donoDe(d) ? <>▶ <b>{nomePessoa(ctx.equipe, donoDe(d))}</b></> : <>⏸ <b>disputa não iniciada</b> (só acompanha)</>}{!donoDe(d) ? "" : titularDe(donoDe(d)) ? ` (${titularDe(donoDe(d)).nome})` : " (computador desligado)"} · Sessão {dataHora(p?.data_sessao)} · {its.length} item(ns) no robô{semPiso ? ` · ${semPiso} sem valor mínimo` : ""}{d.criado_por === "automático" ? " · entrou sozinho" : ""} · modo: {licitar ? <b>Licitar · só observar (login à mão na janela do robô)</b> : lr ? <b style={{ color: "#DC2626" }}>🔴 LANCE REAL ({its.filter((r) => r.lance_liberado).length} item(ns) liberado(s))</b> : "só observar"}</small>
               </div>
             </div>
             {aberto && <>
@@ -348,12 +351,12 @@ Para confirmar, digite LANCE REAL:`);
                   <div className="hint">Sessão <b>{dataHora(p?.data_sessao)}</b> · {lr ? <b style={{ color: "#DC2626" }}>lance real</b> : "só observar"}</div>
                   <div className="row-inline" style={{ flexWrap: "wrap" }}>
                     <button className={`btn ${d.parado ? "" : "danger"}`} onClick={() => mudarDisputa(d.processo_id, { parado: !d.parado })}>{d.parado ? "▶ Retomar processo" : "🛑 Parar processo"}</button>
-                    {podeLance(d) && !ctx.celular && (lr
+                    {podeLance(d) && !licitar && !ctx.celular && (lr
                       ? <button className="btn" onClick={() => lanceReal(d, false)}>⚪ Desligar lance real</button>
                       : <button className="btn danger" onClick={() => lanceReal(d, true)}>🔴 Ligar lance real</button>)}
                   </div>
                   {pode && !ctx.celular && <div className="row-inline" style={{ flexWrap: "wrap" }}>
-                    {temLance && !ctx.celular && !lr && (!d.pessoa || d.pessoa === quem) && <button className="btn danger" onClick={() => iniciarValendo(d)}>🔴 Iniciar disputa</button>}
+                    {temLance && !licitar && !ctx.celular && !lr && (!d.pessoa || d.pessoa === quem) && <button className="btn danger" onClick={() => iniciarValendo(d)}>🔴 Iniciar disputa</button>}
                     {(!d.pessoa || d.pessoa === quem) && <button className="btn" onClick={() => iniciarDisputa(d)}>{d.pessoa === quem && d.iniciada_em ? "↻ Iniciar de novo" : lr ? "▶ Iniciar a disputa" : "▶ Iniciar só observando"}</button>}
                     {d.pessoa && <span className="hint">▶ Disputa com <b>{nomePessoa(ctx.equipe, d.pessoa)}</b>{titularDe(d.pessoa) ? <> · robô de <b>{titularDe(d.pessoa).nome}</b>{titularDe(d.pessoa).no_portal ? " · 🔐 na sala" : ""}</> : <> · <b style={{ color: "#B45309" }}>robô desligado</b></>}</span>}
                     {d.pessoa && (d.pessoa === quem || ctx.admin) && <button className="btn danger" onClick={() => pararDisputa(d)}>⏹ Parar a disputa</button>}
