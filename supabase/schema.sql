@@ -1329,6 +1329,7 @@ returns void language sql security definer set search_path = public as $$
 $$;
 
 -- Conta nova: configuração e categorias do radar (todas desmarcadas), copiadas da primeira conta
+-- + segmentos e cidades padrão da Prospecção (prospeccao_padrao, definida mais abaixo; plpgsql resolve na hora da chamada)
 create or replace function public.criar_conta_dados(p_conta uuid)
 returns void language plpgsql security definer set search_path = public as $$
 declare modelo uuid := (select id from contas where id <> p_conta order by criado_em limit 1);
@@ -1337,6 +1338,7 @@ begin
   insert into radar_categorias (conta_id, id, grupo, nome, ordem, termos, ativa)
   select p_conta, id, grupo, nome, ordem, termos, false from radar_categorias where conta_id = modelo
   on conflict do nothing;
+  perform prospeccao_padrao(p_conta);  -- migração criar_conta_prospeccao_padrao (09/12/2026): segmentos e cidades da Prospecção
 end $$;
 
 create or replace function public.uid_por_email(p_email text)
