@@ -24,7 +24,7 @@ import PropostaGrade from "./PropostaGrade.jsx";
 import PropostaWord from "./PropostaWord.jsx";
 import Catalogo, { MarkupMinimo } from "./Catalogo.jsx";
 import Reequilibrio from "./Reequilibrio.jsx";
-import ContratosLancados from "./ContratosLancados.jsx";
+import ContratosLancados, { ordenarAnos } from "./ContratosLancados.jsx";
 import Demandas from "./Demandas.jsx";
 import LeituraEdital from "./LeituraEdital.jsx";
 import CustoEstoque from "./CustoEstoque.jsx";
@@ -1393,6 +1393,8 @@ function Contratos({ ctx }) {
         total: c.itens.reduce((a, i) => a + (Number(i.quantidade) || 0) * (Number(i.valor_unitario) || 0), 0),
         ata: un("ata_numero"), contrato: un("contrato_numero"),
         vigFim: datas.length ? datas[datas.length - 1] : null,
+        // ano do contrato: início da vigência; sem ela, o da sessão
+        ano: String(c.itens.map((i) => i.vigencia_inicio).filter(Boolean).sort()[0] || c.p.data_sessao || "").slice(0, 4) || "Sem ano",
       };
     });
   }, [gan]);
@@ -1401,15 +1403,19 @@ function Contratos({ ctx }) {
   // Situação de cada contrato: vencimento (pela maior vigência dos itens) e o que falta lançar
   const diasPara = (fim) => (fim ? Math.ceil((new Date(fim + "T23:59:59").getTime() - Date.now()) / 864e5) : null);
   const SITS = [
-    { id: "todos", nome: "Todos", teste: () => true },
+    { id: "todos", nome: "Em vigor", teste: (c) => { const d = diasPara(c.vigFim); return d == null || d >= 0; } },
     { id: "vencendo", nome: "⏰ Vencem em até 60 dias", teste: (c) => { const d = diasPara(c.vigFim); return d != null && d >= 0 && d <= 60; } },
-    { id: "vencidos", nome: "Vencidos", teste: (c) => { const d = diasPara(c.vigFim); return d != null && d < 0; } },
+    { id: "vencidos", nome: "⌛ Contratos vencidos", teste: (c) => { const d = diasPara(c.vigFim); return d != null && d < 0; } },
     { id: "semata", nome: "📝 Sem ata/contrato", teste: (c) => !c.ata.length && !c.contrato.length },
     { id: "semvig", nome: "📝 Sem vigência", teste: (c) => !c.vigFim },
   ];
   const [sit, setSit] = useState(() => { try { const v = sessionStorage.getItem("lp-contratos-sit"); sessionStorage.removeItem("lp-contratos-sit"); return v || "todos"; } catch (e) { return "todos"; } });
   const sitAtual = SITS.find((s) => s.id === sit) || SITS[0];
-  const lista = daEmpresa.filter((c) => sitAtual.teste(c) && (!q || `${c.p.orgao} ${c.p.municipio} ${c.p.numero} ${c.p.objeto} ${c.ata.join(" ")} ${c.contrato.join(" ")}`.toLowerCase().includes(q.toLowerCase())))
+  const [ano, setAno] = useState("todos");
+  const daSit = daEmpresa.filter(sitAtual.teste);
+  const anos = ordenarAnos(daSit.map((c) => c.ano));
+  const anoSel = anos.includes(ano) ? ano : "todos";
+  const lista = daSit.filter((c) => (anoSel === "todos" || c.ano === anoSel) && (!q || `${c.p.orgao} ${c.p.municipio} ${c.p.numero} ${c.p.objeto} ${c.ata.join(" ")} ${c.contrato.join(" ")}`.toLowerCase().includes(q.toLowerCase())))
     .sort((a, b) => sit === "vencendo" || sit === "vencidos" ? (a.vigFim < b.vigFim ? (sit === "vencendo" ? -1 : 1) : (sit === "vencendo" ? 1 : -1)) : ((b.p.data_sessao || "") < (a.p.data_sessao || "") ? -1 : 1));
   const totalGeral = daEmpresa.reduce((a, c) => a + c.total, 0);
   const itensGeral = daEmpresa.reduce((a, c) => a + c.itens.length, 0);
@@ -1440,15 +1446,16 @@ function Contratos({ ctx }) {
 
   return (
     <div className="stack">
-      <div className="top"><div><h1>Contratos</h1><p>{visao === "lancados" ? "Contratos, atas, empenhos e aditivos lançados pela equipe" : "Itens vencidos, organizados por processo como se fossem o contrato gerado"}</p></div></div>
+      <div className="top"><div><h1>Contratos</h1><p>{visao === "lancados" ? "Contratos, atas, empenhos e aditivos lançados pela equipe" : visao === "vencidos" ? "Contratos e atas com a vigência encerrada, separados por ano" : "Itens que ganhamos, organizados por processo como se fossem o contrato gerado"}</p></div></div>
       <div className="seg" role="tablist" style={{ alignSelf: "flex-start" }}>
-        <button role="tab" aria-selected={visao === "itens"} className={visao === "itens" ? "on" : ""} onClick={() => escolherVisao("itens")}>🏆 Itens vencidos por processo</button>
+        <button role="tab" aria-selected={visao === "itens"} className={visao === "itens" ? "on" : ""} onClick={() => escolherVisao("itens")}>🏆 Itens ganhos por processo</button>
         <button role="tab" aria-selected={visao === "lancados"} className={visao === "lancados" ? "on" : ""} onClick={() => escolherVisao("lancados")}>📄 Contratos, atas e aditivos</button>
+        <button role="tab" aria-selected={visao === "vencidos"} className={visao === "vencidos" ? "on" : ""} onClick={() => escolherVisao("vencidos")}>⌛ Contratos vencidos</button>
       </div>
-      {visao === "lancados" ? <ContratosLancados ctx={ctx} /> : <>
+      {visao === "lancados" || visao === "vencidos" ? <ContratosLancados key={visao} ctx={ctx} vencidos={visao === "vencidos"} /> : <>
       <div className="grid3">
-        <div className="card kpi"><small>Contratos</small><b className="num">{daEmpresa.length}</b><small>Processos com itens vencidos</small></div>
-        <div className="card kpi"><small>Itens vencidos</small><b className="num">{itensGeral}</b><small>Em todos os contratos</small></div>
+        <div className="card kpi"><small>Contratos</small><b className="num">{daEmpresa.length}</b><small>Processos com itens ganhos</small></div>
+        <div className="card kpi"><small>Itens ganhos</small><b className="num">{itensGeral}</b><small>Em todos os contratos</small></div>
         <div className="card kpi"><small>Valor total</small><b className="num">{brl(totalGeral)}</b><small>Quantidade × valor unitário</small></div>
       </div>
       <div className="seg cats" role="tablist">
@@ -1467,11 +1474,19 @@ function Contratos({ ctx }) {
           ))}
         </div>
       )}
+      {anos.length > 0 && (
+        <div className="chips" role="group" aria-label="Ano">
+          {["todos", ...anos].map((a) => <button key={a} className={`chip${anoSel === a ? " on" : ""}`} aria-pressed={anoSel === a} onClick={() => setAno(a)}>{a === "todos" ? "Todos os anos" : a} <span className="cnt">{a === "todos" ? daSit.length : daSit.filter((c) => c.ano === a).length}</span></button>)}
+        </div>
+      )}
       {gan === null ? <div className="card empty">Carregando…</div> : !lista.length ? (
         <div className="card empty"><b>Nenhum contrato ainda</b>Quando a empresa vencer itens de um processo, ele aparece aqui sozinho.</div>
       ) : (
+        ordenarAnos(lista.map((c) => c.ano)).map((a) => { const doAno = lista.filter((c) => c.ano === a); return (
+        <React.Fragment key={a}>
+        <div className="row-inline" style={{ gap: 10, alignItems: "baseline" }}><h2 style={{ margin: 0 }}>{a}</h2><span className="hint">{doAno.length} contrato(s) · {brl(doAno.reduce((s, c) => s + c.total, 0))}</span></div>
         <div className="pgrid">
-          {lista.map((c) => {
+          {doAno.map((c) => {
             const marcas = [...new Set(c.itens.map((i) => i.marca).filter(Boolean))];
             return (
               <div key={c.id} className="pcard" role="button" tabIndex={0} onClick={() => setSel(c.id)} onKeyDown={(e) => e.key === "Enter" && setSel(c.id)}>
@@ -1496,6 +1511,8 @@ function Contratos({ ctx }) {
             );
           })}
         </div>
+        </React.Fragment>
+        ); })
       )}
       </>}
     </div>
