@@ -3319,3 +3319,42 @@ drop policy if exists "ver" on public.fin_dividas_plano;
 create policy "ver" on public.fin_dividas_plano for select to authenticated using ((select public.is_equipe()) and (select public.tem_perm('financeiro')));
 drop policy if exists "alterar" on public.fin_dividas_plano;
 create policy "alterar" on public.fin_dividas_plano for all to authenticated using ((select public.pode_alterar('financeiro'))) with check ((select public.pode_alterar('financeiro')));
+
+-- Migração contratos_documentos (10/12/2026, pedido do dono): guarda dentro do LicitaPro os PDFs dos contratos, atas e aditivos.
+-- Storage privado "contratos-docs", caminho <conta_id>/<arquivo>; só a própria conta lê (contratos) e grava (contratos_alterar).
+create table if not exists public.contrato_documentos (
+  id uuid primary key default gen_random_uuid(),
+  conta_id uuid not null default public.minha_conta() references public.contas(id) on delete cascade,
+  contrato_id uuid references public.contratos(id) on delete set null,
+  processo_id uuid references public.processos(id) on delete set null,
+  caminho text not null unique, nome_arquivo text not null, bytes integer,
+  origem text not null default 'manual' check (origem in ('manual','email','drive')),
+  origem_ref text,                             -- id do e-mail ou caminho no Drive
+  obs text, enviado_em timestamptz not null default now(), enviado_por text
+);
+create index if not exists contrato_documentos_contrato_idx on public.contrato_documentos (contrato_id);
+create index if not exists contrato_documentos_processo_idx on public.contrato_documentos (processo_id);
+alter table public.contrato_documentos enable row level security;
+drop policy if exists "so a minha conta" on public.contrato_documentos;
+create policy "so a minha conta" on public.contrato_documentos as restrictive for all to authenticated
+  using (conta_id = (select public.minha_conta())) with check (conta_id = (select public.minha_conta()));
+drop policy if exists "ver" on public.contrato_documentos;
+create policy "ver" on public.contrato_documentos for select to authenticated using ((select public.is_equipe()) and (select public.tem_perm('contratos')));
+drop policy if exists "alterar" on public.contrato_documentos;
+create policy "alterar" on public.contrato_documentos for all to authenticated using ((select public.pode_alterar('contratos'))) with check ((select public.pode_alterar('contratos')));
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('contratos-docs', 'contratos-docs', false, 52428800, array['application/pdf','image/jpeg','image/png','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document'])
+on conflict (id) do nothing;
+drop policy if exists "contratos-docs ver" on storage.objects;
+create policy "contratos-docs ver" on storage.objects for select to authenticated
+  using (bucket_id = 'contratos-docs' and (storage.foldername(name))[1] = (select public.minha_conta())::text
+         and (select public.is_equipe()) and (select public.tem_perm('contratos')));
+drop policy if exists "contratos-docs enviar" on storage.objects;
+create policy "contratos-docs enviar" on storage.objects for insert to authenticated
+  with check (bucket_id = 'contratos-docs' and (storage.foldername(name))[1] = (select public.minha_conta())::text
+              and (select public.pode_alterar('contratos')));
+drop policy if exists "contratos-docs apagar" on storage.objects;
+create policy "contratos-docs apagar" on storage.objects for delete to authenticated
+  using (bucket_id = 'contratos-docs' and (storage.foldername(name))[1] = (select public.minha_conta())::text
+         and (select public.pode_alterar('contratos')));
