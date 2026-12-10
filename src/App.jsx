@@ -1406,7 +1406,7 @@ function Contratos({ ctx }) {
     { id: "todos", nome: "Em vigor", teste: (c) => { const d = diasPara(c.vigFim); return d == null || d >= 0; } },
     { id: "vencendo", nome: "⏰ Vencem em até 60 dias", teste: (c) => { const d = diasPara(c.vigFim); return d != null && d >= 0 && d <= 60; } },
     { id: "vencidos", nome: "⌛ Contratos vencidos", teste: (c) => { const d = diasPara(c.vigFim); return d != null && d < 0; } },
-    { id: "semata", nome: "📝 Sem ata/contrato", teste: (c) => !c.ata.length && !c.contrato.length },
+    { id: "semata", nome: "📝 Sem ata/contrato", teste: (c) => SITS[0].teste(c) && !c.ata.length && !c.contrato.length },
     { id: "semvig", nome: "📝 Sem vigência", teste: (c) => !c.vigFim },
   ];
   const [sit, setSit] = useState(() => { try { const v = sessionStorage.getItem("lp-contratos-sit"); sessionStorage.removeItem("lp-contratos-sit"); return v || "todos"; } catch (e) { return "todos"; } });
@@ -1417,8 +1417,10 @@ function Contratos({ ctx }) {
   const anoSel = anos.includes(ano) ? ano : "todos";
   const lista = daSit.filter((c) => (anoSel === "todos" || c.ano === anoSel) && (!q || `${c.p.orgao} ${c.p.municipio} ${c.p.numero} ${c.p.objeto} ${c.ata.join(" ")} ${c.contrato.join(" ")}`.toLowerCase().includes(q.toLowerCase())))
     .sort((a, b) => sit === "vencendo" || sit === "vencidos" ? (a.vigFim < b.vigFim ? (sit === "vencendo" ? -1 : 1) : (sit === "vencendo" ? 1 : -1)) : ((b.p.data_sessao || "") < (a.p.data_sessao || "") ? -1 : 1));
-  const totalGeral = daEmpresa.reduce((a, c) => a + c.total, 0);
-  const itensGeral = daEmpresa.reduce((a, c) => a + c.itens.length, 0);
+  // Os vencidos não entram nas somas (decisão do dono, 10/12/2026)
+  const emVigor = daEmpresa.filter(SITS[0].teste);
+  const totalGeral = emVigor.reduce((a, c) => a + c.total, 0);
+  const itensGeral = emVigor.reduce((a, c) => a + c.itens.length, 0);
 
   if (sel) {
     const c = grupos.find((x) => x.id === sel);
@@ -1454,9 +1456,9 @@ function Contratos({ ctx }) {
       </div>
       {visao === "lancados" || visao === "vencidos" ? <ContratosLancados key={visao} ctx={ctx} vencidos={visao === "vencidos"} /> : <>
       <div className="grid3">
-        <div className="card kpi"><small>Contratos</small><b className="num">{daEmpresa.length}</b><small>Processos com itens ganhos</small></div>
-        <div className="card kpi"><small>Itens ganhos</small><b className="num">{itensGeral}</b><small>Em todos os contratos</small></div>
-        <div className="card kpi"><small>Valor total</small><b className="num">{brl(totalGeral)}</b><small>Quantidade × valor unitário</small></div>
+        <div className="card kpi"><small>Contratos em vigor</small><b className="num">{emVigor.length}</b><small>Sem contar os vencidos ({daEmpresa.length - emVigor.length})</small></div>
+        <div className="card kpi"><small>Itens ganhos</small><b className="num">{itensGeral}</b><small>Nos contratos em vigor</small></div>
+        <div className="card kpi"><small>Valor total</small><b className="num">{brl(totalGeral)}</b><small>Só os contratos em vigor</small></div>
       </div>
       <div className="seg cats" role="tablist">
         {SITS.map((s) => { const n = daEmpresa.filter(s.teste).length; return (

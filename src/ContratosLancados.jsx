@@ -193,7 +193,7 @@ export default function ContratosLancados({ ctx, processoId, processo, vencidos 
   };
 
   const contratosPai = principais.filter((x) => !x.c.virtual).map((x) => x.c);
-  const pendentes = principais.filter((x) => x.c.virtual).length;
+  const pendentes = principais.filter((x) => x.c.virtual && x.sit.k !== "vencido").length;
   const vig = principais.filter((x) => x.sit.k === "vigente" || x.sit.k === "vencendo");
   const valorVig = vig.reduce((a, x) => a + x.valorTotal, 0);
 
@@ -202,13 +202,13 @@ export default function ContratosLancados({ ctx, processoId, processo, vencidos 
       {!processoId && vencidos && (
         <div className="grid3">
           <div className="card kpi"><small>Contratos vencidos</small><b className="num">{daAba.length}</b><small>Guardados para consulta</small></div>
-          <div className="card kpi"><small>Valor total</small><b className="num">{brl(daAba.reduce((a, x) => a + x.valorTotal, 0))}</b><small>Valor original + aditivos</small></div>
+          <div className="card kpi"><small>Valor que já venceu</small><b className="num">{brl(daAba.reduce((a, x) => a + x.valorTotal, 0))}</b><small>Não entra na soma dos contratos</small></div>
           <div className="card kpi"><small>Vencidos nos últimos 90 dias</small><b className="num">{daAba.filter((x) => x.sit.dias >= -90).length}</b><small>Confira se houve prorrogação</small></div>
         </div>
       )}
       {!processoId && !vencidos && (
         <div className="grid3">
-          <div className="card kpi"><small>Contratos e atas</small><b className="num">{contratosPai.length}</b><small>{(lista || []).filter((c) => c.pai_id).length} aditivo(s){pendentes ? ` · ${pendentes} processo(s) com ata a lançar` : ""}</small></div>
+          <div className="card kpi"><small>Contratos e atas</small><b className="num">{daAba.filter((x) => !x.c.virtual).length}</b><small>{daAba.reduce((a, x) => a + x.aditivos.length, 0)} aditivo(s) · sem contar os vencidos{pendentes ? ` · ${pendentes} processo(s) com ata a lançar` : ""}</small></div>
           <div className="card kpi"><small>Vigentes</small><b className="num">{vig.length}</b><small style={{ color: principais.some((x) => x.sit.k === "vencendo") ? "var(--red)" : undefined }}>{principais.filter((x) => x.sit.k === "vencendo").length} vencendo em até 60 dias</small></div>
           <div className="card kpi"><small>Valor dos vigentes</small><b className="num">{brl(valorVig)}</b><small>Valor original + aditivos</small></div>
         </div>
