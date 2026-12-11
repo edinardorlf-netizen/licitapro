@@ -3358,3 +3358,45 @@ drop policy if exists "contratos-docs apagar" on storage.objects;
 create policy "contratos-docs apagar" on storage.objects for delete to authenticated
   using (bucket_id = 'contratos-docs' and (storage.foldername(name))[1] = (select public.minha_conta())::text
          and (select public.pode_alterar('contratos')));
+-- =====================================================================
+-- Migração ordens_por_contrato (11/12/2026) · Contratos → "OFs por contrato"
+-- OFs lidas do e-mail (origem 'email', origem_id = id do arquivo lido). Item da OF sem item
+-- ganho correspondente fica com ganho_id nulo ("a conferir"). OF com `cancelada` preenchida
+-- (o motivo) não entra no saldo. A mesma OF pode trazer o mesmo item duas vezes.
+-- =====================================================================
+alter table public.ordens_fornecimento
+  add column if not exists valor_total numeric,
+  add column if not exists origem text not null default 'manual',
+  add column if not exists origem_id text,
+  add column if not exists arquivo text,
+  add column if not exists referencia text,
+  add column if not exists cancelada text;
+create unique index if not exists ordens_origem_idx on public.ordens_fornecimento (conta_id, origem, origem_id) where origem_id is not null;
+alter table public.ordem_itens
+  alter column ganho_id drop not null,
+  add column if not exists descricao text,
+  add column if not exists unidade text,
+  add column if not exists valor_unitario numeric,
+  add column if not exists valor_total numeric;
+alter table public.ordem_itens drop constraint if exists ordem_itens_ordem_id_ganho_id_key;
+create index if not exists ordem_itens_ordem_idx on public.ordem_itens (ordem_id);
+create or replace function public.ordem_itens_saldo() returns trigger
+language plpgsql security definer set search_path to 'public' as $function$
+declare g uuid;
+begin
+  for g in select distinct x from unnest(array[case when tg_op <> 'INSERT' then old.ganho_id end, case when tg_op <> 'DELETE' then new.ganho_id end]) x where x is not null loop
+    update itens_ganhos set quantidade_entregue = (select coalesce(sum(i.quantidade), 0) from ordem_itens i join ordens_fornecimento o on o.id = i.ordem_id where i.ganho_id = g and o.cancelada is null) where id = g;
+  end loop;
+  return null;
+end $function$;
+create or replace function public.ordens_cancelada_saldo() returns trigger
+language plpgsql security definer set search_path to 'public' as $function$
+begin
+  update itens_ganhos ig set quantidade_entregue = (select coalesce(sum(i.quantidade), 0) from ordem_itens i join ordens_fornecimento o on o.id = i.ordem_id where i.ganho_id = ig.id and o.cancelada is null)
+   where ig.id in (select ganho_id from ordem_itens where ordem_id = new.id and ganho_id is not null);
+  return null;
+end $function$;
+revoke execute on function public.ordens_cancelada_saldo() from public, anon, authenticated;
+drop trigger if exists ordens_cancelada_saldo on public.ordens_fornecimento;
+create trigger ordens_cancelada_saldo after update of cancelada on public.ordens_fornecimento
+  for each row when (old.cancelada is distinct from new.cancelada) execute function public.ordens_cancelada_saldo();

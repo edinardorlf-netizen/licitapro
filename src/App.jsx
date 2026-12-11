@@ -25,6 +25,7 @@ import PropostaWord from "./PropostaWord.jsx";
 import Catalogo, { MarkupMinimo } from "./Catalogo.jsx";
 import Reequilibrio from "./Reequilibrio.jsx";
 import ContratosLancados, { ordenarAnos } from "./ContratosLancados.jsx";
+import OrdensContrato from "./OrdensContrato.jsx";
 import Demandas from "./Demandas.jsx";
 import LeituraEdital from "./LeituraEdital.jsx";
 import CustoEstoque from "./CustoEstoque.jsx";
@@ -1448,13 +1449,14 @@ function Contratos({ ctx }) {
 
   return (
     <div className="stack">
-      <div className="top"><div><h1>Contratos</h1><p>{visao === "lancados" ? "Contratos, atas, empenhos e aditivos lançados pela equipe" : visao === "vencidos" ? "Contratos e atas com a vigência encerrada, separados por ano" : "Itens que ganhamos, organizados por processo como se fossem o contrato gerado"}</p></div></div>
+      <div className="top"><div><h1>Contratos</h1><p>{visao === "lancados" ? "Contratos, atas, empenhos e aditivos lançados pela equipe" : visao === "vencidos" ? "Contratos e atas com a vigência encerrada, separados por ano" : visao === "ofs" ? "Quantas ordens de fornecimento cada contrato gerou e quanto foi pedido" : "Itens que ganhamos, organizados por processo como se fossem o contrato gerado"}</p></div></div>
       <div className="seg" role="tablist" style={{ alignSelf: "flex-start" }}>
         <button role="tab" aria-selected={visao === "itens"} className={visao === "itens" ? "on" : ""} onClick={() => escolherVisao("itens")}>🏆 Itens ganhos por processo</button>
         <button role="tab" aria-selected={visao === "lancados"} className={visao === "lancados" ? "on" : ""} onClick={() => escolherVisao("lancados")}>📄 Contratos, atas e aditivos</button>
         <button role="tab" aria-selected={visao === "vencidos"} className={visao === "vencidos" ? "on" : ""} onClick={() => escolherVisao("vencidos")}>⌛ Contratos vencidos</button>
+        <button role="tab" aria-selected={visao === "ofs"} className={visao === "ofs" ? "on" : ""} onClick={() => escolherVisao("ofs")}>🚚 OFs por contrato</button>
       </div>
-      {visao === "lancados" || visao === "vencidos" ? <ContratosLancados key={visao} ctx={ctx} vencidos={visao === "vencidos"} /> : <>
+      {visao === "lancados" || visao === "vencidos" ? <ContratosLancados key={visao} ctx={ctx} vencidos={visao === "vencidos"} /> : visao === "ofs" ? (gan === null ? <div className="card empty">Carregando…</div> : <OrdensContrato ctx={ctx} grupos={grupos} abrir={abrir} />) : <>
       <div className="grid3">
         <div className="card kpi"><small>Contratos em vigor</small><b className="num">{emVigor.length}</b><small>Sem contar os vencidos ({daEmpresa.length - emVigor.length})</small></div>
         <div className="card kpi"><small>Itens ganhos</small><b className="num">{itensGeral}</b><small>Nos contratos em vigor</small></div>
