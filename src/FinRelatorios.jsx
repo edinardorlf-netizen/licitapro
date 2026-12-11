@@ -3,9 +3,11 @@
 // ⚙ Plano de contas e bancos. Regras em financeiro.js (montarDRE, fluxoCaixa, metricas, saldosBancos).
 // DRE pensado a partir do LojaPro (analises.js), com o plano de contas do sistema de gestão da Mirafarma.
 // =====================================================================
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import { sb, brl, errMsg } from "./util.js";
 import { carregarExcel, baixar } from "./cotacao.js";
+import { abasExcel, linhasCsv, textoArquivo } from "./estoque.js";
+import { lerPlanoContas } from "./planoContas.js";
 import {
   hojeISO, mesDe, somaMes, nomeMes, difDias, DRE_LINHAS, NOME_DRE, montarDRE, fluxoCaixa, saldosBancos, realizadoPorMes, metricas,
 } from "./financeiro.js";
@@ -274,7 +276,39 @@ export function PlanoBancos({ ctx, pode, cats, setCats, bancos, recarregar }) {
     if (error) return notify(/duplicate|unique/i.test(errMsg(error)) ? "Já existe uma conta com esse código." : errMsg(error));
     setCats((cs) => [...cs, data]); setNovo(null); notify("Conta criada.");
   };
-  const criarPlano = async () => { const { error } = await sb.rpc("fin_criar_plano", {}); if (error) return notify(errMsg(error)); recarregar(); };
+  const criarPlano = async (fn) => { const { error } = await sb.rpc(fn, {}); if (error) return notify(errMsg(error)); recarregar(); };
+  const inpPlano = useRef(null);
+  const enviarPlano = async (f) => {
+    if (!f) return;
+    try {
+      const buf = await f.arrayBuffer();
+      const tabelas = /\.(xlsx|xlsm)$/i.test(f.name) ? (await abasExcel(buf, carregarExcel)).map((a) => a.rows) : /\.(csv|txt)$/i.test(f.name) ? [linhasCsv(textoArquivo(buf))] : null;
+      if (!tabelas) throw new Error("Envie Excel (.xlsx) ou CSV.");
+      let r = null, falha = null;
+      for (const t of tabelas) { try { const x = lerPlanoContas(t); if (!r || x.contas.length > r.contas.length) r = x; } catch (e) { falha = falha || e; } }
+      if (!r) throw falha || new Error("Planilha vazia.");
+      const ja = new Set(cats.map((c) => c.codigo));
+      const novas = r.contas.filter((c) => !ja.has(c.codigo));
+      if (!novas.length) return notify("Todas as contas dessa planilha já estão no plano.");
+      if (!confirm(`Incluir ${novas.length} conta(s) no plano?${r.contas.length > novas.length ? `\n${r.contas.length - novas.length} já existem e não mudam.` : ""}${r.semDre ? `\n${r.semDre} sem linha do DRE conhecida entram em despesas fixas: confira depois.` : ""}${r.erros.length ? `\n${r.erros.length} linha(s) fora: ${r.erros.slice(0, 3).join("; ")}.` : ""}`)) return;
+      const { error } = await sb.from("fin_categorias").insert(novas);
+      if (error) throw error;
+      notify(`${novas.length} conta(s) incluída(s).`); recarregar();
+    } catch (e) { notify(errMsg(e)); }
+    if (inpPlano.current) inpPlano.current.value = "";
+  };
+  const modeloPlano = async () => {
+    try {
+      const ExcelJS = await carregarExcel();
+      const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet("Plano de contas");
+      ws.addRow(["Código", "Nome", "Grupo", "Linha do DRE"]).font = { bold: true };
+      [["1.01", "Vendas", "Receitas", "receita"], ["3.01", "Compra de mercadorias", "Custos", "cmv"], ["6.01", "Aluguel", "Despesas fixas", "fixas"]].forEach((l) => ws.addRow(l));
+      ws.columns.forEach((c, i) => { c.width = i ? 30 : 12; });
+      const w2 = wb.addWorksheet("Linhas do DRE"); w2.addRow(["Escreva assim", "O que é"]).font = { bold: true };
+      DRE_LINHAS.forEach((l) => w2.addRow([l.id, l.nome])); w2.columns.forEach((c) => { c.width = 34; });
+      baixar(new Blob([await wb.xlsx.writeBuffer()]), "Modelo de plano de contas.xlsx");
+    } catch (e) { notify(errMsg(e)); }
+  };
   const salvarBanco = async (b, patch) => { const { error } = await sb.from("fin_bancos").update(patch).eq("id", b.id); if (error) return notify(errMsg(error)); recarregar(); };
   const criarBanco = async () => {
     const v = parseNum(banco.saldo);
@@ -303,8 +337,14 @@ export function PlanoBancos({ ctx, pode, cats, setCats, bancos, recarregar }) {
         </div>}
       </Quadro>
       <Quadro titulo={`📒 Plano de contas (${cats.length} contas)`} acao={<input className="input mini" style={{ width: 220 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar código ou nome" aria-label="Buscar conta" />}>
-        <p className="hint" style={{ margin: 0 }}>O mesmo plano do sistema de gestão (códigos iguais). Em “Linha do DRE” você escolhe onde cada conta entra no resultado; conta desligada some da lista de lançamento.</p>
-        {!cats.length && pode && <button type="button" className="btn" onClick={criarPlano}>Criar o plano de contas padrão</button>}
+        <p className="hint" style={{ margin: 0 }}>Em “Linha do DRE” você escolhe onde cada conta entra no resultado; conta desligada some da lista de lançamento.</p>
+        {pode && <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
+          {!cats.length && <button type="button" className="btn" onClick={() => criarPlano("fin_criar_plano_simples")}>Usar o plano simples</button>}
+          <button type="button" className="btn ghost sm" onClick={() => inpPlano.current && inpPlano.current.click()}>📤 {cats.length ? "Incluir contas por planilha" : "Enviar o plano da empresa"} (Excel ou CSV)</button>
+          <button type="button" className="btn ghost sm" onClick={modeloPlano}>⬇ Planilha modelo</button>
+          {!cats.length && <button type="button" className="btn ghost sm" onClick={() => criarPlano("fin_criar_plano")}>Plano completo (175 contas)</button>}
+          <input ref={inpPlano} type="file" accept=".xlsx,.xlsm,.csv,.txt" hidden onChange={(e) => enviarPlano(e.target.files[0])} />
+        </div>}
         {grupos.map((g) => {
           const cs = g.contas.filter((c) => !t || c.codigo.includes(t) || c.nome.toUpperCase().includes(t) || g.nome.toUpperCase().includes(t));
           if (!cs.length) return null;

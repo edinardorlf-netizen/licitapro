@@ -7,7 +7,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { sb, brl, num, errMsg, fmtDH } from "./util.js";
 import { todas } from "./dados.js";
-import { carregarExcel } from "./cotacao.js";
+import { carregarExcel, baixar } from "./cotacao.js";
 import { paginasPdf, lerPaginasPdf, lerExcel, lerCsv, planejar } from "./estoque.js";
 import Prospeccao from "./Prospeccao.jsx";
 import CadastroCliente, { pendencias, resumoPendencias } from "./CadastroCliente.jsx";
@@ -48,7 +48,7 @@ export default function Orcamentos({ ctx }) {
       if (!so || so.includes("clientes")) tarefas.push(todas(() => sb.from("clientes").select("*").order("nome")).then(setClientes));
       if (!so || so.includes("orcs")) tarefas.push(todas(() => sb.from("orcamentos").select("*").order("numero", { ascending: false })).then(setOrcs));
       if (!so || so.includes("cfg")) tarefas.push(sb.from("orcamentos_config").select("*").maybeSingle().then(({ data, error }) => { if (error) throw error; setCfg({ ...PADRAO, ...((data && data.dados) || {}) }); }));
-      if (!so || so.includes("prods")) tarefas.push(sb.from("estoque_importacoes").select("tipo,em").is("desfeita_em", null).in("tipo", ["custo", "marcas"]).order("em", { ascending: false }).limit(200).then(({ data }) => {
+      if (!so || so.includes("prods")) tarefas.push(sb.from("estoque_importacoes").select("tipo,em").is("desfeita_em", null).in("tipo", ["custo", "marcas", "tabela", "planilha"]).order("em", { ascending: false }).limit(200).then(({ data }) => {
         const u = {}; (data || []).forEach((h) => { if (!u[h.tipo]) u[h.tipo] = h.em; }); setUltImp(u);
       }));
       await Promise.all(tarefas);
@@ -112,7 +112,7 @@ export default function Orcamentos({ ctx }) {
 function avisoEstoque(prods, cfg) {
   let ult = null;
   for (const p of prods) if (p.saldo_em && (!ult || p.saldo_em > ult)) ult = p.saldo_em;
-  if (!ult) return { txt: "Estoque ainda não atualizado pelo PDV", velho: true };
+  if (!ult) return { txt: "Estoque ainda não atualizado", velho: true };
   const dias = Math.floor((Date.now() - new Date(ult).getTime()) / 864e5);
   return { txt: `Estoque atualizado em ${new Date(ult).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}`, velho: dias >= diasEstoque(cfg), dias };
 }
@@ -120,8 +120,11 @@ function avisoEstoque(prods, cfg) {
 /* ---------------- Lembrete: enviar os 2 relatórios do PDV ---------------- */
 function LembreteRelatorios({ ult, cfg, curto, onAbrir }) {
   const lim = diasEstoque(cfg);
-  const st = RELATORIOS.map(([k, nome, para]) => {
-    const em = ult && ult[k];
+  // Quem usa os 2 relatórios do PDV é lembrado deles; as outras empresas, da planilha do próprio sistema
+  const pdv = !!(ult && (ult.custo || ult.marcas));
+  const geral = ult ? [ult.tabela, ult.planilha].filter(Boolean).sort().pop() : null;
+  const st = (pdv ? RELATORIOS : [["geral", "Planilha do estoque", "saldo e custo, do seu sistema de vendas"]]).map(([k, nome, para]) => {
+    const em = k === "geral" ? geral : ult && ult[k];
     const dias = em ? Math.floor((Date.now() - new Date(em).getTime()) / 864e5) : null;
     return { k, nome, para, em, dias, velho: dias == null || dias >= lim };
   });
@@ -130,7 +133,7 @@ function LembreteRelatorios({ ult, cfg, curto, onAbrir }) {
   const quando = (s) => (s.em ? `enviado em ${new Date(s.em).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}${s.dias > 0 ? ` (há ${s.dias} ${s.dias === 1 ? "dia" : "dias"})` : " (hoje)"}` : "nunca enviado");
   return (
     <div className="card stack" style={{ gap: 6, background: atrasados.length ? "#FEF3C7" : "var(--green-soft)", borderColor: atrasados.length ? "#F59E0B" : "var(--green)" }}>
-      <b style={{ color: atrasados.length ? "#92400E" : "var(--green)" }}>{atrasados.length ? "🔔 Lembrete: envie os relatórios do PDV" : "✓ Relatórios do PDV em dia"}</b>
+      <b style={{ color: atrasados.length ? "#92400E" : "var(--green)" }}>{atrasados.length ? `🔔 Lembrete: ${pdv ? "envie os relatórios do PDV" : "atualize o estoque"}` : pdv ? "✓ Relatórios do PDV em dia" : "✓ Estoque em dia"}</b>
       {st.map((s) => (
         <div key={s.k} style={{ fontSize: 14 }}>{s.velho ? "⚠" : "✓"} <b>{s.nome}</b> <span className="hint">({s.para}) · {quando(s)}</span></div>
       ))}
@@ -617,6 +620,16 @@ function Estoque({ ctx, pode, prods, cfg, ult, celular, onMudou }) {
     setBusy("");
   };
 
+  const modeloEstoque = async () => {
+    try {
+      const ExcelJS = await carregarExcel();
+      const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet("Estoque");
+      ws.addRow(["Código", "Descrição", "Unidade", "Custo", "Saldo", "Marca", "Grupo"]).font = { bold: true };
+      ws.addRow(["100", "EXEMPLO (apague esta linha)", "UN", 10.5, 20, "MARCA", "GRUPO"]);
+      ws.columns.forEach((c, i) => { c.width = i === 1 ? 50 : 14; });
+      baixar(new Blob([await wb.xlsx.writeBuffer()]), "Modelo de estoque.xlsx");
+    } catch (e) { setErro(errMsg(e)); }
+  };
   const importar = async () => {
     const { plano } = lido;
     setBusy("gravar"); setErro("");
@@ -674,10 +687,11 @@ function Estoque({ ctx, pode, prods, cfg, ult, celular, onMudou }) {
       {ult && <LembreteRelatorios ult={ult} cfg={cfg} />}
       <div className="card stack" style={{ gap: 10 }}>
         <div className="row-inline" style={{ gap: 10, flexWrap: "wrap", justifyContent: "space-between" }}><b>Atualizar estoque</b><FaixaEstoque prods={prods} cfg={cfg} /></div>
-        <p className="hint" style={{ margin: 0 }}>Envie o relatório do PDV: PDF “Relação de Custo dos Itens” (saldo e custo), PDF “Listagem de Produtos” (unidade, marca e grupo), ou Excel/CSV com cabeçalho. A planilha antiga de orçamentos (.xlsm) também serve para a carga inicial. Produto que não existe é cadastrado na hora com o próximo código planilha.</p>
+        <p className="hint" style={{ margin: 0 }}>Envie uma planilha Excel ou CSV do seu sistema de vendas, com as colunas <b>Código</b> e <b>Descrição</b> (e, se tiver, Unidade, Custo, Saldo, Marca e Grupo). Também aceita os PDFs “Relação de Custo dos Itens” e “Listagem de Produtos” do PDV e a planilha antiga de orçamentos (.xlsm). Produto que não existe é cadastrado na hora com o próximo código planilha.</p>
         {pode ? (
           <div className="row-inline" style={{ gap: 8 }}>
             <button className="btn" onClick={() => inp.current && inp.current.click()} disabled={!!busy}>{busy === "ler" ? <span className="spin" /> : null}📤 Enviar relatório (PDF, Excel ou CSV)</button>
+            <button type="button" className="btn ghost" onClick={modeloEstoque}>⬇ Baixar planilha modelo</button>
             <input ref={inp} type="file" accept=".pdf,.xlsx,.xlsm,.csv,.txt" style={{ display: "none" }} onChange={ler} />
           </div>
         ) : <p className="hint">Seu perfil só consulta o estoque.</p>}

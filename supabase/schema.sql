@@ -3368,3 +3368,8 @@ returns boolean language sql stable security definer set search_path to 'public'
 $$;
 -- meu_acesso(): conta também devolve 'modulos'. Regras restritivas "modulo site" (site_produtos, site_publicacoes) e
 -- "modulo prospeccao" (prospects, prospeccao_segmentos, prospeccao_cidades) com conta_tem(...).
+
+-- Migração produto_para_todos (11/12/2026): funções para qualquer cliente.
+-- criar_conta_dados(conta): radar já na UF da empresa (contas.uf) e SEM segmentos/cidades da Prospecção (não chama mais prospeccao_padrao).
+-- prospeccao_segmentos_saude(): inclui os 11 segmentos da saúde só para quem pedir (pode_alterar orcamentos + módulo prospeccao).
+-- fin_criar_plano_simples(): plano de contas de 43 contas para qualquer empresa (só se a conta ainda não tem plano).

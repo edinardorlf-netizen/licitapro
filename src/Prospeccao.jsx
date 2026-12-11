@@ -9,6 +9,9 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { sb, errMsg, fmtData, chamarRobo } from "./util.js";
 import { todas } from "./dados.js";
 import { carregarExcel, baixar } from "./cotacao.js";
+
+const UFS = "AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO".split(" ");
+const titulo = (s) => { const t = String(s || "").toLowerCase(); return t.charAt(0).toUpperCase() + t.slice(1); };
 import { STATUS_P, statusP, soDig, normal, fmtCnpj, fmtCnae, normalizarTelefone, telefonesDe, emailDe, zapDe, nomeDe, enderecoDe, indexarCnes, montarLinhas, marcas, roteiro } from "./prospeccao.js";
 
 const quem = (email) => String(email || "").split("@")[0].split(".")[0] || null;
@@ -66,7 +69,7 @@ function Buscar({ ctx, segs, cids, onFim, irLista }) {
   const [selC, setSelC] = useState(() => new Set());
   const [selS, setSelS] = useState(() => new Set());
   const [secundarios, setSecundarios] = useState(true);
-  const [usarCnes, setUsarCnes] = useState(true);
+  const [usarCnes, setUsarCnes] = useState(() => segs.some((s) => (s.cnaes || []).some((c) => /^(86|87)/.test(String(c))))); // CNES só interessa a quem vende para a saúde
   const [prog, setProg] = useState(null); // { feito, total, etapa }
   const [res, setRes] = useState(null);
   const parar = useRef(false);
@@ -403,11 +406,37 @@ function Ajustes({ ctx, pode, segs, cids, recarregar }) {
   const lerPalavras = (s) => String(s || "").split(",").map((w) => w.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/^\s+/, "")).filter((w) => w.trim());
   const upd = async (tab, id, patch) => { const { error } = await sb.from(tab).update(patch).eq("id", id); if (error) return ctx.notify(errMsg(error)); recarregar(); };
 
-  const abrirMunis = async () => { try { const r = await chamarRobo({ acao: "municipios", uf: "MG" }, FUNCAO); setMunis(r.municipios); } catch (e) { ctx.notify(errMsg(e)); } };
+  const [uf, setUf] = useState(() => (cids[0] && cids[0].uf) || (ctx.config && ((ctx.config.ufs || [])[0] || ctx.config.uf)) || "MG");
+  const [cnaesIbge, setCnaesIbge] = useState(null); // lista oficial do IBGE, para procurar o CNAE pelo nome
+  const [qCnae, setQCnae] = useState("");
+  const [busy, setBusy] = useState(false);
+  const abrirMunis = async (u = uf) => {
+    setUf(u); setMunis([]); setNova("");
+    try { const r = await chamarRobo({ acao: "municipios", uf: u }, FUNCAO); setMunis(r.municipios); } catch (e) { setMunis(null); ctx.notify(errMsg(e)); }
+  };
+  const segsSaude = async () => {
+    setBusy(true);
+    const { error } = await sb.rpc("prospeccao_segmentos_saude");
+    setBusy(false);
+    if (error) return ctx.notify(errMsg(error));
+    ctx.notify("Segmentos da área da saúde incluídos."); recarregar();
+  };
+  const abrirCnaes = async () => {
+    setBusy(true);
+    try {
+      const r = await fetch("https://servicodados.ibge.gov.br/api/v2/cnae/subclasses");
+      if (!r.ok) throw new Error("O IBGE não respondeu agora. Tente de novo.");
+      setCnaesIbge((await r.json()).map((x) => ({ id: x.id, nome: x.descricao, busca: normal([x.descricao, ...(x.atividades || [])].join(" ")) })));
+    } catch (e) { ctx.notify(errMsg(e)); }
+    setBusy(false);
+  };
+  const palavrasCnae = normal(qCnae).split(/\s+/).filter((w) => w.length > 2);
+  const achadosCnae = cnaesIbge && palavrasCnae.length ? cnaesIbge.filter((x) => palavrasCnae.every((w) => x.busca.includes(w))).sort((p, q) => palavrasCnae.filter((w) => normal(q.nome).includes(w)).length - palavrasCnae.filter((w) => normal(p.nome).includes(w)).length).slice(0, 15) : [];
+  const usarCnae = (x) => setNovoSeg((s) => { const c = lerCnaes(s.cnaes); if (!c.includes(Number(x.id))) c.push(Number(x.id)); return { ...s, nome: s.nome || titulo(x.nome).slice(0, 60), cnaes: c.map(fmtCnae).join(", ") }; });
   const addCidade = async () => {
     const m = (munis || []).find((x) => normal(x.nome) === normal(nova));
     if (!m) return ctx.notify("Escolha a cidade da lista do IBGE.");
-    const { error } = await sb.from("prospeccao_cidades").insert({ nome: m.nome, uf: "MG", ibge: m.ibge });
+    const { error } = await sb.from("prospeccao_cidades").insert({ nome: m.nome, uf, ibge: m.ibge });
     if (error) return ctx.notify(/duplicate/.test(error.message) ? "Essa cidade já está na lista." : errMsg(error));
     setNova(""); recarregar();
   };
@@ -423,6 +452,7 @@ function Ajustes({ ctx, pode, segs, cids, recarregar }) {
     <div className="stack" style={{ gap: 12 }}>
       <div className="card stack" style={{ gap: 8 }}>
         <b>Segmentos e CNAEs</b>
+        {!segs.length && pode && <div className="alerta-lance"><b>Comece escolhendo quem são os seus clientes.</b> Procure o CNAE pelo nome da atividade, logo abaixo, e crie os segmentos. Se você vende para a área da saúde, <button type="button" className="btn ghost sm" disabled={busy} onClick={segsSaude}>use os segmentos prontos da saúde</button></div>}
         <span className="hint">CNAE com 7 números (8630-5/04 ou 8630504), separados por vírgula. “Palavras do nome” classificam quem só está no CNES (sem CNAE); espaço no fim = palavra inteira.</span>
         <div style={{ overflowX: "auto" }}><table className="itab"><thead><tr><th>Ativo</th><th>Segmento</th><th>CNAEs</th><th>Palavras do nome (CNES)</th></tr></thead>
           <tbody>{segs.map((s) => (
@@ -439,18 +469,25 @@ function Ajustes({ ctx, pode, segs, cids, recarregar }) {
           <input className="input" style={{ flex: "1 1 200px" }} placeholder="Palavras (opcional)" value={novoSeg.palavras} onChange={(e) => setNovoSeg({ ...novoSeg, palavras: e.target.value })} />
           <button className="btn sm" onClick={addSeg}>+ Segmento</button>
         </div>}
+        {pode && (cnaesIbge ? <div className="stack" style={{ gap: 4 }}>
+          <input className="input" style={{ maxWidth: 420 }} placeholder="Procurar CNAE: ex. construção, escola, odontologia" value={qCnae} onChange={(e) => setQCnae(e.target.value)} aria-label="Procurar CNAE" />
+          {achadosCnae.map((x) => <div key={x.id} className="row-inline" style={{ gap: 8 }}><button type="button" className="btn ghost sm" onClick={() => usarCnae(x)}>usar</button><span>{fmtCnae(x.id)} · {titulo(x.nome)}</span></div>)}
+          {palavrasCnae.length > 0 && !achadosCnae.length && <span className="hint">Nenhuma atividade com essas palavras.</span>}
+        </div> : <button type="button" className="btn ghost sm" style={{ alignSelf: "flex-start" }} disabled={busy} onClick={abrirCnaes}>{busy ? <span className="spin" /> : null}🔎 Procurar CNAE pelo nome da atividade</button>)}
       </div>
       <div className="card stack" style={{ gap: 8 }}>
         <b>Cidades</b>
         <div className="row-inline" style={{ gap: 6, flexWrap: "wrap" }}>
           {cids.map((c) => <label key={c.id} className="tag" style={{ fontSize: 13, padding: "4px 10px" }} title={`IBGE ${c.ibge}`}><input type="checkbox" checked={c.ativo} disabled={!pode} onChange={(e) => upd("prospeccao_cidades", c.id, { ativo: e.target.checked })} /> {c.nome}/{c.uf}</label>)}
         </div>
-        {pode && (munis ? <div className="row-inline" style={{ gap: 6 }}>
-          <input className="input" style={{ flex: "0 1 260px" }} list="munis-mg" placeholder="Cidade de MG" value={nova} onChange={(e) => setNova(e.target.value)} />
-          <datalist id="munis-mg">{munis.map((m) => <option key={m.ibge} value={m.nome} />)}</datalist>
+        {!cids.length && <span className="hint">Nenhuma cidade ainda: acrescente as da sua região.</span>}
+        {pode && (munis ? <div className="row-inline" style={{ gap: 6, flexWrap: "wrap" }}>
+          <select className="input" style={{ width: "auto" }} value={uf} onChange={(e) => abrirMunis(e.target.value)} aria-label="Estado">{UFS.map((u) => <option key={u}>{u}</option>)}</select>
+          <input className="input" style={{ flex: "0 1 260px" }} list="munis-uf" placeholder={munis.length ? `Cidade de ${uf}` : "Carregando…"} value={nova} onChange={(e) => setNova(e.target.value)} />
+          <datalist id="munis-uf">{munis.map((m) => <option key={m.ibge} value={m.nome} />)}</datalist>
           <button className="btn sm" onClick={addCidade}>+ Cidade</button>
-        </div> : <button className="btn ghost sm" style={{ alignSelf: "flex-start" }} onClick={abrirMunis}>+ Acrescentar cidade (lista do IBGE)</button>)}
-        <span className="hint">Desmarcar tira a cidade da busca; as empresas já trazidas continuam na lista. Montes Claros fica de fora (já tem representante).</span>
+        </div> : <button className="btn ghost sm" style={{ alignSelf: "flex-start" }} onClick={() => abrirMunis()}>+ Acrescentar cidade (lista do IBGE)</button>)}
+        <span className="hint">Desmarcar tira a cidade da busca; as empresas já trazidas continuam na lista.</span>
       </div>
     </div>
   );

@@ -5,6 +5,12 @@
 // Reequilíbrio (coluna da planilha): markup < 30% = "REVER"; ≥ 30% = "NÃO".
 // =====================================================================
 export const CATEGORIAS_COMPRA = ["Produtos para Saúde", "Medicamentos", "Saneantes", "Cosméticos", "Fórmulas Adulto", "Fórmulas Infantil", "Padrão", "Outros"];
+/** Categorias da empresa: quem já usa as da saúde continua com a lista inteira; as outras começam em "Geral" e criam as suas. */
+export function categoriasDaConta(usadas) {
+  const u = [...new Set((usadas || []).filter(Boolean))];
+  const saude = u.some((c) => c !== "Outros" && CATEGORIAS_COMPRA.includes(c));
+  return [...new Set([...(saude ? CATEGORIAS_COMPRA : ["Geral", "Outros"]), ...u])];
+}
 export const CONDICOES = ["", "A VISTA", "FATURA", "GU"];
 
 const n = (v) => (v == null || v === "" ? null : Number(v));

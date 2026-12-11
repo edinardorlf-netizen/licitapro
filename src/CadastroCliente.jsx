@@ -15,7 +15,7 @@ import { juntarPdf } from "./juntarPdf.js";
 const BUCKET = "clientes-docs";
 const quem = (email) => String(email || "").split("@")[0].split(".")[0] || null;
 const UFS = "AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO".split(" ");
-const VAZIO = { nome: "", fantasia: "", cnpj_cpf: "", inscricao_estadual: "", endereco: "", bairro: "", cidade: "", uf: "MG", cep: "", telefone: "", whatsapp: "", email: "", contato_nome: "", contato_cargo: "", segmento: "", obs: "" };
+const VAZIO = { nome: "", fantasia: "", cnpj_cpf: "", inscricao_estadual: "", endereco: "", bairro: "", cidade: "", uf: "", cep: "", telefone: "", whatsapp: "", email: "", contato_nome: "", contato_cargo: "", segmento: "", obs: "" };
 const slug = (s) => String(s || "doc").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40);
 
 const titulo = (s) => String(s || "").toLowerCase().split(" ").map((w) => (/^(de|da|do|das|dos|e)$/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(" ");
@@ -58,18 +58,19 @@ async function receitaPorCnpj(cnpj) {
 }
 
 export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, clientes, onSalvo, onFechar, onOrcamento, onAbrirCliente }) {
+  const ufConta = (ctx.config && ((ctx.config.ufs || [])[0] || ctx.config.uf)) || "MG"; // estado da empresa
   const docsLista = lerDocs(cfg.docs_cadastro);
   const ini = () => {
-    if (cliente) return { ...VAZIO, ...Object.fromEntries(Object.keys(VAZIO).map((k) => [k, cliente[k] || (k === "uf" ? "MG" : "")])) };
+    if (cliente) return { ...VAZIO, ...Object.fromEntries(Object.keys(VAZIO).map((k) => [k, cliente[k] || (k === "uf" ? ufConta : "")])) };
     if (prospect) {
       const tels = [...(prospect.telefones_manuais || []), ...(prospect.telefones_cnes || []), ...(prospect.telefones_receita || [])];
       const cel = tels.map((t) => normalizarTelefone(t)).find((t) => t && t.celular);
       return { ...VAZIO, nome: prospect.razao_social || "", fantasia: prospect.nome_fantasia || "", cnpj_cpf: prospect.cnpj ? fmtCnpj(prospect.cnpj) : "",
-        endereco: [prospect.logradouro, prospect.numero, prospect.complemento].filter(Boolean).join(", "), bairro: prospect.bairro || "", cidade: prospect.cidade || "", uf: prospect.uf || "MG",
+        endereco: [prospect.logradouro, prospect.numero, prospect.complemento].filter(Boolean).join(", "), bairro: prospect.bairro || "", cidade: prospect.cidade || "", uf: prospect.uf || ufConta,
         cep: prospect.cep || "", telefone: tels[0] || "", whatsapp: cel ? cel.tel : "", email: prospect.email_manual || prospect.email_cnes || prospect.email_receita || "",
         contato_nome: prospect.contato_nome || "", contato_cargo: prospect.contato_cargo || "", segmento: prospect.segmento || "", obs: prospect.obs || "" };
     }
-    return { ...VAZIO };
+    return { ...VAZIO, uf: ufConta };
   };
   const [f, setF] = useState(ini);
   const [id, setId] = useState(cliente ? cliente.id : null);

@@ -207,6 +207,20 @@ const valorCelula = (v) => {
   }
   return v;
 };
+/** Todas as abas do Excel como listas de células: [{ aba, rows }] */
+export async function abasExcel(buf, carregarExcel) {
+  const ExcelJS = await carregarExcel();
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf);
+  const abas = [];
+  wb.eachSheet((ws) => {
+    const rows = [];
+    ws.eachRow({ includeEmpty: true }, (row, n) => { const a = []; row.eachCell({ includeEmpty: true }, (c, col) => { a[col - 1] = valorCelula(c.value); }); rows[n - 1] = a; });
+    abas.push({ aba: ws.name, rows });
+  });
+  return abas;
+}
+export const textoArquivo = (buf) => { const u = new TextDecoder("utf-8").decode(buf); return u.includes("\uFFFD") ? new TextDecoder("windows-1252").decode(buf) : u; };
 export async function lerExcel(buf, nomeArq, carregarExcel) {
   const ExcelJS = await carregarExcel();
   const wb = new ExcelJS.Workbook();
@@ -220,7 +234,8 @@ export async function lerExcel(buf, nomeArq, carregarExcel) {
   if (!melhor) throw new Error(`Nenhuma aba de "${nomeArq}" tem colunas de código e descrição.`);
   return melhor;
 }
-export function lerCsv(texto, nomeArq) {
+export function lerCsv(texto, nomeArq) { return lerTabela(linhasCsv(texto), nomeArq); }
+export function linhasCsv(texto) {
   const t = texto.replace(/^﻿/, "");
   const sep = (t.split("\n")[0].match(/;/g) || []).length >= (t.split("\n")[0].match(/,/g) || []).length ? ";" : ",";
   const rows = []; let row = [], cel = "", aspas = false;
@@ -233,7 +248,7 @@ export function lerCsv(texto, nomeArq) {
     else cel += ch;
   }
   if (cel || row.length) { row.push(cel); rows.push(row); }
-  return lerTabela(rows, nomeArq);
+  return rows;
 }
 
 // ---------- casar com os produtos e montar o que gravar ----------

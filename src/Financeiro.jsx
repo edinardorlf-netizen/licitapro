@@ -367,7 +367,9 @@ function Lancar({ ctx, clientes, orcs, semConta, catsL, procs, pcs, pag, depois 
   );
 }
 
-const catPorCodigo = (catsL, cod) => (catsL.find((c) => c.codigo === cod) || {}).id || null;
+// Conta sugerida: a do código do plano completo; em outro plano, a primeira ativa daquela linha do DRE
+const DRE_DO_CODIGO = { "101": "receita", "4628": "cmv" };
+const catPorCodigo = (catsL, cod) => (catsL.find((c) => c.codigo === cod) || catsL.find((c) => c.ativo && c.dre === DRE_DO_CODIGO[cod]) || {}).id || null;
 
 /** Grade de parcelas editável + gravação (usada por "à mão", "de orçamento" e "de pedido de compra") */
 function Parcelas({ ctx, tipo = "receber", base, linhas, setLinhas, depois, limpar }) {
