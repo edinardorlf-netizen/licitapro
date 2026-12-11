@@ -24,6 +24,10 @@
 //  Risco: se quem está na frente também tiver o benefício (outra ME/EPP da região), não há desempate.
 // =====================================================================
 
+// Maior desconto (11/12/2026, BLL e BNC): com cfg.criterio = "desconto" o lance é um PERCENTUAL e ganha o maior.
+//  item.piso passa a ser o desconto MÁXIMO (%) do item: o robô nunca oferece mais que ele (nem 100% ou mais).
+//  difMinima e decremento são em pontos percentuais. A margem ME/EPP não é usada neste critério (só para menor preço).
+
 export const ESTRATEGIAS = {
   cobrir: { nome: "Cobrir sempre", desc: "Sempre que outra empresa passar à frente, cobre com o menor desconto possível, até o mínimo." },
   final: { nome: "Guardar para o fim", desc: "Só disputa quando o item entra na reta final (iminência, prorrogação ou tempo aleatório). Evita derrubar o preço cedo." },
@@ -31,6 +35,7 @@ export const ESTRATEGIAS = {
 };
 
 export const CONFIG_PADRAO = {
+  criterio: "preco", // "preco" (menor preço, em R$) ou "desconto" (maior desconto, em %)
   modo: "aberto", // "aberto" (lances até acabar, com prorrogação) ou "aberto_fechado" (fase aberta + tempo aleatório + lance fechado)
   difMinima: { tipo: "valor", valor: 0.01 }, // diferença mínima entre lances (edital)
   decremento: { tipo: "valor", valor: 0.01 }, // quanto o robô baixa a cada lance (nunca menos que a diferença mínima)
@@ -71,6 +76,47 @@ export function proximoLance(melhor, piso, cfg) {
   return alvo;
 }
 
+/** Próximo desconto (%) para superar `melhor`, ou null se não existir lance válido até o desconto máximo. */
+export function proximoDesconto(melhor, maximo, cfg) {
+  const difMin = Math.max(Number(cfg.difMinima?.valor) || 0, 0.01); // pontos percentuais
+  const passo = Math.max(Number(cfg.decremento?.valor) || 0, difMin);
+  const teto = cent(Math.floor(maximo * 100 + 1e-6) / 100); // arredonda para baixo: nunca passa do máximo
+  const limite = cent(Math.ceil((melhor + difMin) * 100 - 1e-6) / 100); // o menor desconto aceito pelo portal
+  let alvo = cent(Math.ceil((melhor + passo) * 100 - 1e-6) / 100);
+  if (alvo > teto) alvo = teto; // encosta no máximo
+  if (!(alvo >= limite) || alvo > teto || alvo >= 100) return null;
+  return alvo;
+}
+
+const pct = (v) => Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "%";
+
+/** Decisão no critério de maior desconto (as travas gerais já foram conferidas em `decidir`). */
+function decidirDesconto(item, cfg, agora, esperar, parar) {
+  const max = Number(item.piso);
+  if (!(max < 100)) return parar("Desconto máximo inválido (100% ou mais): o robô não lança.");
+  if (item.melhor != null && (!Number.isFinite(Number(item.melhor)) || item.melhor < 0 || item.melhor >= 100)) return parar("Melhor lance fora da faixa de percentual: o robô não lança.");
+  if (item.fase === "desempate") return esperar("Desempate no portal: em maior desconto, a pessoa decide.");
+  const naoPassa = () => parar(`Superar o desconto de ${pct(item.melhor)} passaria do máximo (${pct(max)}).`);
+  if (item.fase === "fechado") {
+    if (!item.elegivelFechado) return parar("Fora da faixa de quem pode dar o lance fechado.");
+    if (item.lanceFechadoDado) return parar("Lance fechado já enviado.");
+    if (cfg.lanceFechado !== "piso" && item.melhor == null) return esperar("Sem lance de referência ainda.");
+    const v = cfg.lanceFechado === "piso" ? cent(Math.floor(max * 100 + 1e-6) / 100) : proximoDesconto(item.melhor, max, cfg);
+    if (v == null) return naoPassa();
+    if (item.estrategia === "observar") return esperar(`Só observando: daria o lance fechado de ${pct(v)}.`);
+    return { acao: "lance", valor: v, motivo: "Lance fechado (maior desconto)." };
+  }
+  if (item.somosMelhor) return esperar("Já estamos com o melhor lance.");
+  if (item.melhor == null) return esperar("Sem lance de referência ainda.");
+  const valor = proximoDesconto(Number(item.melhor), max, cfg);
+  if (valor == null) return naoPassa();
+  if (item.estrategia === "final" && !(item.fase === "reta_final" || item.fase === "aleatorio" || (item.restante != null && item.restante <= cfg.retaFinal))) return esperar("Guardando para a reta final.");
+  if (item.ultimoNossoEm != null && agora - item.ultimoNossoEm < cfg.intervaloProprio) return esperar(`Intervalo mínimo entre nossos lances (faltam ${Math.ceil(cfg.intervaloProprio - (agora - item.ultimoNossoEm))} s).`);
+  if (item.ultimoOutroEm != null && agora - item.ultimoOutroEm < cfg.intervaloAposOutro) return esperar("Aguardando o intervalo após o lance de outra empresa.");
+  if (item.estrategia === "observar") return esperar(`Só observando: daria lance de ${pct(valor)}.`);
+  return { acao: "lance", valor, motivo: valor >= max - 0.0001 ? "Lance no desconto máximo (último possível)." : "Outra empresa passou à frente; cobrindo com o menor aumento de desconto." };
+}
+
 /**
  * item: {
  *   numero, piso, estrategia, ativo,
@@ -92,6 +138,8 @@ export function decidir(item, cfg, agora) {
   if (item.fase === "encerrado") return parar("Disputa do item encerrada.");
   if (item.fase === "aguardando") return esperar("Item ainda não abriu para lances.");
   if (item.lancesDados >= cfg.maxLances) return parar(`Limite de ${cfg.maxLances} lances no item atingido.`);
+
+  if (cfg.criterio === "desconto") return decidirDesconto(item, cfg, agora, esperar, parar);
 
   // Lance fechado (modo aberto e fechado): uma única oferta, se a empresa puder dar.
   if (item.fase === "fechado") {
