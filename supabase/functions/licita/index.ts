@@ -69,6 +69,27 @@ async function pcpGet(path: string): Promise<any> {
   return t ? JSON.parse(t) : null;
 }
 
+// ---------- Compras.gov.br (dados abertos do governo, sem chave) ----------
+// Só consulta o que é público. A página do processo e a sala têm captcha: o LicitaPro não entra lá;
+// chat e convocações chegam pelo aplicativo oficial Compras.gov.br, no celular de quem acompanha.
+// Se o serviço falhar, devolve null e o acompanhamento segue só pelo PNCP.
+const CGOV_API = "https://dadosabertos.compras.gov.br/modulo-contratacoes";
+async function comprasGovGet(recurso: string, params: Record<string, string>): Promise<any[] | null> {
+  try {
+    const r = await fetch(`${CGOV_API}/${recurso}?${new URLSearchParams(params)}`, { headers: { Accept: "application/json", "User-Agent": UA }, signal: AbortSignal.timeout(20_000) });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return Array.isArray(j?.resultado) ? j.resultado : null;
+  } catch (_) { return null; }
+}
+// Número da compra (17 dígitos: UASG + modalidade + número + ano), solto ou no link (…compra=…)
+const compraGovDe = (txt?: string | null) => ((txt || "").match(/[?&]compra=(\d{17})(?!\d)/i) || (txt || "").trim().match(/^(\d{17})$/) || [])[1] || null;
+async function acharCompraGov(idCompra: string): Promise<{ cnpj: string; ano: number; seq: number } | null> {
+  const r = await comprasGovGet("1.1_consultarContratacoes_PNCP_14133_Id", { tipo: "idCompra", codigo: idCompra });
+  const m = String(r?.[0]?.numeroControlePNCP || "").match(/^(\d{14})-\d-(\d+)\/(\d{4})$/);
+  return m ? { cnpj: m[1], seq: Number(m[2]), ano: Number(m[3]) } : null;
+}
+
 // ---------- Licitar Digital (API de parceiros, só consulta) ----------
 // Credenciais nos Secrets das Edge Functions: LICITAR_CLIENT_ID, LICITAR_CLIENT_SECRET e LICITAR_API_BASE
 // (homologação: https://app-qa.licitardigital.com.br/api/v1 · produção: https://app.licitardigital.com.br/api/v1).
@@ -385,10 +406,13 @@ async function verificarProcesso(p: any, opts: { inicial?: boolean } = {}) {
   }
   const movsAntesPncp = movs.length;
 
+  // Compras.gov.br: os dados abertos trazem o resultado de todos os itens de uma vez (o PNCP é um por um).
+  let resGov: any[] | null = null;
   // ---- PNCP ---- (no máximo a cada ~10 min, mesmo quando o portal é conferido a cada 2 min)
   const pncpDevido = inicial || !p.pncp_checado_em || Date.now() - Date.parse(p.pncp_checado_em) > 9 * 60e3;
   if (p.cnpj && p.ano && p.seq && pncpDevido) {
     upd.pncp_checado_em = new Date().toISOString();
+    if (p.portal === "comprasgov" && p.controle_pncp) resGov = await comprasGovGet("3.1_consultarResultadoItensContratacoes_PNCP_14133_Id", { tipo: "numeroControlePNCPCompra", codigo: p.controle_pncp });
     const base = `/orgaos/${p.cnpj}/compras/${p.ano}/${p.seq}`;
     const det = await pncpGet(`/api/consulta/v1${base}`);
     if (det) {
@@ -409,6 +433,13 @@ async function verificarProcesso(p: any, opts: { inicial?: boolean } = {}) {
         if (path) { upd.pcp_path = path; upd.pcp_codigo = pcpCodigoDe(path); p.pcp_path = path; p.pcp_codigo = upd.pcp_codigo; }
       }
       if (!p.pcp_path && det.dataEncerramentoProposta) upd.data_sessao = brt(det.dataEncerramentoProposta);
+      // Compras.gov.br: a data da sessão só vem do PNCP. Se mudou, avisa e os lembretes valem para a data nova.
+      const sessaoNova = upd.data_sessao ? Date.parse(String(upd.data_sessao)) : NaN;
+      if (!inicial && p.portal === "comprasgov" && p.data_sessao && sessaoNova && sessaoNova !== Date.parse(p.data_sessao)) {
+        add({ fonte: "pncp", tipo: "situacao", titulo: `📅 A sessão mudou para ${fmtDT(new Date(sessaoNova).toISOString())}`, detalhe: `Antes: ${fmtDT(p.data_sessao)}.`, ocorrido_em: new Date().toISOString(), importante: true, chave: `sessao-mudou-${Date.parse(p.data_sessao)}-${sessaoNova}` });
+        Object.assign(upd, { lembrete_24h: false, lembrete_1h: false });
+        Object.assign(p, { lembrete_24h: false, lembrete_1h: false });
+      }
       if (!inicial && p.situacao_pncp && det.situacaoCompraNome && p.situacao_pncp !== det.situacaoCompraNome) {
         add({ fonte: "pncp", tipo: "situacao", titulo: `Situação no PNCP: ${det.situacaoCompraNome}`, ocorrido_em: new Date().toISOString(), importante: true, chave: `pncp-sit-${hash(det.situacaoCompraNome + det.dataAtualizacaoGlobal)}` });
       }
@@ -479,7 +510,7 @@ async function verificarProcesso(p: any, opts: { inicial?: boolean } = {}) {
         // Resultados dos itens que a empresa disputa
         const alvo = linhas.filter((l) => l.tem_resultado && !porNum.get(l.numero)?.resultado_fornecedor)
           .sort((a, b) => Number(!!porNum.get(b.numero)?.participar) - Number(!!porNum.get(a.numero)?.participar));
-        for (const l of alvo.slice(0, 6)) {
+        for (const l of resGov?.length ? [] : alvo.slice(0, 6)) {
           if (Date.now() > limiteExec - 20000) break;
           const res: any[] = (await pncpGet(`/api/pncp/v1${base}/itens/${l.numero}/resultados`)) || [];
           const r = res.find((x) => x.situacaoCompraItemResultadoId !== 2) || res[0];
@@ -493,6 +524,34 @@ async function verificarProcesso(p: any, opts: { inicial?: boolean } = {}) {
         }
         upd.pncp_atualizacao = det.dataAtualizacaoGlobal;
       }
+    }
+  }
+
+  // ---- Compras.gov.br: resultado dos itens (dados abertos) ----
+  if (resGov?.length) {
+    const { data: its } = await db.from("itens").select("numero,participar,resultado_fornecedor,nosso_vence").eq("processo_id", p.id);
+    const porN = new Map((its || []).map((i: any) => [i.numero, i]));
+    const vencedor = new Map<number, any>();
+    for (const r of resGov) {
+      if (Number(r.situacaoCompraItemResultadoId) === 2) continue; // resultado cancelado
+      const a = vencedor.get(r.numeroItemPncp);
+      const ordem = (x: any) => Number(x.ordemClassificacaoSrp || 1) * 1000 - Number(x.sequencialResultado || 0); // 1º colocado; entre iguais, o resultado mais novo
+      if (!a || ordem(r) < ordem(a)) vencedor.set(r.numeroItemPncp, r);
+    }
+    const gravar: { numero: number; patch: Record<string, unknown> }[] = [];
+    for (const [numero, r] of vencedor) {
+      const it: any = porN.get(numero);
+      const nome = r.nomeRazaoSocialFornecedor || r.niFornecedor;
+      if (!it || !nome || it.resultado_fornecedor === nome) continue;
+      const valor = r.valorUnitarioHomologado ?? null;
+      const nosso = ehNosso(`${nome} ${r.niFornecedor || ""}`, empresa);
+      gravar.push({ numero, patch: { resultado_fornecedor: nome, resultado_valor: valor, ...(nosso ? { nosso_vence: true } : {}) } });
+      if (nosso || it.participar) add({ fonte: "portal", tipo: "resultado", titulo: nosso ? `🏆 Vocês venceram o item ${numero}` : `Item ${numero}: vencedor ${nome}`, detalhe: [valor != null ? `Valor unitário homologado: ${money(valor)}` : null, !nosso && it.nosso_vence ? "Esse item estava marcado como ganho por vocês: confira." : null].filter(Boolean).join(" · ") || null, ocorrido_em: new Date().toISOString(), importante: true, chave: `cgov-res-${numero}-${hash(nome)}` });
+    }
+    for (let i = 0; i < gravar.length; i += 20) {
+      const rs = await Promise.all(gravar.slice(i, i + 20).map((g) => db.from("itens").update(g.patch).eq("processo_id", p.id).eq("numero", g.numero)));
+      const ruim = rs.find((x) => x.error);
+      if (ruim) throw new Error(`Erro ao salvar resultados: ${ruim.error!.message}`);
     }
   }
 
@@ -736,8 +795,11 @@ async function verificarProcesso(p: any, opts: { inicial?: boolean } = {}) {
   const agora = Date.now();
   const sess = upd.data_sessao ? Date.parse(String(upd.data_sessao)) : p.data_sessao ? Date.parse(p.data_sessao) : null;
   if (!inicial && sess && sess > agora) {
+    const marc = p.checklist || {};
+    const faltas = p.portal === "comprasgov" ? [!marc.minimo && "cadastrar o valor final mínimo no Compras.gov.br", !marc.app && "ligar as notificações do processo no aplicativo Compras.gov.br"].filter(Boolean) : [];
+    const faltaGov = faltas.length ? `Falta: ${faltas.join("; ")}.` : null;
     if (!p.lembrete_24h && sess - agora < 24 * 3600e3 && sess - agora > 2 * 3600e3) {
-      add({ fonte: "lembrete", tipo: "lembrete", titulo: `Sessão amanhã: ${fmtDT(new Date(sess).toISOString())}`, ocorrido_em: new Date().toISOString(), importante: true, chave: `lemb-24-${sess}` });
+      add({ fonte: "lembrete", tipo: "lembrete", titulo: `Sessão amanhã: ${fmtDT(new Date(sess).toISOString())}`, detalhe: faltaGov, ocorrido_em: new Date().toISOString(), importante: true, chave: `lemb-24-${sess}` });
       upd.lembrete_24h = true;
     }
     if (!p.lembrete_1h && sess - agora <= 75 * 60e3) {
@@ -1017,6 +1079,7 @@ async function cadastrar(contaId: string, entrada: string, email: string | null,
   const mApp = txt.match(/pncp\.gov\.br\/app\/editais\/(\d{14})\/(\d{4})\/(\d+)/i);
   const mCtrl = txt.match(/(\d{14})-\d-(\d{1,7})\/(\d{4})/);
   const mLic = txt.match(/(?:licitardigital|ammlicita)[^\s]*\/pesquisa\/(\d+)/i);
+  const compraGov = compraGovDe(txt.replace(/^\s*id[:#]?\s*/i, ""));
   pcpPath = pcpPathDe(txt);
   // Só o número (ID do processo no portal), ex.: "117160" ou "ID: 117160"
   const mId = !mApp && !mCtrl && !pcpPath && !mLic ? txt.replace(/[\s.\-\/]/g, "").match(/^(?:id[:#]?)?(\d{4,20})$/i) : null;
@@ -1025,6 +1088,10 @@ async function cadastrar(contaId: string, entrada: string, email: string | null,
   else if (pcpPath) {
     const { data } = await db.from("editais").select("*").eq("conta_id", contaId).ilike("link_origem", `%${pcpPath}%`).limit(1);
     edital = data && data[0];
+  } else if (compraGov) {
+    // Compras.gov.br: os dados abertos do governo dizem na hora qual é o processo no PNCP.
+    const r = await acharCompraGov(compraGov) || await buscarPorId(compraGov, "comprasgov", dataDica, contaId);
+    cnpj = r.cnpj; ano = r.ano; seq = r.seq;
   } else if (mLic || mId) {
     const r = await buscarPorId(mLic ? mLic[1] : mId![1], mLic ? "licitar" : (portalK || "outro"), dataDica, contaId);
     cnpj = r.cnpj; ano = r.ano; seq = r.seq;
@@ -1096,12 +1163,6 @@ async function cadastrar(contaId: string, entrada: string, email: string | null,
 }
 
 // ---------- Entrada ----------
-// Permissão por área, igual ao app (perm/alt em App.jsx): o administrador da conta vê e altera tudo;
-// os demais precisam de "<área>" (Ver) e, para mudar dados, também de "<área>_alterar" (painel Auraxis).
-const podeVer = (m: any, a: string) => m?.papel === "admin" || m?.permissoes?.[a] === true;
-const podeAlterar = (m: any, a: string) => m?.papel === "admin" || (m?.permissoes?.[a] === true && m?.permissoes?.[`${a}_alterar`] === true);
-const SEM_PERMISSAO = (o: string) => ({ erro: `Seu usuário não tem permissão para ${o}. Peça ao administrador.` });
-
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const url = new URL(req.url);
@@ -1131,13 +1192,12 @@ Deno.serve(async (req) => {
     const { data: u } = await db.auth.getUser(token);
     const email = (u?.user?.email || "").toLowerCase();
     if (!email) return json({ erro: "Faça login novamente." }, 401);
-    const { data: membro } = await db.from("equipe").select("papel,ativo,conta_id,permissoes,contas(ativa)").eq("email", email).maybeSingle();
+    const { data: membro } = await db.from("equipe").select("papel,ativo,conta_id,contas(ativa)").eq("email", email).maybeSingle();
     if (!membro || !membro.ativo || !(membro as any).contas?.ativa) return json({ erro: "Seu acesso ainda não foi liberado pelo administrador." }, 403);
 
     const body = await req.json().catch(() => ({}));
     if (body.acao === "cadastrar") {
-      // Cadastrar cria um processo: vale quem altera o Acompanhamento ou a Busca de Editais ("Vamos acompanhar" no edital).
-      if (!podeAlterar(membro, "processos") && !podeAlterar(membro, "radar")) return json(SEM_PERMISSAO("cadastrar processos"), 403);
+      if (membro.papel === "acompanha") return json({ erro: "Seu perfil só acompanha disputas. Peça a alguém da equipe para cadastrar." }, 403);
       const emp = typeof body.empresa_id === "string" && /^[0-9a-f-]{36}$/i.test(body.empresa_id) ? body.empresa_id : null;
       const portalK = typeof body.portal === "string" && /^[a-z-]{2,15}$/.test(body.portal) ? body.portal : null;
       const dataDica = typeof body.data === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.data) ? body.data : null;
@@ -1148,7 +1208,6 @@ Deno.serve(async (req) => {
       return json({ ok: true, enviados });
     }
     if (body.acao === "verificar") {
-      if (!podeVer(membro, "processos")) return json(SEM_PERMISSAO("ver o Acompanhamento"), 403);
       const { data: p } = await db.from("processos").select("*").eq("id", body.id).eq("conta_id", membro.conta_id).maybeSingle();
       if (!p) return json({ erro: "Processo não encontrado." }, 404);
       return json(await verificarProcesso(p));

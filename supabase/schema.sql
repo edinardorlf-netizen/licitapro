@@ -3333,3 +3333,9 @@ create policy "alterar" on public.fin_dividas_plano for all to authenticated usi
 
 -- Migração robo_estacoes_navegador (09/12/2026): navegador do robô escolhido pela nuvem (robô v17 obedece antes do config.env)
 alter table public.robo_estacoes add column if not exists navegador text check (navegador in ('chrome','msedge'));
+
+-- =====================================================================
+-- Migração processos_checklist (11/12/2026): passos feitos pela equipe em cada processo.
+-- Compras.gov.br: { minimo: valor final mínimo cadastrado, app: notificações do aplicativo ligadas }
+-- =====================================================================
+alter table public.processos add column if not exists checklist jsonb not null default '{}'::jsonb;

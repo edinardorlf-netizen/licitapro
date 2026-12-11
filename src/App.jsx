@@ -1549,7 +1549,7 @@ function DadosProcesso({ id, ctx, contrato }) {
 const PORTAIS_CADASTRO = [
   { k: "pcp", auto: true, id: "o número que fica no fim do link do processo (ex.: …/pe-39-2026-345678 → 345678)", nota: "Informe o ID do processo no Portal de Compras Públicas (ou cole o link). O robô acha o processo no PNCP e acompanha o chat, os lances e os documentos." },
   { k: "licitar", id: "o “ID” que aparece no topo da página do processo (ex.: 117160)", nota: "O Licitar Digital bloqueia acesso automático com login, então informe o ID do processo (aparece em “ID:” na página dele) ou cole o link. O robô acha o processo no PNCP e acompanha por lá." },
-  { k: "comprasgov", id: "o número da compra que aparece no link (…compra=…)", nota: "Informe o número da compra, o link do processo ou o número de controle do PNCP. A entrada automática com login ainda não está disponível." },
+  { k: "comprasgov", semData: true, id: "o número de 17 dígitos que aparece no link, depois de “compra=”", nota: "Cole o link do processo no Compras.gov.br ou informe o número da compra: o LicitaPro acha na hora. Também aceita o número de controle do PNCP." },
   { k: "bll", nota: "A BLL embaralha o número do processo no link, então para a BLL cole o link do processo no PNCP ou o número de controle (aparece na página do processo no portal)." },
   { k: "licitacoes-e", id: "o número da licitação (Nº Licitação)", nota: "Informe o número da licitação no Licitações-e, o link do processo ou o número de controle do PNCP." },
   { k: "outro", nota: "Cole o link do processo no PNCP (pncp.gov.br/app/editais/…) ou o número de controle do PNCP." },
@@ -1693,7 +1693,7 @@ function NovoProcesso({ ctx, onClose }) {
                 : <textarea id="np-link" className="input" rows={3} value={v} onChange={(e) => setV(e.target.value)} placeholder="https://pncp.gov.br/app/editais/…" />}
               {portalSel.id && <small className="hint">É {portalSel.id}.</small>}
             </div>
-            {portalSel.id && (
+            {portalSel.id && !portalSel.semData && (
               <div className="field">
                 <label htmlFor="np-data">Publicado em <span style={{ fontWeight: 400, color: "var(--muted)" }}>(opcional, ajuda a achar mais rápido)</span></label>
                 <input id="np-data" className="input" type="date" value={dataPub} onChange={(e) => setDataPub(e.target.value)} style={{ maxWidth: 200 }} />
@@ -1702,7 +1702,7 @@ function NovoProcesso({ ctx, onClose }) {
             <label className="toggle" style={{ whiteSpace: "normal" }}><input type="checkbox" checked={fav} onChange={(e) => setFav(e.target.checked)} />⭐ Vamos participar (ainda não enviamos a proposta)</label>
             {err && <p className="err">{err}</p>}
             <div className="row-inline">
-              <button className="btn" disabled={busy}>{busy ? <><span className="spin" />Buscando o processo… (pelo ID pode levar até 1 minuto)</> : "Cadastrar e acompanhar"}</button>
+              <button className="btn" disabled={busy}>{busy ? <><span className="spin" />Buscando o processo… {portalSel.semData ? "" : "(pelo ID pode levar até 1 minuto)"}</> : "Cadastrar e acompanhar"}</button>
               <button type="button" className="btn ghost" disabled={busy} onClick={() => { setErr(""); setPasso("portal"); }}>Voltar</button>
             </div>
           </form>
@@ -1716,6 +1716,36 @@ function NovoProcesso({ ctx, onClose }) {
 /* ============================================================
    Detalhe do processo
    ============================================================ */
+/* Compras.gov.br: o LicitaPro lê só os dados públicos (a sala tem captcha). Estes dois passos são feitos pela equipe. */
+const GOV_PASSOS = [
+  { k: "minimo", nome: "Valor final mínimo cadastrado na proposta", dica: "Ao cadastrar a proposta no Compras.gov.br, procure o campo de valor final mínimo: com ele, o próprio portal envia os lances até o seu limite. Se o campo não aparecer, os lances são dados à mão." },
+  { k: "app", nome: "Notificações do processo ligadas no aplicativo", dica: "No aplicativo Compras.gov.br (Android ou iPhone), favorite o processo e ligue as notificações. As mensagens do pregoeiro chegam por lá, não pelo LicitaPro." },
+];
+function ComprasGovLembretes({ p, pode, salvar }) {
+  const [busy, setBusy] = useState(false);
+  const marc = p.checklist || {};
+  const faltam = GOV_PASSOS.filter((x) => !marc[x.k]).length;
+  const depois = p.data_sessao && Date.parse(p.data_sessao) < Date.now();
+  if (p.etapa === "concluido" || (depois && !faltam)) return null;
+  const marcar = async (k, sim) => {
+    setBusy(true);
+    await salvar({ checklist: { ...marc, [k]: sim } }, sim ? "Marcado como feito" : "Desmarcado");
+    setBusy(false);
+  };
+  return (
+    <div className="card stack" style={{ gap: 10 }}>
+      <b>{faltam ? `⚠ Antes da sessão no Compras.gov.br: ${faltam === 1 ? "falta 1 passo" : `faltam ${faltam} passos`}` : "✓ Pronto para a sessão no Compras.gov.br"}</b>
+      {GOV_PASSOS.map((x) => (
+        <div key={x.k}>
+          <label className="toggle" style={{ whiteSpace: "normal" }}><input type="checkbox" checked={!!marc[x.k]} disabled={!pode || busy} onChange={(e) => marcar(x.k, e.target.checked)} />{x.nome}</label>
+          {!marc[x.k] && <div className="hint">{x.dica}</div>}
+        </div>
+      ))}
+      <p className="hint" style={{ margin: 0 }}>O LicitaPro avisa suspensão, mudança de data, documentos e resultado. Mensagens do pregoeiro, só pelo aplicativo ou pelo portal.</p>
+    </div>
+  );
+}
+
 function Processo({ id, ctx, onBack, abaInicial }) {
   const { pode, email, equipe, notify } = ctx;
   // Itens, cotação, edital e proposta: quem altera Proposta também altera aqui; itens ganhos: também quem altera Contratos
@@ -1897,6 +1927,8 @@ function Processo({ id, ctx, onBack, abaInicial }) {
         </div>
         {p.portal === "licitar" && <p className="hint">No Licitar Digital, o robô acompanha pelo PNCP: situação, itens, documentos e resultados. O chat da sessão fica só no portal.</p>}
       </div>
+
+      {p.portal === "comprasgov" && <ComprasGovLembretes p={p} pode={pode} salvar={salvar} />}
 
       <div className="seg" role="tablist" style={{ alignSelf: "flex-start" }}>
         <button role="tab" aria-selected={aba === "mov"} className={aba === "mov" ? "on" : ""} onClick={() => setAba("mov")}>Movimentações ({movs.filter((m) => !m.historico).length})</button>
