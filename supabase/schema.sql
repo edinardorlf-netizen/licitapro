@@ -3339,3 +3339,32 @@ alter table public.robo_estacoes add column if not exists navegador text check (
 -- Compras.gov.br: { minimo: valor final mínimo cadastrado, app: notificações do aplicativo ligadas }
 -- =====================================================================
 alter table public.processos add column if not exists checklist jsonb not null default '{}'::jsonb;
+
+-- =====================================================================
+-- Migração contas_modulos (11/12/2026): módulos por cliente. contas.modulos = lista do que a conta tem além do pacote base
+-- ('demandas','orcamentos','prospeccao','financeiro','site'); conta nova começa só com o base. Só a Auraxis muda (licita-contas).
+-- =====================================================================
+alter table public.contas add column if not exists modulos jsonb not null default '[]'::jsonb check (jsonb_typeof(modulos) = 'array');
+create or replace function public.conta_tem(p text)
+returns boolean language sql stable security definer set search_path to 'public' as $$
+  select p not in ('demandas','orcamentos','prospeccao','financeiro','site')
+    or exists (select 1 from contas c where c.id = public.minha_conta()
+      and c.modulos ? p and (p not in ('prospeccao','site') or c.modulos ? 'orcamentos'));
+$$;
+revoke execute on function public.conta_tem(text) from public, anon;
+grant execute on function public.conta_tem(text) to authenticated, service_role;
+-- tem_perm(p) e pode_alterar(a) passaram a exigir conta_tem(área) antes da permissão (vale também para o administrador da conta):
+create or replace function public.tem_perm(p text)
+returns boolean language sql stable security definer set search_path to 'public' as $$
+  select public.conta_tem(regexp_replace(p, '_alterar$', '')) and (public.is_admin() or exists (
+    select 1 from equipe e join contas k on k.id = e.conta_id and k.ativa
+    where e.email = lower(coalesce(auth.jwt()->>'email', '')) and e.ativo
+      and coalesce((e.permissoes->>p)::boolean, false)
+  ));
+$$;
+create or replace function public.pode_alterar(a text)
+returns boolean language sql stable security definer set search_path to 'public' as $$
+  select public.conta_tem(a) and (public.is_admin() or (public.is_equipe() and public.tem_perm(a) and public.tem_perm(a || '_alterar')));
+$$;
+-- meu_acesso(): conta também devolve 'modulos'. Regras restritivas "modulo site" (site_produtos, site_publicacoes) e
+-- "modulo prospeccao" (prospects, prospeccao_segmentos, prospeccao_cidades) com conta_tem(...).

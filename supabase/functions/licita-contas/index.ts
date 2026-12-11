@@ -38,6 +38,8 @@ const AREAS = ["radar", "processos", "proposta", "robo", "contratos", "demandas"
 const SEM_ALTERAR = ["agenda", "robo_lance"];
 const PERM_IDS = [...AREAS, ...AREAS.filter((a) => !SEM_ALTERAR.includes(a)).map((a) => `${a}_alterar`)];
 const INICIAL: Record<string, boolean> = Object.fromEntries(PERM_IDS.map((k) => [k, k === "processos" || k === "contratos"]));
+// Módulos que a Auraxis liga por cliente; o resto é do pacote base (a mesma lista está em src/util.js e em conta_tem, no banco)
+const MODULOS = ["demandas", "orcamentos", "prospeccao", "financeiro", "site"];
 const PERM: Record<string, Record<string, boolean>> = { admin: {}, equipe: INICIAL };
 
 async function sha256(t: string) {
@@ -85,11 +87,11 @@ async function uidDe(email: string, uid?: string | null) {
 
 async function contas(q: Quem) {
   exigir(q.auraxis);
-  const { data: cs } = await db.from("contas").select("id,codigo,nome,cidade,uf,logo,ativa,criado_em,robo_hash").order("nome");
+  const { data: cs } = await db.from("contas").select("id,codigo,nome,cidade,uf,logo,ativa,criado_em,robo_hash,modulos").order("nome");
   const { data: eq } = await db.from("equipe").select("conta_id,ativo");
   const n = new Map<string, number>();
   for (const e of eq || []) if (e.ativo) n.set(e.conta_id, (n.get(e.conta_id) || 0) + 1);
-  return { contas: (cs || []).map((c: any) => ({ id: c.id, codigo: c.codigo, nome: c.nome, cidade: c.cidade, uf: c.uf, logo: c.logo, ativa: c.ativa, criado_em: c.criado_em, tem_robo: !!c.robo_hash, pessoas: n.get(c.id) || 0 })) };
+  return { contas: (cs || []).map((c: any) => ({ id: c.id, codigo: c.codigo, nome: c.nome, cidade: c.cidade, uf: c.uf, logo: c.logo, ativa: c.ativa, criado_em: c.criado_em, modulos: c.modulos, tem_robo: !!c.robo_hash, pessoas: n.get(c.id) || 0 })) };
 }
 
 async function contaCriar(q: Quem, b: any) {
@@ -126,6 +128,11 @@ async function contaAlterar(q: Quem, b: any) {
     patch.logo = b.logo;
   }
   if (typeof b.ativa === "boolean") { exigir(q.auraxis, "Só o administrador Auraxis liga ou desliga contas."); patch.ativa = b.ativa; }
+  if (Array.isArray(b.modulos)) {
+    exigir(q.auraxis, "Só o administrador Auraxis muda os módulos.");
+    const m = MODULOS.filter((k) => b.modulos.includes(k));
+    patch.modulos = m.filter((k) => !["prospeccao", "site"].includes(k) || m.includes("orcamentos"));
+  }
   if (!Object.keys(patch).length) return { ok: true };
   const { error } = await db.from("contas").update(patch).eq("id", c.id);
   if (error) throw new Erro(error.message, 500);

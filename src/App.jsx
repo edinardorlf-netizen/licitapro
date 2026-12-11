@@ -36,7 +36,7 @@ import Orcamentos from "./Orcamentos.jsx";
 import Financeiro from "./Financeiro.jsx";
 import SitePagina from "./SiteLoja.jsx";
 import {
-  sb, appUrl, portal, PORTAIS, ETAPAS, etapa, ATIVAS, A_LANCAR, ACOMPANHANDO, CATEGORIAS, RESULTADOS, resultado, ganhou, PAPEIS, PERMISSOES, temPerm, podeAlterar, algumaAlteracao, fmtData, fmtDataCurta, fmtHora, fmtDH, diaChave, hojeChave,
+  sb, appUrl, portal, PORTAIS, ETAPAS, etapa, ATIVAS, A_LANCAR, ACOMPANHANDO, CATEGORIAS, RESULTADOS, resultado, ganhou, PAPEIS, PERMISSOES, contaTem, temPerm, podeAlterar, algumaAlteracao, fmtData, fmtDataCurta, fmtHora, fmtDH, diaChave, hojeChave,
   diaLongo, falta, brl, num, parseNum, fmtIn, errMsg, chamarRobo, iniciais,
 } from "./util.js";
 
@@ -552,9 +552,11 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   const eu = equipe.find((p) => p.email === email);
   const admin = papel === "admin";
   // O administrador da conta vê tudo; os demais só as áreas liberadas pela Auraxis (painel Auraxis)
-  const perm = (k) => admin || !!(eu && temPerm(eu.permissoes, k));
+  // …e só nos módulos que a conta tem (contas.modulos, painel Auraxis)
+  const modulo = (k) => contaTem(conta && conta.modulos, k);
+  const perm = (k) => modulo(k) && (admin || !!(eu && temPerm(eu.permissoes, k)));
   // Alterar é por área (painel Auraxis): alt("processos"), alt("contratos")…; podeEquipe = altera alguma área
-  const alt = (k) => admin || !!(eu && podeAlterar(eu.permissoes, k));
+  const alt = (k) => modulo(k) && (admin || !!(eu && podeAlterar(eu.permissoes, k)));
   const podeEquipe = admin || !!(eu && algumaAlteracao(eu.permissoes));
   const pode = podeEquipe && !celular; // edição completa só no computador
 
@@ -604,24 +606,25 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   const ir = (t) => { setProcId(null); setTab(t); };
   const totalNV = Object.values(naoVistas).reduce((a, r) => a + Number(r.importantes || 0), 0);
   // celular: só monitoramento (robô, produtos e reequilíbrio ficam no computador)
-  const abas = TABS_APP.filter((t) => (!celular || !t.pc) && (!PERM_ABA[t.id] || perm(PERM_ABA[t.id])));
+  const abas = TABS_APP.filter((t) => (!celular || !t.pc) && modulo(t.id) && (!PERM_ABA[t.id] || perm(PERM_ABA[t.id])));
   // Celular (aprovado pelo dono em 02/12/2026, para todos os perfis): ícone + nome curto.
   // Até 5 seções cabem todas; com mais, ficam 4 atalhos e o resto vai para "Mais".
   const soIcones = false;
   const fixas = abas.length <= 5 ? abas : abas.filter((t) => BNAV_FIXAS.includes(t.id)).slice(0, 4);
   const outras = abas.filter((t) => !fixas.includes(t));
-  const ctx = { session, email, papel, admin, perm, alt, pode, podeEquipe, celular, equipe, config, empresas, procs, naoVistas, carregar, notify, abrir, ir, setConfig, conta, abrirAuraxis };
+  const ctx = { session, email, papel, admin, perm, alt, modulo, pode, podeEquipe, celular, equipe, config, empresas, procs, naoVistas, carregar, notify, abrir, ir, setConfig, conta, abrirAuraxis };
   // Aba sem permissão (ex.: link antigo): vai para a primeira liberada
   useEffect(() => {
     if (!admin && !eu) return; // ainda carregando a equipe
     if (!(tab === "disputa" && perm("robo")) && !abas.some((t) => t.id === tab)) { setProcId(null); setTab(abas[0] ? abas[0].id : "ajustes"); }
-  }, [tab, admin, eu && JSON.stringify(eu.permissoes), celular]);
+  }, [tab, admin, eu && JSON.stringify(eu.permissoes), celular, conta && JSON.stringify(conta.modulos)]);
 
   // Cada tela recebe "pode" (computador) e "podeEquipe" (qualquer aparelho) da sua própria área
   const ctxDe = (k) => ({ ...ctx, pode: alt(k) && !celular, podeEquipe: alt(k) });
   let tela;
   if (!admin && !eu) tela = <div className="card empty">Carregando…</div>;
   else if (procId && perm("processos")) tela = <Processo key={`${procId}-${abaIni || ""}`} id={procId} abaInicial={abaIni} ctx={ctxDe("processos")} onBack={() => { setProcId(null); setAbaIni(null); carregar(); }} />;
+  else if (!modulo(tab)) tela = <div className="card empty">Carregando…</div>; // módulo que a conta não tem: a aba troca sozinha
   else if (tab === "catalogo") tela = <Catalogo ctx={ctxDe("catalogo")} />;
   else if (tab === "reequilibrio") tela = <Reequilibrio ctx={ctxDe("reequilibrio")} />;
   else if (tab === "inicio") tela = <Inicio ctx={ctx} />;
@@ -2648,7 +2651,7 @@ function Equipe({ equipe, admin, notify, carregar, email, conta }) {
     catch (e2) { notify(errMsg(e2)); }
   };
   const upd = async (m, patch, msg) => { const { error } = await sb.from("equipe").update(patch).eq("email", m.email); if (error) return notify(errMsg(error)); if (msg) notify(msg); carregar(); };
-  const resumo = (m) => (m.papel === "admin" ? "Administrador: vê e altera tudo" : PERMISSOES.filter((p) => temPerm(m.permissoes, p.id)).map((p) => p.nome.split(" (")[0] + (podeAlterar(m.permissoes, p.id) ? " (altera)" : "")).join(" · ") || "Nenhuma área liberada");
+  const resumo = (m) => (m.papel === "admin" ? "Administrador: vê e altera tudo" : PERMISSOES.filter((p) => contaTem(conta && conta.modulos, p.id) && temPerm(m.permissoes, p.id)).map((p) => p.nome.split(" (")[0] + (podeAlterar(m.permissoes, p.id) ? " (altera)" : "")).join(" · ") || "Nenhuma área liberada");
   return (
     <div className="card form">
       <div className="card-h" style={{ marginBottom: 0 }}><h2>Equipe</h2><small>{equipe.filter((m) => m.ativo).length} com acesso</small></div>

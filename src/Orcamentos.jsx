@@ -81,7 +81,7 @@ export default function Orcamentos({ ctx }) {
     <div className="stack">
       <div className="top"><div><h1>Orçamentos</h1><p>Vendas para clientes particulares, com preço pelo custo e saldo do estoque</p></div></div>
       <div className="seg cats" role="tablist" style={{ alignSelf: "flex-start" }}>
-        {SUBS.filter(([k]) => (pode || !["novo", "ajustes", "cadastro"].includes(k))).map(([k, nome]) => (
+        {SUBS.filter(([k]) => (k !== "prospeccao" || !ctx.modulo || ctx.modulo("prospeccao")) && (pode || !["novo", "ajustes", "cadastro"].includes(k))).map(([k, nome]) => (
           <button key={k} role="tab" aria-selected={sub === k} className={sub === k ? "on" : ""} onClick={() => (k === "cadastro" ? abrirCadastro() : setSub(k))}>{nome}</button>
         ))}
       </div>
@@ -99,7 +99,7 @@ export default function Orcamentos({ ctx }) {
         onSalvo={() => carregar(["clientes"])} onFechar={cadastro.cliente || cadastro.prospect ? () => setSub(cadastro.prospect ? "prospeccao" : "clientes") : null}
         onOrcamento={(id) => { setEditando(null); setClienteNovo(id); setSub("novo"); }} onAbrirCliente={(c) => abrirCadastro({ cliente: c })} />}
       {pronto && sub === "clientes" && <Clientes ctx={ctx} pode={pode} cfg={cfg} clientes={clientes} onAbrir={(c) => abrirCadastro(c ? { cliente: c } : {})} />}
-      {pronto && sub === "prospeccao" && <Prospeccao ctx={ctx} pode={pode} clientes={clientes} onClientes={() => carregar(["clientes"])} onOrcamento={(id) => { setEditando(null); setClienteNovo(id); setSub("novo"); }}
+      {pronto && sub === "prospeccao" && (!ctx.modulo || ctx.modulo("prospeccao")) && <Prospeccao ctx={ctx} pode={pode} clientes={clientes} onClientes={() => carregar(["clientes"])} onOrcamento={(id) => { setEditando(null); setClienteNovo(id); setSub("novo"); }}
         onCadastrar={(p) => { const c = p.cliente_id && (clientes || []).find((x) => x.id === p.cliente_id); abrirCadastro(c ? { cliente: c } : { prospect: p }); }} />}
       {pronto && sub === "painel" && <Painel orcs={orcs} cfg={cfg} />}
       {pronto && sub === "estoque" && <Estoque ctx={ctx} pode={pode} prods={prods} cfg={cfg} ult={ultImp} celular={celular} onMudou={() => carregar(["prods"])} />}

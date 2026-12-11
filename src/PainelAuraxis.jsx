@@ -6,7 +6,7 @@
 // Tudo passa pela função licita-contas (o banco não deixa uma conta ver a outra).
 // =====================================================================
 import React, { useState, useEffect, useCallback } from "react";
-import { sb, chamarRobo, errMsg, PAPEIS, PERMISSOES, temPerm, podeAlterar, fmtData } from "./util.js";
+import { sb, chamarRobo, errMsg, PAPEIS, PERMISSOES, MODULOS, PACOTE_BASE, contaTem, temPerm, podeAlterar, fmtData } from "./util.js";
 import { codigoConta, LinkConta, prenderAparelho, useAparelho } from "./Acesso.jsx";
 
 const contas = (body) => chamarRobo(body, "licita-contas");
@@ -29,7 +29,8 @@ async function reduzirLogo(arq) {
    muda; o administrador da conta vê tudo e não aparece aqui. Vale também no banco (regras por permissão). */
 const ka = (id) => `${id}_alterar`;
 const marcadas = (p) => Object.fromEntries(PERMISSOES.flatMap((x) => [[x.id, temPerm(p.permissoes, x.id)], ...(x.soVer ? [] : [[ka(x.id), podeAlterar(p.permissoes, x.id)]])]));
-function TabelaPermissoes({ lista, notify, onSalvo }) {
+function TabelaPermissoes({ lista, modulos, notify, onSalvo }) {
+  const areas = PERMISSOES.filter((x) => contaTem(modulos, x.id)); // só as áreas dos módulos que a conta tem
   const pessoas = lista.filter((p) => p.papel !== "admin");
   const inicial = () => Object.fromEntries(pessoas.map((p) => [p.email, marcadas(p)]));
   const [perm, setPerm] = useState(inicial);
@@ -47,7 +48,7 @@ function TabelaPermissoes({ lista, notify, onSalvo }) {
     setBusy(false);
   };
   // "Tudo"/"Só ver" não mexem no lance real (perigo): ele só se marca um a um.
-  const tudo = (email, v, alterar = v) => setPerm({ ...perm, [email]: Object.fromEntries(PERMISSOES.flatMap((x) => [[x.id, x.perigo ? !!(perm[email] && perm[email][x.id]) && v !== false : v], ...(x.soVer ? [] : [[ka(x.id), alterar]])])) });
+  const tudo = (email, v, alterar = v) => setPerm({ ...perm, [email]: { ...perm[email], ...Object.fromEntries(areas.flatMap((x) => [[x.id, x.perigo ? !!(perm[email] && perm[email][x.id]) && v !== false : v], ...(x.soVer ? [] : [[ka(x.id), alterar]])])) } });
   // Altera liga o Ver; tirar o Ver tira o Altera
   const marcar = (email, id, campo, v) => {
     const atual = { ...perm[email] };
@@ -64,7 +65,7 @@ function TabelaPermissoes({ lista, notify, onSalvo }) {
             <tr>{pessoas.map((p) => <React.Fragment key={p.email}><th style={{ textAlign: "center", fontWeight: 500 }}>Ver</th><th style={{ textAlign: "center", fontWeight: 500 }}>Altera</th></React.Fragment>)}</tr>
           </thead>
           <tbody>
-            {PERMISSOES.map((x) => (
+            {areas.map((x) => (
               <tr key={x.id}>
                 <td>{x.nome}</td>
                 {pessoas.map((p) => (
@@ -102,7 +103,7 @@ function TabelaPermissoes({ lista, notify, onSalvo }) {
 }
 
 /* Pessoas de uma conta (painel Auraxis) */
-export function PessoasConta({ contaId, notify, euEmail, auraxis, onMudou }) {
+export function PessoasConta({ contaId, modulos, notify, euEmail, auraxis, onMudou }) {
   const [lista, setLista] = useState(null);
   const [f, setF] = useState({ nome: "", papel: "equipe", senha: "" });
   const [busy, setBusy] = useState("");
@@ -162,7 +163,7 @@ export function PessoasConta({ contaId, notify, euEmail, auraxis, onMudou }) {
       {lista && lista.length > 0 && (
         <div className="stack" style={{ gap: 8, borderTop: "1px solid var(--line-2)", paddingTop: 12 }}>
           <b style={{ fontSize: 13.5 }}>Permissões: o que cada pessoa pode ver e fazer</b>
-          <TabelaPermissoes lista={lista} notify={notify} onSalvo={carregar} />
+          <TabelaPermissoes lista={lista} modulos={modulos} notify={notify} onSalvo={carregar} />
         </div>
       )}
       <form className="form" onSubmit={cadastrar} noValidate style={{ borderTop: "1px solid var(--line-2)", paddingTop: 12 }}>
@@ -183,6 +184,34 @@ export function PessoasConta({ contaId, notify, euEmail, auraxis, onMudou }) {
   );
 }
 
+/* Módulos do cliente: o que aparece no menu desta empresa (só o administrador Auraxis) */
+function ModulosConta({ conta, notify, recarregar }) {
+  const [sel, setSel] = useState(conta.modulos || []);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setSel(conta.modulos || []); }, [JSON.stringify(conta.modulos)]);
+  if (!Array.isArray(conta.modulos)) return null;
+  const marcar = (m, v) => setSel((s) => v ? [...new Set([...s, m.id, ...(m.precisa ? [m.precisa] : [])])] : s.filter((x) => x !== m.id && !MODULOS.some((y) => y.id === x && y.precisa === m.id)));
+  const chave = (l) => [...l].sort().join();
+  const mudou = chave(sel) !== chave(conta.modulos);
+  const salvar = async () => {
+    const tirados = MODULOS.filter((m) => conta.modulos.includes(m.id) && !sel.includes(m.id)).map((m) => m.nome);
+    if (tirados.length && !confirm(`Tirar de ${conta.nome}: ${tirados.join(", ")}? A área some do menu de todos desta empresa. Os dados ficam guardados e voltam se você ligar de novo.`)) return;
+    setBusy(true);
+    try { await contas({ acao: "conta_alterar", conta_id: conta.id, modulos: sel }); notify("Módulos salvos. Valem no próximo carregamento do app de cada pessoa."); await recarregar(); } catch (e) { notify(errMsg(e)); }
+    setBusy(false);
+  };
+  return (
+    <div className="card form">
+      <div className="card-h" style={{ marginBottom: 0 }}><h2>Módulos</h2><small>o que esta empresa tem</small></div>
+      <p className="hint" style={{ margin: 0 }}><b>Todas as empresas têm:</b> {PACOTE_BASE}.</p>
+      {MODULOS.map((m) => (
+        <label key={m.id} className="toggle"><input type="checkbox" disabled={busy} checked={sel.includes(m.id)} onChange={(e) => marcar(m, e.target.checked)} /><span><b>{m.nome}</b> <span className="hint">{m.desc}</span></span></label>
+      ))}
+      <button type="button" className="btn" style={{ alignSelf: "flex-start" }} disabled={busy || !mudou} onClick={salvar}>{busy ? <span className="spin" /> : null}Salvar módulos</button>
+    </div>
+  );
+}
+
 function NovaConta({ aoCriar, notify }) {
   const [f, setF] = useState({ nome: "", codigo: "", cnpj: "", empresa_nome: "", cidade: "", uf: "MG" });
   const [busy, setBusy] = useState(false);
@@ -192,7 +221,7 @@ function NovaConta({ aoCriar, notify }) {
     setBusy(true);
     try {
       const r = await contas({ acao: "conta_criar", ...f, codigo: f.codigo || f.nome });
-      notify(r.aviso || `Conta "${r.conta.nome}" criada. Agora cadastre o administrador dela.`);
+      notify(r.aviso || `Conta "${r.conta.nome}" criada. Agora escolha os módulos e cadastre o administrador dela.`);
       setF({ nome: "", codigo: "", cnpj: "", empresa_nome: "", cidade: "", uf: "MG" });
       aoCriar(r.conta.id);
     } catch (e2) { notify(errMsg(e2)); }
@@ -260,6 +289,7 @@ function ContaAdmin({ conta, notify, euEmail, onVoltar, recarregar }) {
           {!(aparelho && aparelho.codigo === conta.codigo) && <button type="button" className="btn ghost sm" style={{ alignSelf: "flex-start" }} onClick={() => { prenderAparelho(conta); notify("Este aparelho agora abre na tela de entrada desta empresa"); }}>Usar este aparelho nesta empresa</button>}
         </div>
       </div>
+      <ModulosConta conta={conta} notify={notify} recarregar={recarregar} />
       <div className="card form">
         <div className="card-h" style={{ marginBottom: 0 }}><h2>Robô de lances</h2><small>{conta.tem_robo ? "chave cadastrada" : "sem chave"}</small></div>
         <p className="hint" style={{ margin: 0 }}>O robô do computador da empresa usa uma chave para falar com o LicitaPro; a chave diz de qual empresa ele é, e ele só enxerga as disputas dela. No banco fica só uma impressão da chave.</p>
@@ -275,7 +305,7 @@ function ContaAdmin({ conta, notify, euEmail, onVoltar, recarregar }) {
       </div>
       <div className="card form">
         <div className="card-h" style={{ marginBottom: 0 }}><h2>Pessoas</h2><small>{conta.pessoas} com acesso</small></div>
-        <PessoasConta contaId={conta.id} notify={notify} euEmail={euEmail} auraxis onMudou={recarregar} />
+        <PessoasConta contaId={conta.id} modulos={conta.modulos} notify={notify} euEmail={euEmail} auraxis onMudou={recarregar} />
       </div>
     </div>
   );

@@ -83,6 +83,22 @@ export const PERMISSOES = [
   { id: "orcamentos", nome: "Orçamentos de venda e estoque" },
   { id: "financeiro", nome: "Financeiro (contas a receber do privado)" },
 ];
+// Módulos por cliente (contas.modulos, só a Auraxis muda). O que não está aqui é do pacote base: todos têm.
+// "precisa": só vale com o outro módulo ligado. A mesma regra está no banco (conta_tem).
+export const MODULOS = [
+  { id: "demandas", nome: "Compras", desc: "Pedidos, cotação e compras" },
+  { id: "orcamentos", nome: "Orçamentos", desc: "Venda para clientes particulares e estoque" },
+  { id: "prospeccao", nome: "Prospecção", desc: "Busca de novos clientes", precisa: "orcamentos" },
+  { id: "financeiro", nome: "Financeiro", desc: "Contas, fluxo de caixa, DRE e impostos" },
+  { id: "site", nome: "Site (loja no Wix)", desc: "Preço e estoque da loja; precisa da chave do Wix da empresa", precisa: "orcamentos" },
+];
+export const PACOTE_BASE = "Busca de Editais, Acompanhamento, Proposta, Lances, Contratos, Reequilíbrio, Agenda e Produtos";
+export function contaTem(modulos, k) {
+  const m = MODULOS.find((x) => x.id === k);
+  if (!m || !Array.isArray(modulos)) return true; // pacote base (ou banco ainda sem a lista)
+  return modulos.includes(k) && (!m.precisa || modulos.includes(m.precisa));
+}
+
 export function temPerm(permissoes, k) {
   const p = permissoes || {};
   if (p[k] !== undefined) return !!p[k];
