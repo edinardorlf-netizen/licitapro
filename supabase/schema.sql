@@ -3373,3 +3373,84 @@ $$;
 -- criar_conta_dados(conta): radar já na UF da empresa (contas.uf) e SEM segmentos/cidades da Prospecção (não chama mais prospeccao_padrao).
 -- prospeccao_segmentos_saude(): inclui os 11 segmentos da saúde só para quem pedir (pode_alterar orcamentos + módulo prospeccao).
 -- fin_criar_plano_simples(): plano de contas de 43 contas para qualquer empresa (só se a conta ainda não tem plano).
+
+-- Migração contratos_documentos (10/12/2026, pedido do dono): guarda dentro do LicitaPro os PDFs dos contratos, atas e aditivos.
+-- Storage privado "contratos-docs", caminho <conta_id>/<arquivo>; só a própria conta lê (contratos) e grava (contratos_alterar).
+create table if not exists public.contrato_documentos (
+  id uuid primary key default gen_random_uuid(),
+  conta_id uuid not null default public.minha_conta() references public.contas(id) on delete cascade,
+  contrato_id uuid references public.contratos(id) on delete set null,
+  processo_id uuid references public.processos(id) on delete set null,
+  caminho text not null unique, nome_arquivo text not null, bytes integer,
+  origem text not null default 'manual' check (origem in ('manual','email','drive')),
+  origem_ref text,                             -- id do e-mail ou caminho no Drive
+  obs text, enviado_em timestamptz not null default now(), enviado_por text
+);
+create index if not exists contrato_documentos_contrato_idx on public.contrato_documentos (contrato_id);
+create index if not exists contrato_documentos_processo_idx on public.contrato_documentos (processo_id);
+alter table public.contrato_documentos enable row level security;
+drop policy if exists "so a minha conta" on public.contrato_documentos;
+create policy "so a minha conta" on public.contrato_documentos as restrictive for all to authenticated
+  using (conta_id = (select public.minha_conta())) with check (conta_id = (select public.minha_conta()));
+drop policy if exists "ver" on public.contrato_documentos;
+create policy "ver" on public.contrato_documentos for select to authenticated using ((select public.is_equipe()) and (select public.tem_perm('contratos')));
+drop policy if exists "alterar" on public.contrato_documentos;
+create policy "alterar" on public.contrato_documentos for all to authenticated using ((select public.pode_alterar('contratos'))) with check ((select public.pode_alterar('contratos')));
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('contratos-docs', 'contratos-docs', false, 52428800, array['application/pdf','image/jpeg','image/png','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document'])
+on conflict (id) do nothing;
+drop policy if exists "contratos-docs ver" on storage.objects;
+create policy "contratos-docs ver" on storage.objects for select to authenticated
+  using (bucket_id = 'contratos-docs' and (storage.foldername(name))[1] = (select public.minha_conta())::text
+         and (select public.is_equipe()) and (select public.tem_perm('contratos')));
+drop policy if exists "contratos-docs enviar" on storage.objects;
+create policy "contratos-docs enviar" on storage.objects for insert to authenticated
+  with check (bucket_id = 'contratos-docs' and (storage.foldername(name))[1] = (select public.minha_conta())::text
+              and (select public.pode_alterar('contratos')));
+drop policy if exists "contratos-docs apagar" on storage.objects;
+create policy "contratos-docs apagar" on storage.objects for delete to authenticated
+  using (bucket_id = 'contratos-docs' and (storage.foldername(name))[1] = (select public.minha_conta())::text
+         and (select public.pode_alterar('contratos')));
+-- =====================================================================
+-- Migração ordens_por_contrato (11/12/2026) · Contratos → "OFs por contrato"
+-- OFs lidas do e-mail (origem 'email', origem_id = id do arquivo lido). Item da OF sem item
+-- ganho correspondente fica com ganho_id nulo ("a conferir"). OF com `cancelada` preenchida
+-- (o motivo) não entra no saldo. A mesma OF pode trazer o mesmo item duas vezes.
+-- =====================================================================
+alter table public.ordens_fornecimento
+  add column if not exists valor_total numeric,
+  add column if not exists origem text not null default 'manual',
+  add column if not exists origem_id text,
+  add column if not exists arquivo text,
+  add column if not exists referencia text,
+  add column if not exists cancelada text;
+create unique index if not exists ordens_origem_idx on public.ordens_fornecimento (conta_id, origem, origem_id) where origem_id is not null;
+alter table public.ordem_itens
+  alter column ganho_id drop not null,
+  add column if not exists descricao text,
+  add column if not exists unidade text,
+  add column if not exists valor_unitario numeric,
+  add column if not exists valor_total numeric;
+alter table public.ordem_itens drop constraint if exists ordem_itens_ordem_id_ganho_id_key;
+create index if not exists ordem_itens_ordem_idx on public.ordem_itens (ordem_id);
+create or replace function public.ordem_itens_saldo() returns trigger
+language plpgsql security definer set search_path to 'public' as $function$
+declare g uuid;
+begin
+  for g in select distinct x from unnest(array[case when tg_op <> 'INSERT' then old.ganho_id end, case when tg_op <> 'DELETE' then new.ganho_id end]) x where x is not null loop
+    update itens_ganhos set quantidade_entregue = (select coalesce(sum(i.quantidade), 0) from ordem_itens i join ordens_fornecimento o on o.id = i.ordem_id where i.ganho_id = g and o.cancelada is null) where id = g;
+  end loop;
+  return null;
+end $function$;
+create or replace function public.ordens_cancelada_saldo() returns trigger
+language plpgsql security definer set search_path to 'public' as $function$
+begin
+  update itens_ganhos ig set quantidade_entregue = (select coalesce(sum(i.quantidade), 0) from ordem_itens i join ordens_fornecimento o on o.id = i.ordem_id where i.ganho_id = ig.id and o.cancelada is null)
+   where ig.id in (select ganho_id from ordem_itens where ordem_id = new.id and ganho_id is not null);
+  return null;
+end $function$;
+revoke execute on function public.ordens_cancelada_saldo() from public, anon, authenticated;
+drop trigger if exists ordens_cancelada_saldo on public.ordens_fornecimento;
+create trigger ordens_cancelada_saldo after update of cancelada on public.ordens_fornecimento
+  for each row when (old.cancelada is distinct from new.cancelada) execute function public.ordens_cancelada_saldo();

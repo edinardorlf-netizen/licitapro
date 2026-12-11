@@ -13,6 +13,7 @@ const TIPOS_ADITIVO = { prazo: "Prazo (prorrogação)", valor: "Valor (acréscim
 const DIA = 864e5;
 const dataBR = (d) => (d ? fmtData(d + "T12:00:00") : "—");
 const hoje = () => new Date().toISOString().slice(0, 10);
+const BUCKET = "contratos-docs";
 const VAZIO = { tipo: "ata", aditivo_tipo: "prazo", numero: "", orgao: "", municipio: "", pregao: "", processo_id: "", pai_id: "", objeto: "", data_assinatura: "", vigencia_inicio: "", vigencia_fim: "", valor: "", link: "", obs: "", aplicar: true };
 
 /** Vigência atual = maior fim entre o original e os aditivos (de prazo ou que trazem nova data). */
@@ -28,14 +29,43 @@ function situacao(fim) {
   return { k: "vigente", txt: `Vigente até ${dataBR(fim)}`, cor: "var(--green)", dias };
 }
 
-export default function ContratosLancados({ ctx, processoId, processo }) {
+/** Ano do contrato: o da assinatura (sem ela, o do início da vigência; sem os dois, o que vier em "20xx" no número). */
+export function anoContrato(c) {
+  const d = c.data_assinatura || c.vigencia_inicio;
+  if (d) return String(d).slice(0, 4);
+  const m = /\b(20\d{2})\b/.exec(`${c.numero || ""} ${c.pregao || ""}`);
+  return m ? m[1] : "Sem ano";
+}
+/** Anos do mais novo para o mais antigo, com "Sem ano" no fim. */
+export const ordenarAnos = (l) => [...new Set(l)].sort((a, b) => (a === "Sem ano") - (b === "Sem ano") || b.localeCompare(a));
+
+// "vencidos": sub-aba só com os que já venceram; sem ela, a lista geral mostra só os que não venceram.
+export default function ContratosLancados({ ctx, processoId, processo, vencidos }) {
   const { pode, notify, abrir, procs, empresas, email } = ctx;
   const [lista, setLista] = useState(null);
   const [form, setForm] = useState(null); // null | { ...campos, id? }
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState("");
   const [filtro, setFiltro] = useState("todos");
+  const [ano, setAno] = useState("todos");
   const [aberto, setAberto] = useState(null);
+
+  // PDFs guardados no LicitaPro (Storage privado "contratos-docs", lista em contrato_documentos)
+  const [docs, setDocs] = useState([]);
+  const carregarDocs = async () => {
+    const todos = [];
+    for (let de = 0; de < 10000; de += 1000) {
+      const { data, error } = await sb.from("contrato_documentos").select("*").order("enviado_em", { ascending: true }).order("id").range(de, de + 999);
+      if (error) { notify(errMsg(error)); break; }
+      todos.push(...(data || []));
+      if (!data || data.length < 1000) break;
+    }
+    setDocs(todos);
+  };
+  useEffect(() => { carregarDocs(); }, []);
+  const docsDe = (c) => docs.filter((d) => (c.virtual ? !d.contrato_id && d.processo_id === c.processo_id : d.contrato_id === c.id));
+  const docsSoltos = processoId ? docs.filter((d) => !d.contrato_id && d.processo_id === processoId) : docs.filter((d) => !d.contrato_id && !d.processo_id);
+  const acoesDocs = { ctx, recarregar: carregarDocs };
 
   // Itens vencidos de cada processo (quantidade de itens e valor), para todas as linhas seguirem o mesmo padrão
   const [itensProc, setItensProc] = useState({});
@@ -94,11 +124,17 @@ export default function ContratosLancados({ ctx, processoId, processo }) {
     return linhas;
   }, [lista, itensProc, procs]);
 
-  const filtrados = principais.filter((x) => {
-    if (filtro !== "todos" && x.sit.k !== filtro) return false;
+  const daAba = processoId ? principais : principais.filter((x) => (x.sit.k === "vencido") === !!vencidos);
+  const anos = ordenarAnos(daAba.map((x) => anoContrato(x.c)));
+  const anoSel = anos.includes(ano) ? ano : "todos";
+  const filtrados = daAba.filter((x) => {
+    if (!processoId && anoSel !== "todos" && anoContrato(x.c) !== anoSel) return false;
+    if (!vencidos && filtro !== "todos" && x.sit.k !== filtro) return false;
     if (!q) return true;
     return `${x.c.numero} ${x.c.orgao} ${x.c.municipio} ${x.c.pregao} ${x.c.objeto} ${x.aditivos.map((a) => a.numero).join(" ")}`.toLowerCase().includes(q.toLowerCase());
   }).sort((a, b) => (a.sit.k === "vencendo" ? -1 : 0) - (b.sit.k === "vencendo" ? -1 : 0) || (b.c.data_assinatura || "").localeCompare(a.c.data_assinatura || ""));
+  // Separados por ano (dentro de um processo, uma lista só)
+  const grupos = processoId ? [{ ano: null, linhas: filtrados }] : ordenarAnos(filtrados.map((x) => anoContrato(x.c))).map((a) => ({ ano: a, linhas: filtrados.filter((x) => anoContrato(x.c) === a) }));
 
   const procDe = (id) => (procs || []).find((p) => p.id === id);
   const novo = (extra = {}) => {
@@ -150,36 +186,50 @@ export default function ContratosLancados({ ctx, processoId, processo }) {
     setForm(null); carregar();
   };
   const apagar = async (c) => {
+    // os PDFs não se perdem: voltam para a lista de documentos soltos
     const { error } = await sb.from("contratos").delete().eq("id", c.id);
     if (error) return notify(errMsg(error));
     notify("Lançamento apagado"); carregar();
   };
 
   const contratosPai = principais.filter((x) => !x.c.virtual).map((x) => x.c);
-  const pendentes = principais.filter((x) => x.c.virtual).length;
+  const pendentes = principais.filter((x) => x.c.virtual && x.sit.k !== "vencido").length;
   const vig = principais.filter((x) => x.sit.k === "vigente" || x.sit.k === "vencendo");
   const valorVig = vig.reduce((a, x) => a + x.valorTotal, 0);
 
   return (
     <div className="stack" style={{ gap: 12 }}>
-      {!processoId && (
+      {!processoId && vencidos && (
         <div className="grid3">
-          <div className="card kpi"><small>Contratos e atas</small><b className="num">{contratosPai.length}</b><small>{(lista || []).filter((c) => c.pai_id).length} aditivo(s){pendentes ? ` · ${pendentes} processo(s) com ata a lançar` : ""}</small></div>
+          <div className="card kpi"><small>Contratos vencidos</small><b className="num">{daAba.length}</b><small>Guardados para consulta</small></div>
+          <div className="card kpi"><small>Valor que já venceu</small><b className="num">{brl(daAba.reduce((a, x) => a + x.valorTotal, 0))}</b><small>Não entra na soma dos contratos</small></div>
+          <div className="card kpi"><small>Vencidos nos últimos 90 dias</small><b className="num">{daAba.filter((x) => x.sit.dias >= -90).length}</b><small>Confira se houve prorrogação</small></div>
+        </div>
+      )}
+      {!processoId && !vencidos && (
+        <div className="grid3">
+          <div className="card kpi"><small>Contratos e atas</small><b className="num">{daAba.filter((x) => !x.c.virtual).length}</b><small>{daAba.reduce((a, x) => a + x.aditivos.length, 0)} aditivo(s) · sem contar os vencidos{pendentes ? ` · ${pendentes} processo(s) com ata a lançar` : ""}</small></div>
           <div className="card kpi"><small>Vigentes</small><b className="num">{vig.length}</b><small style={{ color: principais.some((x) => x.sit.k === "vencendo") ? "var(--red)" : undefined }}>{principais.filter((x) => x.sit.k === "vencendo").length} vencendo em até 60 dias</small></div>
           <div className="card kpi"><small>Valor dos vigentes</small><b className="num">{brl(valorVig)}</b><small>Valor original + aditivos</small></div>
         </div>
       )}
       <div className="row-inline" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-        {!processoId ? (
+        {!processoId ? (vencidos ? <span className="hint">O contrato vem para cá sozinho quando a vigência acaba. Se foi prorrogado, use “+ Aditivo” com a nova data e ele volta para os em vigor.</span> :
           <div className="chips">
-            {[["todos", "Todos"], ["vencendo", "Vencendo (60 dias)"], ["vigente", "Vigentes"], ["vencido", "Vencidos"], ["sem", "Sem vigência"], ["pendente", "Ata/contrato a lançar"]].map(([k, l]) => <button key={k} className={`chip${filtro === k ? " on" : ""}`} onClick={() => setFiltro(k)}>{l}</button>)}
+            {[["todos", "Todos"], ["vencendo", "Vencendo (60 dias)"], ["vigente", "Vigentes"], ["sem", "Sem vigência"], ["pendente", "Ata/contrato a lançar"]].map(([k, l]) => <button key={k} className={`chip${filtro === k ? " on" : ""}`} onClick={() => setFiltro(k)}>{l}</button>)}
           </div>
         ) : <b>📄 Contratos, atas e aditivos deste processo</b>}
         <div className="row-inline">
           {!processoId && <input className="input" style={{ maxWidth: 260 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar número, órgão ou objeto" aria-label="Buscar contratos" />}
-          {pode && <button className="btn" onClick={() => novo()}>+ Lançar contrato / ata</button>}
+          {pode && !vencidos && <button className="btn" onClick={() => novo()}>+ Lançar contrato / ata</button>}
         </div>
       </div>
+
+      {!processoId && anos.length > 0 && (
+        <div className="chips" role="group" aria-label="Ano">
+          {["todos", ...anos].map((a) => <button key={a} className={`chip${anoSel === a ? " on" : ""}`} aria-pressed={anoSel === a} onClick={() => setAno(a)}>{a === "todos" ? "Todos os anos" : a} <span className="cnt">{a === "todos" ? daAba.length : daAba.filter((x) => anoContrato(x.c) === a).length}</span></button>)}
+        </div>
+      )}
 
       {form && pode && (
         <form className="card form" onSubmit={salvar} noValidate>
@@ -227,15 +277,43 @@ export default function ContratosLancados({ ctx, processoId, processo }) {
         </form>
       )}
 
+      {!!docsSoltos.length && (
+        <details className="card">
+          <summary style={{ cursor: "pointer" }}><b>📁 {processoId ? "Outros documentos deste processo" : "Documentos sem processo no LicitaPro"} ({docsSoltos.length})</b>{!processoId && <span className="hint"> · cadastre o processo e o contrato, depois ligue o documento</span>}</summary>
+          <div className="stack" style={{ gap: 8, marginTop: 10 }}>
+            {docsSoltos.map((d) => (
+              <div key={d.id} className="row-inline" style={{ flexWrap: "wrap", gap: 8 }}>
+                <LinhaDoc d={d} {...acoesDocs} />
+                {pode && contratosPai.length > 0 && (
+                  <select className="input" style={{ maxWidth: 320 }} value="" aria-label={`Ligar ${d.nome_arquivo} a um contrato`} onChange={async (e) => {
+                    const c = contratosPai.find((k) => k.id === e.target.value);
+                    if (!c) return;
+                    const { error } = await sb.from("contrato_documentos").update({ contrato_id: c.id, processo_id: c.processo_id || null }).eq("id", d.id);
+                    if (error) return notify(errMsg(error));
+                    notify("Documento ligado ao contrato"); carregarDocs();
+                  }}>
+                    <option value="">Ligar a um contrato ou ata…</option>
+                    {contratosPai.map((c) => <option key={c.id} value={c.id}>{c.orgao} · {TIPOS_CONTRATO[c.tipo]} {c.numero || "s/ nº"}</option>)}
+                  </select>
+                )}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+
       {lista === null ? <div className="card empty">Carregando…</div> : !filtrados.length ? (
-        <div className="card empty"><b>{principais.length ? "Nada neste filtro" : "Nenhum contrato ou ata lançado ainda"}</b>{pode && !principais.length ? "Clique em “+ Lançar contrato / ata” para lançar o que chegou por e-mail ou foi publicado no diário oficial." : ""}</div>
+        <div className="card empty"><b>{vencidos && !daAba.length ? "Nenhum contrato vencido" : principais.length ? "Nada neste filtro" : "Nenhum contrato ou ata lançado ainda"}</b>{pode && !principais.length ? "Clique em “+ Lançar contrato / ata” para lançar o que chegou por e-mail ou foi publicado no diário oficial." : ""}</div>
       ) : (
+        grupos.map((gr) => (
+        <React.Fragment key={gr.ano || "unico"}>
+        {gr.ano && <div className="row-inline" style={{ gap: 10, alignItems: "baseline" }}><h2 style={{ margin: 0 }}>{gr.ano}</h2><span className="hint">{gr.linhas.length} contrato(s) · {brl(gr.linhas.reduce((a, x) => a + x.valorTotal, 0))}</span></div>}
         <div className="card" style={{ padding: 0 }}>
           <div style={{ overflowX: "auto" }}>
             <table className="itab">
               <thead><tr><th>Tipo / número</th>{!processoId && <th>Órgão</th>}<th>Pregão</th><th>Assinatura</th><th>Vigência atual</th><th className="n">Itens</th><th className="n">Valor</th><th>Aditivos</th><th /></tr></thead>
               <tbody>
-                {filtrados.map((x) => (
+                {gr.linhas.map((x) => (
                   <React.Fragment key={x.c.id}>
                     <tr>
                       <td style={{ minWidth: 150 }}>{x.c.virtual ? <><b>Itens vencidos</b><div className="hint" style={{ color: "var(--amber)" }}>ata/contrato a lançar</div></> : <><b>{TIPOS_CONTRATO[x.c.tipo]}</b><div>{x.c.numero || "s/ nº"}</div>{x.c.fonte !== "manual" && <span className="tag">{x.c.fonte === "pncp" ? "PNCP" : "e-mail"}</span>}</>}</td>
@@ -247,7 +325,8 @@ export default function ContratosLancados({ ctx, processoId, processo }) {
                       <td className="n">{x.valorTotal ? brl(x.valorTotal) : "—"}{x.valorDosItens && x.valorTotal ? <div className="hint">soma dos itens</div> : null}{x.aditivos.some((a) => a.valor) && <div className="hint">original {brl(x.c.valor)}</div>}</td>
                       <td>{x.aditivos.length ? <button type="button" className="linkbtn" onClick={() => setAberto(aberto === x.c.id ? null : x.c.id)}>{aberto === x.c.id ? "▾" : "▸"} {x.aditivos.length} aditivo(s)</button> : <span className="hint">—</span>}</td>
                       <td style={{ whiteSpace: "nowrap" }}>
-                        {x.c.link && <a href={x.c.link} target="_blank" rel="noopener noreferrer" className="linkbtn" style={{ fontSize: 12, marginRight: 8 }}>Documento</a>}
+                        <DocsContrato c={x.c} docs={docsDe(x.c)} {...acoesDocs} />
+                        {x.c.link && <a href={x.c.link} target="_blank" rel="noopener noreferrer" className="linkbtn" style={{ fontSize: 12, marginRight: 8 }}>Link</a>}
                         {pode && x.c.virtual && <button type="button" className="linkbtn" style={{ fontSize: 12 }} onClick={() => { const p = procDe(x.c.processo_id); setForm({ ...VAZIO, processo_id: x.c.processo_id, orgao: x.c.orgao || "", municipio: x.c.municipio || "", pregao: x.c.pregao || "", objeto: (p && p.objeto) || "", vigencia_inicio: x.c.vigencia_inicio || "", vigencia_fim: x.c.vigencia_fim || "" }); try { window.scrollTo(0, 0); } catch (e) {} }}>+ Informar ata/contrato</button>}
                         {pode && !x.c.virtual && <>
                           <button type="button" className="linkbtn" style={{ fontSize: 12, marginRight: 8 }} onClick={() => aditivoDe(x)}>+ Aditivo</button>
@@ -266,7 +345,8 @@ export default function ContratosLancados({ ctx, processoId, processo }) {
                         <td className="n">{a.valor != null ? brl(a.valor) : "—"}</td>
                         <td />
                         <td style={{ whiteSpace: "nowrap" }}>
-                          {a.link && <a href={a.link} target="_blank" rel="noopener noreferrer" className="linkbtn" style={{ fontSize: 12, marginRight: 8 }}>Documento</a>}
+                          <DocsContrato c={a} docs={docsDe(a)} {...acoesDocs} />
+                          {a.link && <a href={a.link} target="_blank" rel="noopener noreferrer" className="linkbtn" style={{ fontSize: 12, marginRight: 8 }}>Link</a>}
                           {pode && <><button type="button" className="linkbtn" style={{ fontSize: 12, marginRight: 8 }} onClick={() => editar(a)}>Editar</button><ConfirmarApagar onConfirm={() => apagar(a)} /></>}
                         </td>
                       </tr>
@@ -277,6 +357,8 @@ export default function ContratosLancados({ ctx, processoId, processo }) {
             </table>
           </div>
         </div>
+        </React.Fragment>
+        ))
       )}
     </div>
   );
@@ -287,4 +369,69 @@ function ConfirmarApagar({ onConfirm }) {
   useEffect(() => { if (!c) return; const t = setTimeout(() => setC(false), 4000); return () => clearTimeout(t); }, [c]);
   return c ? <button type="button" className="linkbtn" style={{ fontSize: 12, color: "var(--red)" }} onClick={() => { setC(false); onConfirm(); }}>Apagar mesmo?</button>
     : <button type="button" className="linkbtn" style={{ fontSize: 12, color: "var(--red)" }} onClick={() => setC(true)}>Apagar</button>;
+}
+
+/** Abre o PDF por um link que vale 10 minutos (o arquivo é privado). */
+async function verDoc(d, notify) {
+  const j = window.open("", "_blank");
+  const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(d.caminho, 600);
+  if (error || !data) { if (j) j.close(); return notify(`Não consegui abrir o documento: ${errMsg(error)}`); }
+  if (j) { j.opener = null; j.location = data.signedUrl; } else window.location.href = data.signedUrl;
+}
+
+/** Um PDF guardado: abrir e apagar. */
+function LinhaDoc({ d, ctx, recarregar }) {
+  const apagar = async () => {
+    const { error } = await sb.storage.from(BUCKET).remove([d.caminho]);
+    if (error) return ctx.notify(errMsg(error));
+    const r = await sb.from("contrato_documentos").delete().eq("id", d.id);
+    if (r.error) return ctx.notify(errMsg(r.error));
+    ctx.notify("Documento apagado"); recarregar();
+  };
+  return (
+    <span style={{ whiteSpace: "normal" }}>
+      <button type="button" className="linkbtn" onClick={() => verDoc(d, ctx.notify)} title={d.obs || "Abrir o documento"}>📄 {d.nome_arquivo}</button>
+      {d.obs ? <span className="hint"> {d.obs}</span> : null}{" "}
+      {ctx.pode && <ConfirmarApagar onConfirm={apagar} />}
+    </span>
+  );
+}
+
+/** Documentos de um contrato/ata/aditivo: "📄 2 PDFs" abre a lista; 📎 anexa PDF, foto ou Word. */
+function DocsContrato({ c, docs, ctx, recarregar }) {
+  const [abre, setAbre] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const { pode, notify, email, conta } = ctx;
+  const anexar = async (arquivos) => {
+    const lista = [...arquivos];
+    if (!lista.length) return;
+    setBusy(true);
+    let ok = 0;
+    try {
+      const { data: contaId, error: e0 } = conta && conta.id ? { data: conta.id } : await sb.rpc("minha_conta");
+      if (e0 || !contaId) { notify(errMsg(e0) || "Não consegui identificar a empresa."); return; }
+      for (const f of lista) {
+        if (!/\.(pdf|jpe?g|png|docx?)$/i.test(f.name)) { notify(`${f.name}: envie PDF, foto ou Word.`); continue; }
+        if (f.size > 50 * 1024 * 1024) { notify(`${f.name}: maior que 50 MB.`); continue; }
+        const limpo = f.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9._-]/g, "_").slice(-90);
+        const caminho = `${contaId}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${limpo}`;
+        const up = await sb.storage.from(BUCKET).upload(caminho, f, { contentType: f.type || undefined, upsert: false });
+        if (up.error) { notify(`${f.name}: ${errMsg(up.error)}`); continue; }
+        const { error } = await sb.from("contrato_documentos").insert({ contrato_id: c.virtual ? null : c.id, processo_id: c.processo_id || null, caminho, nome_arquivo: f.name, bytes: f.size, enviado_por: email });
+        if (error) { await sb.storage.from(BUCKET).remove([caminho]); notify(errMsg(error)); continue; }
+        ok++;
+      }
+    } finally {
+      setBusy(false);
+      if (ok) { notify(`${ok} documento(s) guardado(s)`); recarregar(); }
+    }
+  };
+  return (
+    <div style={{ marginBottom: 4 }}>
+      {docs.length === 1 && !abre ? <button type="button" className="linkbtn" style={{ fontSize: 12, marginRight: 8 }} title={docs[0].nome_arquivo} onClick={() => verDoc(docs[0], notify)}>📄 Ver PDF</button> : null}
+      {docs.length > 1 || (docs.length === 1 && pode) ? <button type="button" className="linkbtn" style={{ fontSize: 12, marginRight: 8 }} aria-expanded={abre} onClick={() => setAbre(!abre)}>{abre ? "▾" : "▸"} {docs.length === 1 ? "" : `${docs.length} documentos`}</button> : null}
+      {pode && <label className="linkbtn" style={{ fontSize: 12, cursor: "pointer" }}>{busy ? "Enviando…" : "📎 Anexar"}<input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" disabled={busy} style={{ display: "none" }} onChange={(e) => { const fs = [...e.target.files]; e.target.value = ""; anexar(fs); }} /></label>}
+      {abre && <div className="stack" style={{ gap: 4, maxWidth: 320, margin: "4px 0" }}>{docs.map((d) => <LinhaDoc key={d.id} d={d} ctx={ctx} recarregar={recarregar} />)}</div>}
+    </div>
+  );
 }
