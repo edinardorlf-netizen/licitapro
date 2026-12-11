@@ -250,3 +250,7 @@ Menu na ordem do trabalho. **Feito (fase 1):** Busca (= Radar, sem mudança) →
 ## Atualização automática do app (v105, 11/12/2026, pedido do dono)
 - `src/atualizar.js`: ao abrir e ao voltar (20 s ou mais fora), compara a versão compilada com o `app.js?v=N` do `index.html` publicado. Se há nova, recarrega sozinho. Com algo digitado/marcado, câmera ou arquivo aberto, ou janela da disputa (`#disputa=`), só mostra a faixa "Atualizar". Com o app aberto, confere a cada 10 min (só faixa). Vale também para o Arremate.
 - **A cada publicação, aumentar o N do `app.js?v=N` no `index.html` ANTES do `npm run build`** (`scripts/build.mjs` põe o número dentro do app); sem isso os aparelhos não percebem a versão nova.
+
+## Busca de Editais pelo objeto (11/12/2026, decisão do dono)
+- A busca seleciona **só pelo objeto** (categorias e palavras da empresa), nunca pelo tipo: lê pregão, dispensa, concorrência e os demais tipos com disputa (`TIPOS` na `licita-radar`; fora só a inexigibilidade). `config.modalidades` não é mais usado.
+- Antes cada rodada lia só as primeiras páginas e perdia editais (ex.: 09/12, nenhuma das 217 dispensas de MG entrou). Agora a `licita-radar` lê cada página uma vez para todas as empresas do estado e guarda onde parou em `radar_leituras` (estado × tipo × dia); o dia só fecha lido até o fim; volta até 7 dias. Roda a cada 10 min. Empresa ou estado novo recebe os editais abertos que outra empresa já tem (`radar_igualar`).

@@ -3454,3 +3454,34 @@ revoke execute on function public.ordens_cancelada_saldo() from public, anon, au
 drop trigger if exists ordens_cancelada_saldo on public.ordens_fornecimento;
 create trigger ordens_cancelada_saldo after update of cancelada on public.ordens_fornecimento
   for each row when (old.cancelada is distinct from new.cancelada) execute function public.ordens_cancelada_saldo();
+
+-- Migração radar_pelo_objeto (11/12/2026, pedido do dono): a Busca de Editais lê todos os tipos de licitação e
+-- seleciona só pelo objeto. radar_leituras = até onde foi cada leitura do PNCP (estado × tipo × dia); só a função usa.
+create table if not exists public.radar_leituras (
+  uf text not null, modalidade int not null, dia date not null,
+  pagina int not null default 1,          -- próxima página a ler
+  iniciada_em timestamptz, concluida_em timestamptz,
+  fechada boolean not null default false, -- dia já encerrado e lido até o fim
+  falhou_em timestamptz,
+  primary key (uf, modalidade, dia)
+);
+alter table public.radar_leituras enable row level security;
+revoke all on public.radar_leituras from anon, authenticated;
+-- Empresa ou estado novo recebe os editais abertos que outra empresa do mesmo estado já tem (só dados públicos do PNCP).
+create or replace function public.radar_igualar() returns integer
+language plpgsql security definer set search_path to 'public' as $function$
+declare n int;
+begin
+  insert into editais (conta_id, controle_pncp, cnpj, ano, seq, orgao, unidade, municipio, uf, modalidade_id, modalidade, numero, processo_num, objeto, valor_estimado, srp, abertura_propostas, encerramento_propostas, publicado_em, atualizado_pncp, link_origem, sistema, portal, situacao, municipio_ibge)
+  select x.conta, e.controle_pncp, e.cnpj, e.ano, e.seq, e.orgao, e.unidade, e.municipio, e.uf, e.modalidade_id, e.modalidade, e.numero, e.processo_num, e.objeto, e.valor_estimado, e.srp, e.abertura_propostas, e.encerramento_propostas, e.publicado_em, e.atualizado_pncp, e.link_origem, e.sistema, e.portal, e.situacao, e.municipio_ibge
+    from (select distinct on (controle_pncp) * from editais where encerramento_propostas >= now() order by controle_pncp, updated_at desc) e
+    join (select c.id conta, u.uf from contas c left join config f on f.conta_id = c.id
+           cross join lateral unnest(case when cardinality(f.ufs) > 0 then f.ufs else array[coalesce(f.uf, c.uf, 'MG')] end) u(uf) where c.ativa) x on x.uf = e.uf
+   where not exists (select 1 from editais k where k.conta_id = x.conta and k.controle_pncp = e.controle_pncp)
+   limit 2000
+  on conflict (conta_id, controle_pncp) do nothing;
+  get diagnostics n = row_count;
+  return n;
+end $function$;
+revoke execute on function public.radar_igualar() from public, anon, authenticated;
+-- Agendador: licita-radar passa a rodar a cada 10 min ('3-59/10 * * * *').
