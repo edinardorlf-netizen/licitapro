@@ -254,3 +254,9 @@ Menu na ordem do trabalho. **Feito (fase 1):** Busca (= Radar, sem mudança) →
 ## Busca de Editais pelo objeto (11/12/2026, decisão do dono)
 - A busca seleciona **só pelo objeto** (categorias e palavras da empresa), nunca pelo tipo: lê pregão, dispensa, concorrência e os demais tipos com disputa (`TIPOS` na `licita-radar`; fora só a inexigibilidade). `config.modalidades` não é mais usado.
 - Antes cada rodada lia só as primeiras páginas e perdia editais (ex.: 09/12, nenhuma das 217 dispensas de MG entrou). Agora a `licita-radar` lê cada página uma vez para todas as empresas do estado e guarda onde parou em `radar_leituras` (estado × tipo × dia); o dia só fecha lido até o fim; volta até 7 dias. Roda a cada 10 min. Empresa ou estado novo recebe os editais abertos que outra empresa já tem (`radar_igualar`).
+
+## Proteção dos dados (12/12/2026, pedido do dono)
+- Teste de isolamento (cada login de cada empresa contra todas as tabelas, numa transação desfeita): nenhuma linha de outra empresa. Repetir depois de mudanças grandes no banco.
+- Migração `protecao_dados`: o programa do robô (`robo_arquivos`) só a Auraxis publica; a tabela `equipe` pelo app só bloqueia/libera (o resto pela `licita-contas`, que só troca senha de login interno da própria empresa); sem login nenhuma tabela/função (só `conta_publica`); funções novas não ficam abertas a todos por padrão.
+- `licita-contas` v12 publicada com o código inteiro (não pelo import do GitHub).
+- Funções novas: sempre `security definer` + `set search_path` + checagem de `minha_conta()`/permissão; nunca aceitar id de conta vindo do app.

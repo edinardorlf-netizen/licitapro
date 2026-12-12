@@ -775,7 +775,7 @@ alter table public.processos add column if not exists srp boolean;
 -- (o robô baixa sozinho pelo licita-robo "arquivos" quando versao_publicada > VERSAO dele)
 -- =====================================================================
 grant select, insert, update, delete on public.robo_arquivos to authenticated;
-create policy "admin publica versao do robo" on public.robo_arquivos for all to authenticated using (is_admin()) with check (is_admin());
+-- (substituída na migração protecao_dados: só a Auraxis publica)
 
 -- =====================================================================
 -- Migração resumo_propostas (14/11/2026): etapas "Proposta" e "Lances" (situação dos itens antes/durante a sessão)
@@ -3485,3 +3485,27 @@ begin
 end $function$;
 revoke execute on function public.radar_igualar() from public, anon, authenticated;
 -- Agendador: licita-radar passa a rodar a cada 10 min ('3-59/10 * * * *').
+
+-- =====================================================================
+-- Migração protecao_dados (12/12/2026, pedido do dono: proteger os dados dos clientes)
+-- =====================================================================
+create policy "auraxis publica versao do robo" on public.robo_arquivos for all to authenticated using (public.is_auraxis()) with check (public.is_auraxis());
+-- Equipe: pelo app só bloquear/liberar; cadastro, nome, perfil, permissões e senhas só pela função licita-contas
+revoke insert, update, delete on public.equipe from authenticated;
+grant update (ativo) on public.equipe to authenticated;
+-- Sem login não se alcança tabela nem função (exceto conta_publica, usada na tela de entrada)
+revoke all on all tables in schema public from anon;
+revoke all on all sequences in schema public from anon;
+revoke truncate, references, trigger on all tables in schema public from authenticated;
+alter default privileges for role postgres in schema public revoke all on tables from anon;
+alter default privileges for role postgres in schema public revoke all on sequences from anon;
+alter default privileges for role postgres in schema public revoke execute on functions from anon;
+alter default privileges for role postgres revoke execute on functions from public;
+-- (todas as funções do public: revoke execute from public, anon; grant authenticated/service_role onde já tinham)
+-- Tabelas internas/rascunho sem acesso pelo app
+revoke all on public._bkp_site_produtos_0712, public._bkp_site_produtos_0912, public._cand_site, public._lab, public._map_site, public._par_site,
+  public.licitar_varredura, public.prospeccao_cache, public.sequencias from authenticated;
+alter function public.itens_ganhos_tocar() set search_path = public;
+alter function public.contratos_tocar() set search_path = public;
+alter function public.robo_guarda_lance() set search_path = public;
+-- reclassificar_editais: login sem empresa é recusado; fin_criar_plano: pelo app só na própria conta

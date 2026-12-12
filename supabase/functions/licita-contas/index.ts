@@ -78,8 +78,8 @@ async function contaPorId(id: string) {
   return data;
 }
 
-async function uidDe(email: string, uid?: string | null) {
-  if (uid) return uid;
+// O login é sempre achado pelo e-mail (nunca por um uid guardado), para a senha de uma pessoa não poder ser trocada por outra
+async function uidDe(email: string) {
   const { data } = await db.rpc("uid_por_email", { p_email: email });
   if (!data) throw new Erro("Não achei o login dessa pessoa.");
   return data as string;
@@ -188,7 +188,11 @@ async function pessoaSenha(q: Quem, b: any) {
   const senha = String(b.senha || "");
   if (senha.length < 6) throw new Erro("A senha provisória precisa ter pelo menos 6 caracteres.");
   if (p.email === q.email) throw new Erro("Para trocar a sua própria senha use “Trocar minha senha”.");
-  const uid = await uidDe(p.email, p.uid);
+  // Só logins internos (nome + código desta empresa); login da Auraxis ou de outra empresa nunca
+  const c = await contaPorId(p.conta_id);
+  const { data: ax } = await db.from("auraxis_admins").select("email").eq("email", p.email).maybeSingle();
+  if (ax || !p.email.endsWith(`.${c.codigo}@${DOMINIO}`)) throw new Erro("A senha desse login não pode ser trocada por aqui.", 403);
+  const uid = await uidDe(p.email);
   const { error } = await db.auth.admin.updateUserById(uid, { password: senha });
   if (error) throw new Erro(`Não deu para trocar a senha: ${error.message}`, 500);
   await db.from("equipe").update({ trocar_senha: true, uid }).eq("email", p.email);
