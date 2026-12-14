@@ -3551,3 +3551,4 @@ revoke all on public.auraxis_registro from anon, authenticated;
 
 -- Migração fin_emissao_padrao (14/12/2026) · trigger: emissão vazia em fin_pagar/fin_receber vira pago_em, senão vencimento. Texto em supabase/migracoes/fin_emissao_padrao.sql.
 -- Migração fin_juros_ligados (14/12/2026) · trigger fin_pagar_juros: conta a pagar paga acima do valor → juros em lançamento ligado (4361, documento JUROS:<id>); título fica com valor_pago = valor. Texto em supabase/migracoes/fin_juros_ligados.sql.
+-- Migração fin_conciliar_varios (14/12/2026) · fin_extrato_linhas.extras (jsonb [{id, baixou}]): uma linha do extrato liga vários títulos; RPC fin_conciliar_varios; fin_desconciliar reabre os extras; fin_titulo_ja_ligado.

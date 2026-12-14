@@ -45,7 +45,7 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, procs = [], c
 
   // títulos já ligados (em qualquer banco) não são sugeridos de novo
   const [usadosTodos, setUsadosTodos] = useState(new Set());
-  useEffect(() => { (async () => { try { const l = await todas(() => sb.from("fin_extrato_linhas").select("vinculo_id").eq("status", "conciliado")); setUsadosTodos(new Set(l.map((x) => x.vinculo_id))); } catch { /* sem tabela ainda */ } })(); }, [linhas]);
+  useEffect(() => { (async () => { try { const l = await todas(() => sb.from("fin_extrato_linhas").select("vinculo_id,extras").eq("status", "conciliado")); setUsadosTodos(new Set(l.flatMap((x) => [x.vinculo_id, ...(x.extras || []).map((e) => e.id)]))); } catch { /* sem tabela ainda */ } })(); }, [linhas]);
 
   const titulos = useMemo(() => ({ pagar: pag, receber: rec }), [pag, rec]);
   // CNPJ no texto do banco (fundo municipal etc.) → razão social e cidade pela Receita; guardado neste aparelho
@@ -182,7 +182,8 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, procs = [], c
   const desfazer = async (l) => {
     const v = porId.get(l.vinculo_id);
     const aviso = l.criou ? "A conta criada por esta linha será apagada." : l.baixou ? "O título volta a ficar em aberto." : "O título continua como estava (já estava pago antes).";
-    if (!window.confirm(`Desfazer a conciliação de ${brl(Math.abs(l.valor))} em ${dataBR(l.data)}${v ? ` (${nomeT(v)})` : ""}? ${aviso}`)) return;
+    const extras = (l.extras || []).length ? ` Os outros ${l.extras.length} título(s) do mesmo depósito também são soltos.` : "";
+    if (!window.confirm(`Desfazer a conciliação de ${brl(Math.abs(l.valor))} em ${dataBR(l.data)}${v ? ` (${nomeT(v)})` : ""}? ${aviso}${extras}`)) return;
     const { error } = await sb.rpc("fin_desconciliar", { p_linha: l.id });
     if (error) return notify(errMsg(error));
     depois();
@@ -271,7 +272,7 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, procs = [], c
                           {(() => { const o = origemConhecida(l, origens); return o && <div className="hint" style={{ color: "var(--green, #15803d)" }} title={`Aprendido em conciliações anteriores (${o.chave})`}>🔑 já conhecido: {o.nome}</div>; })()}</td>
                         <td className="n" style={{ color: v < 0 ? "var(--red)" : "var(--green)", whiteSpace: "nowrap" }}>{v < 0 ? "−" : "+"} {brl(Math.abs(v))}</td>
                         <td style={{ minWidth: 240 }}>
-                          {l.status === "conciliado" && (vinc ? <><b>✓ {nomeT(vinc)}</b><div className="hint">{vinc.tipo === "pagar" ? "A pagar" : "A receber"} · venc. {dataBR(vinc.t.vencimento)} · {brl(vinc.t.valor)}{l.criou ? " · criada pela conciliação" : l.baixou ? " · baixada pela conciliação" : " · já estava paga"}</div></> : <span className="hint">✓ conciliado</span>)}
+                          {l.status === "conciliado" && (vinc ? <><b>✓ {nomeT(vinc)}</b><div className="hint">{vinc.tipo === "pagar" ? "A pagar" : "A receber"} · venc. {dataBR(vinc.t.vencimento)} · {brl(vinc.t.valor)}{l.criou ? " · criada pela conciliação" : l.baixou ? " · baixada pela conciliação" : " · já estava paga"}</div>{(l.extras || []).length > 0 && <div className="hint">+ {l.extras.length} título(s) no mesmo depósito: {l.extras.map((e) => porId.get(e.id)).filter(Boolean).map((x) => `${brl(x.t.valor)}${x.t.nota_fiscal ? ` (NF ${x.t.nota_fiscal})` : ""}`).join(" · ")}</div>}</> : <span className="hint">✓ conciliado</span>)}
                           {l.status === "ignorado" && <span className="hint">Ignorada (não é conta a pagar/receber)</span>}
                           {l.status === "pendente" && (esc ? <>
                             <span className="tag" style={{ background: "transparent", border: `1px solid ${COR[esc.certeza] || COR.baixa}`, color: COR[esc.certeza] || COR.baixa }}>{esc.certeza ? `certeza ${esc.certeza === "media" ? "média" : esc.certeza}` : "escolhido"}</span>{" "}
