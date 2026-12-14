@@ -14,12 +14,14 @@ import { saldosBancos } from "./financeiro.js";
 import { decodificar, lerExtrato, chavesDasLinhas, sugerirTodas, adivinharCategoria, nomeDoBanco, resumoExtrato, cnpjsNoTexto, textoReceita, comReceita, origensDe, origemConhecida, comOrigens, ibgeNoTexto } from "./conciliacao.js";
 import { Quadro, Cartao } from "./FinRelatorios.jsx";
 import { CampoCategoria } from "./Financeiro.jsx";
+import { ehPublico } from "./erpOuro.js";
+import { NATUREZAS_PUBLICAS, clientesPorCidade, linhasPreCadastro, tipoOrgao } from "./orgaosOrigens.js";
 
 const quem = (email) => String(email || "").split("@")[0].split(".")[0] || null;
 const COR = { alta: "var(--green)", media: "var(--amber)", baixa: "var(--muted, #6B7280)" };
 const FILTROS = [["pendente", "Falta conciliar"], ["conciliado", "Conciliadas"], ["ignorado", "Ignoradas"], ["todas", "Todas"]];
 
-export default function Conciliacao({ ctx, pode, bancos, rec, pag, catsL, recarregar, irPlano }) {
+export default function Conciliacao({ ctx, pode, bancos, rec, pag, procs = [], catsL, recarregar, irPlano }) {
   const { notify } = ctx;
   const ativos = bancos.filter((b) => b.ativo !== false);
   const [bancoId, setBancoId] = useState(ativos[0]?.id || "");
@@ -316,13 +318,13 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, catsL, recarr
           )}
         </>
       )}
-      <OrigensConhecidas ctx={ctx} pode={pode} origensL={origensL} recarregar={carregarOrigens} />
+      <OrigensConhecidas ctx={ctx} pode={pode} origensL={origensL} recarregar={carregarOrigens} rec={rec} procs={procs} />
     </div>
   );
 }
 
 /** 🔑 Quem está por trás de cada origem do dinheiro, aprendido nas conciliações (fin_origens). */
-function OrigensConhecidas({ ctx, pode, origensL, recarregar }) {
+function OrigensConhecidas({ ctx, pode, origensL, recarregar, rec, procs }) {
   const [aberto, setAberto] = useState(false);
   const [q, setQ] = useState("");
   const ROT = { cnpj: "CNPJ", cpf: "CPF", ag: "Banco/agência", ibge: "Município (IBGE)", txt: "Texto do banco" };
@@ -341,6 +343,7 @@ function OrigensConhecidas({ ctx, pode, origensL, recarregar }) {
         código do município (IBGE) ou, sem nada disso, o texto do banco. Na próxima linha igual a sugestão já sabe o nome (🔑 já conhecido).
         Se a mesma origem já levou a nomes diferentes, fica “ambígua” e não é usada.
       </p>
+      {pode && <PreCadastro ctx={ctx} rec={rec} procs={procs} depois={() => { recarregar(); setAberto(true); }} />}
       {aberto && <>
         <input className="input" style={{ maxWidth: 320 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar nome, CNPJ, texto…" aria-label="Buscar origem" />
         {!vis.length ? <div className="hint">Nada ainda: confirme conciliações para o sistema aprender.</div> : (
@@ -365,5 +368,113 @@ function OrigensConhecidas({ ctx, pode, origensL, recarregar }) {
         )}
       </>}
     </Quadro>
+  );
+}
+
+/**
+ * 🏛 Pré-cadastrar órgãos: para cada município dos clientes públicos (Financeiro) e dos processos, busca na Receita
+ * todos os CNPJs públicos da cidade e grava nas Origens conhecidas, ligados ao cliente daquela cidade.
+ */
+function PreCadastro({ ctx, rec, procs, depois }) {
+  const [uf, setUf] = useState("MG");
+  const [prog, setProg] = useState(null); // { feito, total }
+  const [res, setRes] = useState(null);   // { grupos, semCidade, achados, linhas, falhas }
+  const [gravando, setGravando] = useState(false);
+  const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+  const buscar = async () => {
+    setRes(null);
+    try {
+      const r = await fetch(`https://servicodados.ibge.gov.br/api/v1/localidades/estados/${uf}/municipios`);
+      if (!r.ok) throw new Error("O IBGE não respondeu agora. Tente de novo.");
+      const cidades = (await r.json()).map((m) => ({ cod7: String(m.id), nome: m.nome }));
+      const clientes = [
+        ...rec.filter((t) => t.status !== "cancelado" && (t.origem === "licitacao" || ehPublico(t.cliente_nome))).map((t) => ({ nome: t.cliente_nome, erp: true, municipio: (String(t.obs || "").match(/· ([^·/]+)\/[A-Z]{2}\b/) || [])[1] })),
+        ...procs.filter((p) => p.orgao).map((p) => ({ nome: p.orgao, municipio: p.municipio })),
+      ];
+      const { grupos, semCidade } = clientesPorCidade(clientes, cidades);
+      if (!grupos.length) throw new Error(`Nenhum cliente público de ${uf} encontrado. Importe os títulos do Ouro Web ou cadastre os processos antes.`);
+      const achados = new Map(), falhas = [];
+      setProg({ feito: 0, total: grupos.length });
+      for (let i = 0; i < grupos.length; i++) {
+        const g = grupos[i], lista = [];
+        let cursor = null, ok = false;
+        // a Receita (minhareceita.org) recusa busca pesada por 1 minuto: espera e tenta de novo
+        for (let tent = 0; tent < 4 && !ok; tent++) {
+          try {
+            do {
+              const q = await fetch(`https://minhareceita.org/?municipio=${g.cidade.cod7}&natureza_juridica=${NATUREZAS_PUBLICAS}&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+              const j = await q.json().catch(() => ({}));
+              if (!q.ok || !Array.isArray(j.data)) throw new Error(j.message || String(q.status));
+              for (const x of j.data) lista.push({ cnpj: String(x.cnpj).padStart(14, "0"), razao_social: x.razao_social, natureza: x.codigo_natureza_juridica, situacao: x.descricao_situacao_cadastral });
+              cursor = j.cursor || null;
+              if (cursor) await espera(1500);
+            } while (cursor);
+            ok = true;
+          } catch { lista.length = 0; cursor = null; setProg({ feito: i, total: grupos.length, esperando: true }); await espera(65000); }
+        }
+        if (ok) achados.set(g.cidade.cod7, lista); else falhas.push(g.cidade.nome);
+        setProg({ feito: i + 1, total: grupos.length });
+        await espera(2000);
+      }
+      setRes({ grupos, semCidade, achados, falhas, linhas: linhasPreCadastro(grupos, achados, quem(ctx.email)) });
+    } catch (e) { ctx.notify(errMsg(e)); }
+    setProg(null);
+  };
+
+  const gravar = async () => {
+    setGravando(true);
+    try {
+      // refaz o pré-cadastro anterior (o que foi aprendido em conciliações fica)
+      const { error: e1 } = await sb.from("fin_origens").delete().like("exemplo", "Pré-cadastro:%").eq("vezes", 1);
+      if (e1) throw e1;
+      let n = 0;
+      for (let i = 0; i < res.linhas.length; i += 300) {
+        const { data, error } = await sb.from("fin_origens").upsert(res.linhas.slice(i, i + 300), { onConflict: "conta_id,tipo,chave", ignoreDuplicates: true }).select("id");
+        if (error) throw error;
+        n += (data || []).length;
+      }
+      ctx.notify(`${n} origem(ns) pré-cadastrada(s).`);
+      setRes(null); depois();
+    } catch (e) { ctx.notify(errMsg(e)); }
+    setGravando(false);
+  };
+
+  const nCnpj = res ? res.linhas.filter((l) => l.chave.startsWith("cnpj:")).length : 0;
+  return (
+    <div className="card" style={{ padding: 10 }}>
+      <div className="row-inline" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <b>🏛 Pré-cadastrar órgãos</b>
+        <select className="input" style={{ width: "auto" }} value={uf} onChange={(e) => setUf(e.target.value)} aria-label="Estado">
+          {"AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO".split(" ").map((u) => <option key={u}>{u}</option>)}
+        </select>
+        <button type="button" className="btn sm" disabled={!!prog || gravando} onClick={buscar}>{prog ? <><span className="spin" /> {prog.feito}/{prog.total} cidades{prog.esperando ? " (a Receita pediu 1 minuto…)" : ""}</> : "Buscar na Receita"}</button>
+      </div>
+      <p className="hint" style={{ margin: "6px 0 0" }}>
+        Para cada cidade dos clientes públicos (títulos do Financeiro) e dos processos, busca na Receita todos os CNPJs públicos
+        da cidade (município, câmara, fundos de saúde, assistência e educação, SAAE, fundações, hospitais, órgãos do estado…)
+        e liga cada um ao cliente daquela cidade. Importe antes os títulos do Ouro Web, para usar os nomes de cliente dele.
+      </p>
+      {res && <div className="stack" style={{ gap: 6, marginTop: 6 }}>
+        <div><b>{res.grupos.length} cidade(s)</b> · <b>{nCnpj} CNPJ(s)</b> públicos achados{res.falhas.length > 0 && <> · <span style={{ color: "var(--red)" }}>sem resposta: {res.falhas.join(", ")}</span></>}</div>
+        {res.semCidade.length > 0 && <div className="hint">Sem cidade reconhecida (ficam de fora): {res.semCidade.slice(0, 15).join(" · ")}{res.semCidade.length > 15 ? ` e mais ${res.semCidade.length - 15}` : ""}</div>}
+        <div style={{ maxHeight: 320, overflow: "auto" }}>
+          <table className="itab compacta">
+            <thead><tr><th>Cidade</th><th>Cliente(s)</th><th>Órgãos achados → cliente</th></tr></thead>
+            <tbody>{res.grupos.map((g) => (
+              <tr key={g.cidade.cod7}>
+                <td>{g.cidade.nome}</td>
+                <td>{[...g.clientes].join(" · ")}</td>
+                <td className="hint">{res.linhas.filter((l) => l.chave.startsWith("cnpj:") && l.exemplo.endsWith(`(${g.cidade.nome})`)).map((l) => `${l.exemplo.replace(/^Pré-cadastro: /, "").replace(/ \([^)]*\)$/, "")} [${tipoOrgao(l.exemplo)}] → ${l.nome}`).join(" · ") || "—"}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+        <div className="row-inline" style={{ gap: 8 }}>
+          <button type="button" className="btn" disabled={gravando} onClick={gravar}>{gravando ? <span className="spin" /> : null}Gravar {res.linhas.length} origem(ns)</button>
+          <button type="button" className="btn ghost" disabled={gravando} onClick={() => setRes(null)}>Descartar</button>
+        </div>
+      </div>}
+    </div>
   );
 }

@@ -75,7 +75,7 @@ export default function Financeiro({ ctx }) {
         opc(() => todas(() => sb.from("orcamentos").select("id,numero,data,data_resposta,cliente_id,cliente_nome,cliente_doc,condicao,status,total").order("numero", { ascending: false }))),
         opc(() => todas(() => sb.from("clientes").select("id,codigo,nome,cnpj_cpf").order("nome"))),
         opc(() => todas(() => sb.from("compras_pedidos").select("id,numero,fornecedor,status,total,condicao,aprovado_em").eq("status", "aprovado").order("numero", { ascending: false }))),
-        opc(() => todas(() => sb.from("processos").select("id,orgao,numero,etapa").order("data_sessao", { ascending: false }), 3000)),
+        opc(() => todas(() => sb.from("processos").select("id,orgao,numero,etapa,municipio,cnpj").order("data_sessao", { ascending: false }), 3000)),
       ]);
       setRec(r); setPag(p); setCats(c); setBancos(b); setOrcs(o); setClientes(cl); setPcs(pc); setProcs(pr); setErro("");
     } catch (e) { setErro(errMsg(e)); setRec((x) => x || []); }
@@ -124,7 +124,7 @@ export default function Financeiro({ ctx }) {
           : <Contas ctx={ctx} pode={pode} tipo="receber" contas={rec} setContas={setRec} filtro={filtroR} setFiltro={setFiltroR} orcs={orcs} cats={cats} catsL={catsL} bancos={bancos} procs={procs} pcs={pcs} />}
       </>}
       {sub === "pagar" && <Contas ctx={ctx} pode={pode} tipo="pagar" contas={pag} setContas={setPag} filtro={filtroP} setFiltro={setFiltroP} orcs={orcs} cats={cats} catsL={catsL} bancos={bancos} procs={procs} pcs={pcs} />}
-      {sub === "conciliacao" && <Conciliacao ctx={ctx} pode={pode} bancos={bancos} rec={rec} pag={pag} catsL={catsL} recarregar={carregar} irPlano={() => setSub("plano")} />}
+      {sub === "conciliacao" && <Conciliacao ctx={ctx} pode={pode} bancos={bancos} rec={rec} pag={pag} procs={procs} catsL={catsL} recarregar={carregar} irPlano={() => setSub("plano")} />}
       {sub === "lancar" && pode && <Lancar ctx={ctx} clientes={clientes} orcs={orcs} semConta={a.semConta} catsL={catsL} procs={procs} pcs={pcs} pag={pag} rec={rec} depois={carregar} />}
       {sub === "plano" && <PlanoBancos ctx={ctx} pode={pode} cats={catsL} setCats={setCats} bancos={bancos} recarregar={carregar} />}
       {!pode && <p className="hint">Seu perfil (ou este aparelho) só consulta o financeiro. Lançar e dar baixa é no computador, por quem tem “Altera” em Financeiro.</p>}
