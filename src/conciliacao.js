@@ -275,3 +275,49 @@ export function textoReceita(descricao, receita) {
 
 /** Linhas com o texto da Receita somado à descrição (só para sugerir; a descrição gravada não muda). */
 export const comReceita = (linhas, receita) => linhas.map((l) => { const x = textoReceita(l.descricao, receita); return x ? { ...l, descricao: `${l.descricao} ${x}` } : l; });
+
+// ---------------------------------------------------------------------
+// Origens conhecidas (tabela fin_origens), 14/12/2026, pedido do dono: cada linha confirmada ensina quem está
+// por trás da origem do dinheiro; da próxima vez a sugestão já sabe o nome.
+// ---------------------------------------------------------------------
+/** Código IBGE de 6 números com a UF ao lado ("MG 316110", "316110MG"): o banco escreve assim nos repasses dos fundos. */
+export function ibgeNoTexto(t) {
+  const out = [];
+  for (const m of String(t || "").matchAll(/\b([A-Z]{2})\s?(\d{6})\b|\b(\d{6})([A-Z]{2})\b/g)) {
+    const uf = m[1] || m[4], cod = m[2] || m[3];
+    if (/^[1-5]/.test(cod) && !out.some((x) => x.cod === cod)) out.push({ uf, cod });
+  }
+  return out;
+}
+
+/** Chaves de origem de uma linha do extrato, da mais forte para a mais fraca. */
+export function origensDe(descricao) {
+  const t = String(descricao || "");
+  const ch = [];
+  for (const c of cnpjsNoTexto(t)) ch.push(`cnpj:${c}`);
+  for (const m of t.matchAll(/\*{3}\.?(\d{3})\.?(\d{3})-?\*{2}/g)) ch.push(`cpf:***${m[1]}${m[2]}**`);
+  for (const m of t.matchAll(/\b(\d{3})\s(\d{4,5})\s\d{11,14}\b/g)) ch.push(`ag:${m[1]}-${m[2]}`);
+  for (const x of ibgeNoTexto(t)) ch.push(`ibge:${x.cod}`);
+  const resto = sem(t.replace(/^[^-]*?\s-\s/, "").replace(/DOC\.?:.*$/i, "").replace(/\d{2}\/\d{2}(\/\d{2,4})?/g, " ").replace(/\d{2}:\d{2}/g, " "))
+    .replace(/[^a-z ]/g, " ").replace(/\b(pix|recebimento|recebido|pagamento|transferencia|rem|ted|credito|em|conta)\b/g, " ").replace(/\s+/g, " ").trim();
+  // o texto só vale quando não há nada mais firme (CNPJ, CPF, agência, IBGE): "FMS EMENDA" sozinho serve a várias cidades
+  if (!ch.length && resto.replace(/ /g, "").length >= 5) ch.push(`txt:${resto}`);
+  return [...new Set(ch)];
+}
+
+/** Origem conhecida e não ambígua de uma linha (Map "tipo|chave" → linha de fin_origens), ou null. */
+export function origemConhecida(linha, origens) {
+  const tipo = linha.valor < 0 ? "pagar" : "receber";
+  for (const c of origensDe(linha.descricao)) { const o = origens.get(`${tipo}|${c}`); if (o && !o.ambiguo) return { ...o, chave: c }; }
+  return null;
+}
+
+/** Linhas com o nome já aprendido (e a cidade do código IBGE, se a lista da UF estiver carregada) somados ao texto da sugestão. */
+export function comOrigens(linhas, origens, ibge = new Map()) {
+  return linhas.map((l) => {
+    const o = origemConhecida(l, origens);
+    const cid = ibgeNoTexto(l.descricao).map((x) => ibge.get(x.cod)).filter(Boolean).join(" ");
+    const extra = [o && o.nome, o && o.doc, cid].filter(Boolean).join(" ");
+    return extra ? { ...l, descricao: `${l.descricao} ${extra}` } : l;
+  });
+}

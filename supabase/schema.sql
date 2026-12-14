@@ -3513,3 +3513,7 @@ alter function public.robo_guarda_lance() set search_path = public;
 -- Migração fin_conferir (14/12/2026) · fin_receber.conferir e fin_pagar.conferir (boolean, padrão false): título importado do
 -- Ouro Web com status ainda sem comprovação ("A confirmar"). fin_conciliar limpa a marca; título já pago ligado ao extrato
 -- fica com a data/valor/banco do extrato. Texto completo em supabase/migracoes/fin_conferir.sql.
+
+-- Migração fin_origens (14/12/2026) · fin_origens (conta_id, tipo pagar|receber, chave, nome, doc, categoria_id, ambiguo,
+-- outros_nomes, vezes, exemplo): o que a Conciliação aprendeu sobre a origem do dinheiro (cnpj:/cpf:/ag:/ibge:/txt:).
+-- RPC fin_aprender_origem(p_tipo, p_chaves, p_nome, p_doc, p_categoria, p_exemplo, p_por). Texto completo em supabase/migracoes/fin_origens.sql.
