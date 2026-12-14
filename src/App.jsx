@@ -33,6 +33,7 @@ import { Entrar, VincularAparelho, TrocarSenha, CampoSenha, LinkConta, prenderAp
 /* Sai e volta para a entrada, onde a pessoa escolhe outra empresa deste aparelho */
 const trocarEmpresa = () => sb.auth.signOut();
 import PainelAuraxis from "./PainelAuraxis.jsx";
+import DuasEtapas from "./DuasEtapas.jsx";
 import Orcamentos from "./Orcamentos.jsx";
 import Financeiro from "./Financeiro.jsx";
 import SitePagina from "./SiteLoja.jsx";
@@ -428,7 +429,8 @@ export default function App() {
   else if (recovery) body = <NovaSenha onDone={() => setRecovery(false)} notify={setToast} />;
   else if (acesso === undefined) body = <div className="auth"><div className="empty">Conferindo seu acesso…</div></div>;
   else if (acesso.trocar_senha) body = <TrocarSenha nome={acesso.nome} conta={acesso.conta} onFeito={() => { setToast("Senha criada. Bem-vindo(a)!"); conferir(); }} />;
-  else if (acesso.auraxis && (!acesso.papel || verAuraxis)) body = <PainelAuraxis notify={setToast} onVoltar={acesso.papel ? () => setVerAuraxis(false) : null} />;
+  else if (acesso.auraxis && !acesso.auraxis_ok && (!acesso.papel || verAuraxis)) body = <DuasEtapas email={session.user.email} onFeito={conferir} onVoltar={acesso.papel ? () => setVerAuraxis(false) : null} />;
+  else if (acesso.auraxis && (!acesso.papel || verAuraxis)) body = <PainelAuraxis notify={setToast} papel={acesso.auraxis_papel} Empresas={Empresas} Telegram={Telegram} onVoltar={acesso.papel ? () => setVerAuraxis(false) : null} />;
   else if (!acesso.papel) body = <SemAcesso email={session.user.email} />;
   else body = <Painel session={session} papel={acesso.papel} acesso={acesso} abrirAuraxis={acesso.auraxis ? () => setVerAuraxis(true) : null} notify={setToast} />;
 
@@ -2327,7 +2329,7 @@ function Ajustes({ ctx }) {
     return (
       <div className="stack">
         <div className="top"><div><h1>Ajustes</h1><p>Alerta e conta neste celular</p></div></div>
-        <div className="banner info"><span>Empresas, acessos aos portais, equipe e palavras-chave são configurados pelo <b>computador</b>.</span></div>
+        <div className="banner info"><span>Palavras-chave e estados do radar são ajustados pelo <b>computador</b>. Pessoas, senhas, empresas e logins dos portais: só pela Auraxis.</span></div>
         <Notificacoes notify={ctx.notify} />
         <SomAlerta />
         {conta}
@@ -2341,7 +2343,7 @@ function Ajustes({ ctx }) {
       <CategoriasAjustes pode={ctx.alt("radar") && !ctx.celular} notify={notify} />
       <div className="grid2">
         <div className="stack">
-          <Equipe equipe={equipe} admin={admin} notify={notify} carregar={carregar} email={email} conta={ctx.conta} />
+          <Equipe equipe={equipe} email={email} conta={ctx.conta} />
           {admin && ctx.conta && (
             <div className="card form">
               <div className="card-h" style={{ marginBottom: 0 }}><h2>Link da empresa</h2><small>código {ctx.conta.codigo}</small></div>
@@ -2354,7 +2356,6 @@ function Ajustes({ ctx }) {
         <div className="stack">
           <Palavras pode={ctx.alt("radar") && !ctx.celular} notify={notify} />
           {config && <EstadosRadar config={config} admin={admin} notify={notify} setConfig={setConfig} />}
-          {admin && config && <Telegram config={config} notify={notify} setConfig={setConfig} />}
           {conta}
         </div>
       </div>
@@ -2365,30 +2366,46 @@ function Ajustes({ ctx }) {
 /* ---------- Empresas (uma por CNPJ) e acessos aos portais ---------- */
 const PORTAIS_ACESSO = ["pcp", "licitar", "comprasgov", "bll", "licitacoes-e", "mg", "bnc", "licitanet", "outro"];
 
-function Empresas({ ctx }) {
-  const { empresas, papel, notify, carregar } = ctx;
-  const admin = papel === "admin";
+// Desde 14/12/2026 (pedido do dono): empresas (CNPJ) e logins dos portais só a Auraxis cadastra e altera.
+// ax = id da conta quando aberto no painel Auraxis (edita pelas funções ax_*); sem ax, o cliente só vê.
+export function Empresas({ ctx, ax = null }) {
+  const { notify } = ctx;
+  const pode = !!ax;
+  const [empAx, setEmpAx] = useState([]);
+  const [equipeAx, setEquipeAx] = useState([]);
+  const empresas = ax ? empAx : ctx.empresas;
+  const equipe = ax ? equipeAx : ctx.equipe || [];
   const [acessos, setAcessos] = useState([]);
   const [aberta, setAberta] = useState(null);
   const [form, setForm] = useState(null);
   const carregarAcessos = useCallback(async () => {
-    const { data, error } = await sb.rpc("acessos_status");
-    if (!error) setAcessos(data || []);
-  }, []);
+    const { data, error } = ax ? await sb.rpc("ax_acessos", { p_conta: ax }) : await sb.rpc("acessos_status");
+    if (!error) setAcessos(data || []); else if (ax) notify(errMsg(error));
+  }, [ax]);
+  const carregarEmp = useCallback(async () => {
+    if (!ax) return ctx.carregar();
+    const { data, error } = await sb.rpc("ax_empresas", { p_conta: ax });
+    if (error) notify(errMsg(error)); else setEmpAx(data || []);
+  }, [ax]);
   useEffect(() => { carregarAcessos(); }, [carregarAcessos]);
+  useEffect(() => {
+    if (!ax) return;
+    carregarEmp();
+    chamarRobo({ acao: "pessoas", conta_id: ax }, "licita-contas").then((r) => setEquipeAx((r.pessoas || []).filter((p) => p.ativo)), () => {});
+  }, [ax]);
   useEffect(() => { if (aberta === null && empresas.length === 1) setAberta(empresas[0].id); }, [empresas]);
 
   return (
     <div className="card">
       <div className="card-h">
         <h2>Empresas e acessos aos portais</h2>
-        {admin && <button className="btn sm" onClick={() => setForm({})}><Icon name="plus" size={15} />Nova empresa</button>}
+        {pode && <button className="btn sm" onClick={() => setForm({})}><Icon name="plus" size={15} />Nova empresa</button>}
       </div>
       <p className="hint" style={{ marginBottom: 12 }}>
         Cada empresa é cadastrada pelo CNPJ, com o login dela em cada portal. As senhas ficam guardadas criptografadas no cofre do banco:
-        depois de salvas, ninguém consegue vê-las pelo app, nem o administrador. Elas serão usadas pelo robô de lances quando ele estiver pronto.
+        depois de salvas, ninguém consegue vê-las pelo app.{pode ? "" : " Cadastro e alterações de empresas e logins são feitos pela Auraxis: peça ao suporte."}
       </p>
-      {!empresas.length ? <div className="empty"><b>Nenhuma empresa cadastrada</b>{admin ? "Use “Nova empresa”." : "O administrador cadastra as empresas."}</div> : (
+      {!empresas.length ? <div className="empty"><b>Nenhuma empresa cadastrada</b>{pode ? "Use “Nova empresa”." : "A Auraxis cadastra as empresas."}</div> : (
         <div className="stack" style={{ gap: 10 }}>
           {empresas.map((e) => {
             const meus = acessos.filter((a) => a.empresa_id === e.id);
@@ -2401,22 +2418,22 @@ function Empresas({ ctx }) {
                     <div className="hint">CNPJ {fmtCnpj(e.cnpj)}{e.apelidos ? ` · também aparece como: ${e.apelidos}` : ""}</div>
                   </div>
                   <div className="row-inline" style={{ flexWrap: "nowrap" }}>
-                    {ctx.podeEquipe && <button className="btn ghost sm" onClick={() => setAberta(open ? null : e.id)} aria-expanded={open}>Acessos ({meus.length})</button>}
-                    {admin && <button className="btn ghost sm" onClick={() => setForm(e)}>Editar</button>}
+                    {(pode || ctx.podeEquipe) && <button className="btn ghost sm" onClick={() => setAberta(open ? null : e.id)} aria-expanded={open}>Acessos ({meus.length})</button>}
+                    {pode && <button className="btn ghost sm" onClick={() => setForm(e)}>Editar</button>}
                   </div>
                 </div>
-                {open && <Acessos empresa={e} acessos={meus} admin={admin} notify={notify} recarregar={carregarAcessos} equipe={ctx.equipe || []} />}
+                {open && <Acessos empresa={e} acessos={meus} ax={ax} notify={notify} recarregar={carregarAcessos} equipe={equipe} />}
               </div>
             );
           })}
         </div>
       )}
-      {form && <EmpresaForm emp={form} notify={notify} onClose={() => setForm(null)} onSaved={(id) => { setForm(null); carregar(); if (id) setAberta(id); }} />}
+      {form && pode && <EmpresaForm emp={form} ax={ax} notify={notify} onClose={() => setForm(null)} onSaved={(id) => { setForm(null); carregarEmp(); if (id) setAberta(id); }} />}
     </div>
   );
 }
 
-function EmpresaForm({ emp, notify, onClose, onSaved }) {
+function EmpresaForm({ emp, ax, notify, onClose, onSaved }) {
   const novo = !emp.id;
   const [f, setF] = useState({ nome: emp.nome || "", cnpj: fmtCnpj(emp.cnpj || ""), apelidos: emp.apelidos || "", ativa: emp.ativa !== false });
   const [busy, setBusy] = useState(false);
@@ -2428,12 +2445,11 @@ function EmpresaForm({ emp, notify, onClose, onSaved }) {
     if (!cnpjValido(cnpj)) return setErr("CNPJ inválido. Confira os 14 números.");
     const apelidos = f.apelidos.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean).join(", ");
     setBusy(true); setErr("");
-    const row = { nome: f.nome.trim(), cnpj, apelidos, ativa: f.ativa };
-    const r = novo ? await sb.from("empresas").insert(row).select("id").single() : await sb.from("empresas").update(row).eq("id", emp.id).select("id").single();
+    const r = await sb.rpc("ax_salvar_empresa", { p_conta: ax, p_id: novo ? null : emp.id, p_nome: f.nome.trim(), p_cnpj: cnpj, p_apelidos: apelidos, p_ativa: f.ativa });
     setBusy(false);
     if (r.error) return setErr(/duplicate|unique/i.test(r.error.message) ? "Já existe uma empresa com esse CNPJ." : errMsg(r.error));
     notify(novo ? "Empresa cadastrada. Agora adicione os acessos aos portais." : "Empresa atualizada");
-    onSaved(r.data && r.data.id);
+    onSaved(r.data);
   };
   return (
     <div className="sheet-bg" onClick={onClose}>
@@ -2453,7 +2469,8 @@ function EmpresaForm({ emp, notify, onClose, onSaved }) {
 
 // Arremate (03/12/2026): o login do portal pode ser de uma pessoa (o robô dela entra com ele) ou da empresa
 // (robô do dono). O mesmo login em dois computadores derruba a sessão: cada pessoa com o seu.
-function Acessos({ empresa, acessos, admin, notify, recarregar, equipe = [] }) {
+function Acessos({ empresa, acessos, ax, notify, recarregar, equipe = [] }) {
+  const admin = !!ax;
   const vazio = { portal: "", usuario: "", senha: "", observacao: "", pessoa: "" };
   const nomeP = (e) => (equipe.find((x) => x.email === e) || {}).nome || (e ? e.split(".")[0] : "");
   const [f, setF] = useState(null);
@@ -2470,14 +2487,14 @@ function Acessos({ empresa, acessos, admin, notify, recarregar, equipe = [] }) {
     if (!f.existente && usados.includes(chaveA(f.portal, f.pessoa))) return setErr("Já existe esse acesso para essa pessoa: use Alterar.");
     if (f.senha && f.senha.trim() === f.usuario.trim()) return setErr("A senha está igual ao login. Provavelmente o navegador preencheu o campo sozinho: apague e digite a senha do portal.");
     setBusy(true); setErr("");
-    const { error } = await sb.rpc("salvar_acesso", { p_empresa: empresa.id, p_portal: f.portal, p_usuario: f.usuario.trim(), p_senha: f.senha || null, p_obs: f.observacao || null, p_pessoa: f.pessoa || null });
+    const { error } = await sb.rpc("ax_salvar_acesso", { p_conta: ax, p_empresa: empresa.id, p_portal: f.portal, p_usuario: f.usuario.trim(), p_senha: f.senha || null, p_obs: f.observacao || null, p_pessoa: f.pessoa || null });
     setBusy(false);
     if (error) return setErr(errMsg(error));
     notify(f.senha ? "Acesso salvo. A senha foi guardada criptografada." : "Acesso atualizado");
     setF(null); recarregar();
   };
   const remover = async (a) => {
-    const { error } = await sb.rpc("remover_acesso", { p_id: a.id });
+    const { error } = await sb.rpc("ax_remover_acesso", { p_id: a.id });
     if (error) return notify(errMsg(error));
     notify("Acesso removido e senha apagada do cofre"); recarregar();
   };
@@ -2644,39 +2661,14 @@ function SomAlerta() {
   );
 }
 
-// Equipe: o administrador da conta cadastra pessoas, dá senha provisória e bloqueia acesso.
-// O que cada pessoa vê (permissões) só o administrador Auraxis muda, no painel Auraxis (igual ao LojaPro).
-function Equipe({ equipe, admin, notify, carregar, email, conta }) {
-  const [f, setF] = useState({ nome: "", senha: "" });
-  const [busy, setBusy] = useState(false);
-  // Igual ao LojaPro: a pessoa entra com o NOME e a senha provisória; no primeiro acesso cria a senha dela.
-  const add = async (e) => {
-    e.preventDefault();
-    const nome = f.nome.trim();
-    if (!nome) return notify("Informe o nome.");
-    if (f.senha.length < 6) return notify("A senha provisória precisa ter pelo menos 6 caracteres.");
-    if (!conta) return notify("Conta não identificada. Saia e entre de novo.");
-    setBusy(true);
-    try {
-      await chamarRobo({ acao: "pessoa_criar", conta_id: conta.id, nome, papel: "equipe", senha: f.senha }, "licita-contas");
-      setF({ nome: "", senha: "" });
-      notify(`Acesso de ${nome} criado. Entra com o nome "${nome}" e a senha provisória. Começa vendo só Acompanhamento e Contratos; para liberar mais, fale com a Auraxis.`);
-      carregar();
-    } catch (e2) { notify(errMsg(e2)); }
-    setBusy(false);
-  };
-  const novaSenha = async (m) => {
-    const s = prompt(`Nova senha provisória para ${m.nome || m.email} (mínimo 6 caracteres):`);
-    if (!s) return;
-    try { await chamarRobo({ acao: "pessoa_senha", email: m.email, senha: s }, "licita-contas"); notify(`Senha provisória de ${m.nome || m.email} trocada. No próximo acesso essa pessoa cria uma senha nova.`); carregar(); }
-    catch (e2) { notify(errMsg(e2)); }
-  };
-  const upd = async (m, patch, msg) => { const { error } = await sb.from("equipe").update(patch).eq("email", m.email); if (error) return notify(errMsg(error)); if (msg) notify(msg); carregar(); };
+// Equipe (14/12/2026, pedido do dono): cadastro de pessoas, senhas provisórias, bloqueio e permissões só pela Auraxis.
+// Aqui a empresa só vê quem tem acesso. Cada pessoa troca a própria senha em "Sua conta".
+function Equipe({ equipe, email, conta }) {
   const resumo = (m) => (m.papel === "admin" ? "Administrador: vê e altera tudo" : PERMISSOES.filter((p) => contaTem(conta && conta.modulos, p.id) && temPerm(m.permissoes, p.id)).map((p) => p.nome.split(" (")[0] + (podeAlterar(m.permissoes, p.id) ? " (altera)" : "")).join(" · ") || "Nenhuma área liberada");
   return (
     <div className="card form">
       <div className="card-h" style={{ marginBottom: 0 }}><h2>Equipe</h2><small>{equipe.filter((m) => m.ativo).length} com acesso</small></div>
-      <p className="hint" style={{ margin: 0 }}>{admin ? "Você cadastra as pessoas, dá senha provisória e bloqueia acesso. O que cada uma pode ver é liberado pela Auraxis: peça ao suporte quando precisar mudar." : "Somente o administrador muda a equipe. As permissões são liberadas pela Auraxis."}</p>
+      <p className="hint" style={{ margin: 0 }}>Cadastrar pessoas, dar senha provisória, bloquear acesso e liberar áreas é feito pela Auraxis, para proteger os dados da empresa. Precisa de algo? Fale com o suporte.</p>
       <div className="list">
         {equipe.map((m) => (
           <div key={m.email} className="lrow" style={{ alignItems: "flex-start", flexWrap: "wrap" }}>
@@ -2686,27 +2678,9 @@ function Equipe({ equipe, admin, notify, carregar, email, conta }) {
               <span className="ls">{ehInterno(m.email) ? `Entra com o nome “${m.nome}”` : `Entra com o e-mail ${m.email}`}{m.trocar_senha && m.ativo ? " · ainda não criou a senha" : ""}{!m.ativo ? " · sem acesso" : ""}</span>
               <span className="ls">{resumo(m)}</span>
             </div>
-            {admin && m.papel !== "admin" && (
-              <div className="row-inline">
-                <button type="button" className="btn ghost sm" onClick={() => novaSenha(m)}>Nova senha provisória</button>
-                {m.ativo ? <ConfirmX label="Bloquear" confirmLabel="Bloquear acesso?" onConfirm={() => upd(m, { ativo: false }, "Acesso bloqueado")} />
-                  : <button className="btn ghost sm" onClick={() => upd(m, { ativo: true }, "Acesso liberado")}>Liberar</button>}
-              </div>
-            )}
           </div>
         ))}
       </div>
-      {admin && (
-        <form className="form" onSubmit={add} noValidate style={{ borderTop: "1px solid var(--line-2)", paddingTop: 12 }}>
-          <b style={{ fontSize: 13.5 }}>Cadastrar pessoa</b>
-          <div className="fgrid">
-            <div className="field"><label htmlFor="eq-nome">Nome (é o que a pessoa digita para entrar)</label><input id="eq-nome" className="input" maxLength={60} value={f.nome} onChange={(e) => setF({ ...f, nome: e.target.value })} placeholder="Ex.: Marcio" /></div>
-            <div className="field"><label htmlFor="eq-senha">Senha provisória</label><input id="eq-senha" className="input" autoComplete="off" value={f.senha} onChange={(e) => setF({ ...f, senha: e.target.value })} /></div>
-          </div>
-          <p className="hint">A pessoa entra com o <b>nome</b> e esta senha; no primeiro acesso cria a senha dela. Nomes iguais não são aceitos (use “Maria” e “Maria S”). Ela começa vendo só Acompanhamento e Contratos, sem alterar nada; para liberar mais, fale com a Auraxis. Esqueceu a senha: use “Nova senha provisória”.</p>
-          <button className="btn" style={{ alignSelf: "flex-start" }} disabled={busy}>{busy ? <span className="spin" /> : null}Cadastrar</button>
-        </form>
-      )}
     </div>
   );
 }
@@ -2860,13 +2834,18 @@ function EstadosRadar({ config, admin, notify, setConfig }) {
   );
 }
 
-function Telegram({ config, notify, setConfig }) {
+// Avisos no Telegram (14/12/2026): só a Auraxis configura, no painel (ax = id da conta)
+export function Telegram({ ax, notify }) {
   const [tem, setTem] = useState(false);
-  const [f, setF] = useState({ token: "", chat: config.telegram_chat_id || "", ativo: config.telegram_ativo });
-  useEffect(() => { sb.rpc("telegram_configurado").then(({ data }) => setTem(!!data)); }, []);
+  const [config, setConfig] = useState({});
+  const [f, setF] = useState({ token: "", chat: "", ativo: false });
+  useEffect(() => { sb.rpc("ax_telegram", { p_conta: ax }).then(({ data, error }) => {
+    if (error) return notify(errMsg(error));
+    const d = data || {}; setTem(!!d.tem); setConfig({ telegram_chat_id: d.chat, telegram_ativo: d.ativo }); setF({ token: "", chat: d.chat || "", ativo: !!d.ativo });
+  }); }, [ax]);
   const salvar = async (e) => {
     e.preventDefault();
-    const { error } = await sb.rpc("definir_telegram", { p_token: f.token || null, p_chat: f.chat, p_ativo: f.ativo });
+    const { error } = await sb.rpc("ax_definir_telegram", { p_conta: ax, p_token: f.token || null, p_chat: f.chat, p_ativo: f.ativo });
     if (error) return notify(errMsg(error));
     setConfig((c) => ({ ...c, telegram_chat_id: f.chat || null, telegram_ativo: f.ativo }));
     if (f.token) setTem(true);

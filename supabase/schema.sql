@@ -3509,3 +3509,35 @@ alter function public.itens_ganhos_tocar() set search_path = public;
 alter function public.contratos_tocar() set search_path = public;
 alter function public.robo_guarda_lance() set search_path = public;
 -- reclassificar_editais: login sem empresa é recusado; fin_criar_plano: pelo app só na própria conta
+
+-- =====================================================================
+-- Migrações controle_so_auraxis e auraxis_dono_suporte (14/12/2026, pedido do dono: Fase 1)
+-- Só o administrador Auraxis mexe em pessoas, senhas, empresas (CNPJ), logins dos portais e Telegram.
+-- O texto completo de cada função está em supabase_migrations.schema_migrations (nome da migração).
+-- =====================================================================
+drop policy if exists "admin gerencia equipe" on public.equipe;
+revoke insert, update, delete on public.equipe from authenticated;
+drop policy if exists "admin gerencia empresas" on public.empresas;
+revoke insert, update, delete on public.empresas from authenticated;
+revoke insert, update, delete on public.acessos from authenticated;
+revoke update on public.config from authenticated;
+grant update (uf, ufs, modalidades, markup_minimo, atualizado_em) on public.config to authenticated;
+revoke execute on function public.salvar_acesso(uuid, text, text, text, text), public.salvar_acesso(uuid, text, text, text, text, text),
+  public.remover_acesso(uuid), public.definir_telegram(text, text, boolean) from authenticated;
+-- Administradores Auraxis: Dono (tudo) e Suporte (atende clientes); verificação em duas etapas obrigatória
+alter table public.auraxis_admins add column if not exists nome text,
+  add column if not exists papel text not null default 'dono' check (papel in ('dono','suporte')),
+  add column if not exists ativo boolean not null default true,
+  add column if not exists trocar_senha boolean not null default false,
+  add column if not exists criado_por text;
+revoke all on public.auraxis_admins from anon, authenticated;
+-- Registro de tudo que a Auraxis faz (só a função licita-contas e as ax_* escrevem; o painel lê por ax_registro)
+create table if not exists public.auraxis_registro (
+  id bigserial primary key, em timestamptz not null default now(), quem text not null, papel text, conta_id uuid,
+  acao text not null, alvo text, detalhe jsonb not null default '{}'::jsonb);
+alter table public.auraxis_registro enable row level security;
+revoke all on public.auraxis_registro from anon, authenticated;
+-- auraxis_listado() = está na lista e ativo; is_auraxis() = listado E aal2 (fez a verificação em duas etapas nesta sessão);
+-- auraxis_papel(); ax_exigir(); ax_registrar() (só service/definer); ax_registro(conta, limite);
+-- ax_empresas, ax_salvar_empresa, ax_acessos, ax_salvar_acesso, ax_remover_acesso, ax_telegram, ax_definir_telegram (todas com ax_exigir e registro);
+-- meu_acesso() devolve auraxis, auraxis_ok e auraxis_papel; senha_criada() também vale para auraxis_admins.

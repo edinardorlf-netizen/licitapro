@@ -3,8 +3,7 @@
 //
 // O administrador Auraxis (tabela auraxis_admins) cria a conta de cada cliente (código + nome)
 // e cadastra as pessoas com NOME + senha provisória. No primeiro acesso a pessoa cria a própria senha.
-// O administrador da conta (dono) também cadastra pessoas e dá senha provisória nova na conta dele,
-// mas perfil e permissões (o que cada pessoa vê) só o administrador Auraxis muda.
+// Desde 14/12/2026 o administrador da conta não mexe em pessoas, senhas nem permissões: só o administrador Auraxis.
 // Por dentro, o login usa um e-mail interno que ninguém vê e para onde nada é enviado:
 //   <nome>.<código>@contas.licitapro.invalid   (o app monta o mesmo e-mail na tela de entrada)
 // verify_jwt = true. Cada conta só enxerga os próprios dados (regras do banco por conta_id).
@@ -60,16 +59,27 @@ async function quem(req: Request) {
   const email = (u?.user?.email || "").toLowerCase();
   if (!email) throw new Erro("Faça login novamente.", 401);
   const [{ data: ax }, { data: m }] = await Promise.all([
-    db.from("auraxis_admins").select("email").eq("email", email).maybeSingle(),
+    db.from("auraxis_admins").select("email,papel,ativo").eq("email", email).maybeSingle(),
     db.from("equipe").select("email,papel,ativo,conta_id").eq("email", email).maybeSingle(),
   ]);
-  const auraxis = !!ax;
+  // Auraxis só vale com a verificação em duas etapas feita nesta sessão (aal2 no token, que o getUser acabou de validar)
+  const auraxis = !!ax && ax.ativo && aalDe(token) === "aal2";
   const adminDe = m && m.ativo && m.papel === "admin" ? m.conta_id as string : null;
-  return { email, auraxis, adminDe, contaId: m && m.ativo ? m.conta_id as string : null };
+  return { email, auraxis, auraxisPapel: auraxis ? String(ax!.papel) : "", adminDe, contaId: m && m.ativo ? m.conta_id as string : null };
 }
+function aalDe(token: string) {
+  try { const b = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"); return String(JSON.parse(atob(b + "===".slice((b.length + 3) % 4))).aal || ""); } catch (_) { return ""; }
+}
+// Registro de tudo que a Auraxis faz (tabela auraxis_registro, só leitura pelo painel)
+async function registrar(q: Quem, contaId: string | null, acao: string, alvo: string | null, detalhe: Record<string, unknown> = {}) {
+  await db.from("auraxis_registro").insert({ quem: q.email, papel: q.auraxisPapel || null, conta_id: contaId, acao, alvo, detalhe });
+}
+const ehDono = (q: Quem) => q.auraxis && q.auraxisPapel === "dono";
 type Quem = Awaited<ReturnType<typeof quem>>;
-const podeConta = (q: Quem, contaId: string) => q.auraxis || (!!q.adminDe && q.adminDe === contaId);
+// Desde 14/12/2026 (pedido do dono) só o administrador Auraxis mexe em contas, pessoas, senhas e chave do robô
+const podeConta = (q: Quem, _contaId: string) => q.auraxis;
 function exigir(cond: boolean, msg = "Sem permissão para isso.") { if (!cond) throw new Erro(msg, 403); }
+const SO_DONO = "Só o Dono da Auraxis faz isso.";
 
 async function contaPorId(id: string) {
   if (!UUID.test(String(id || ""))) throw new Erro("Conta inválida.");
@@ -95,7 +105,7 @@ async function contas(q: Quem) {
 }
 
 async function contaCriar(q: Quem, b: any) {
-  exigir(q.auraxis, "Só o administrador Auraxis cria contas.");
+  exigir(ehDono(q), SO_DONO);
   const nome = String(b.nome || "").trim();
   const codigo = codigoConta(b.codigo || nome);
   if (nome.length < 2) throw new Erro("Informe o nome do cliente.");
@@ -110,8 +120,9 @@ async function contaCriar(q: Quem, b: any) {
   if (e2) { await db.from("contas").delete().eq("id", c.id); throw new Erro(`Não deu para preparar a conta: ${e2.message}`, 500); }
   if (cnpj) {
     const { error: e3 } = await db.from("empresas").insert({ conta_id: c.id, nome: String(b.empresa_nome || nome).trim().slice(0, 120), cnpj });
-    if (e3) return { conta: c, aviso: `Conta criada, mas a empresa não foi cadastrada: ${e3.message}` };
+    if (e3) { await registrar(q, c.id, "conta_criar", c.nome, { codigo }); return { conta: c, aviso: `Conta criada, mas a empresa não foi cadastrada: ${e3.message}` }; }
   }
+  await registrar(q, c.id, "conta_criar", c.nome, { codigo, cnpj: cnpj || null });
   return { conta: c };
 }
 
@@ -127,15 +138,16 @@ async function contaAlterar(q: Quem, b: any) {
     if (!/^data:image\/(png|jpeg|webp);base64,/.test(b.logo) || b.logo.length > 300_000) throw new Erro("Logo inválido ou grande demais.");
     patch.logo = b.logo;
   }
-  if (typeof b.ativa === "boolean") { exigir(q.auraxis, "Só o administrador Auraxis liga ou desliga contas."); patch.ativa = b.ativa; }
+  if (typeof b.ativa === "boolean") { exigir(ehDono(q), SO_DONO); patch.ativa = b.ativa; }
   if (Array.isArray(b.modulos)) {
-    exigir(q.auraxis, "Só o administrador Auraxis muda os módulos.");
+    exigir(ehDono(q), SO_DONO);
     const m = MODULOS.filter((k) => b.modulos.includes(k));
     patch.modulos = m.filter((k) => !["prospeccao", "site"].includes(k) || m.includes("orcamentos"));
   }
   if (!Object.keys(patch).length) return { ok: true };
   const { error } = await db.from("contas").update(patch).eq("id", c.id);
   if (error) throw new Erro(error.message, 500);
+  await registrar(q, c.id, "conta_alterar", c.nome, Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, k === "logo" ? (v ? "novo" : "removido") : v])));
   return { ok: true };
 }
 
@@ -172,6 +184,7 @@ async function pessoaCriar(q: Quem, b: any) {
   }
   // Primeiro administrador da conta vira o dono dela
   if (papel === "admin") await db.from("config").update({ dono: email }).eq("conta_id", c.id).is("dono", null);
+  await registrar(q, c.id, "pessoa_criar", nome, { papel });
   return { ok: true, nome, login };
 }
 
@@ -196,6 +209,7 @@ async function pessoaSenha(q: Quem, b: any) {
   const { error } = await db.auth.admin.updateUserById(uid, { password: senha });
   if (error) throw new Erro(`Não deu para trocar a senha: ${error.message}`, 500);
   await db.from("equipe").update({ trocar_senha: true, uid }).eq("email", p.email);
+  await registrar(q, p.conta_id, "pessoa_senha", p.nome || p.email);
   return { ok: true };
 }
 
@@ -214,6 +228,7 @@ async function pessoaAlterar(q: Quem, b: any) {
   if (!Object.keys(patch).length) return { ok: true };
   const { error } = await db.from("equipe").update(patch).eq("email", p.email);
   if (error) throw new Erro(/dono do sistema/i.test(error.message) ? error.message : `Não deu para alterar: ${error.message}`, 400);
+  await registrar(q, p.conta_id, "pessoa_alterar", p.nome || p.email, patch);
   return { ok: true };
 }
 
@@ -227,18 +242,124 @@ async function pessoaPermissoes(q: Quem, b: any) {
   AREAS.forEach((a) => { if (!permissoes[a] && `${a}_alterar` in permissoes) permissoes[`${a}_alterar`] = false; });
   const { error } = await db.from("equipe").update({ permissoes, papel: "equipe" }).eq("email", p.email);
   if (error) throw new Erro(`Não deu para salvar: ${error.message}`, 400);
+  await registrar(q, p.conta_id, "pessoa_permissoes", p.nome || p.email, { liberadas: Object.keys(permissoes).filter((k) => permissoes[k]) });
   return { ok: true };
 }
 
 // Chave nova do robô de lances desta conta (aparece uma vez; no banco fica só o hash)
 async function roboChave(q: Quem, b: any) {
   const c = await contaPorId(b.conta_id);
-  exigir(podeConta(q, c.id));
+  exigir(ehDono(q), SO_DONO);
   const bytes = crypto.getRandomValues(new Uint8Array(24));
   const chave = [...bytes].map((x) => x.toString(16).padStart(2, "0")).join("");
   const { error } = await db.from("contas").update({ robo_hash: await sha256(chave) }).eq("id", c.id);
   if (error) throw new Erro(error.message, 500);
+  await registrar(q, c.id, "robo_chave", c.nome);
   return { chave };
+}
+
+// ---- Administradores da Auraxis (Dono e Suporte). Só o Dono cadastra, muda e remove; ninguém mexe no próprio acesso.
+const EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+async function admins(q: Quem) {
+  exigir(q.auraxis);
+  const { data } = await db.from("auraxis_admins").select("email,nome,papel,ativo,trocar_senha,criado_em,criado_por").order("criado_em");
+  const lista = await Promise.all((data || []).map(async (a: any) => {
+    const uid = await db.rpc("uid_por_email", { p_email: a.email }).then((r) => r.data as string | null);
+    let duasEtapas = false;
+    if (uid) { const { data: f } = await db.auth.admin.mfa.listFactors({ userId: uid }); duasEtapas = !!(f?.factors || []).some((x: any) => x.status === "verified"); }
+    return { ...a, duas_etapas: duasEtapas };
+  }));
+  return { admins: lista, eu: q.email, papel: q.auraxisPapel };
+}
+async function adminDe(email: string) {
+  const em = String(email || "").trim().toLowerCase();
+  const { data } = await db.from("auraxis_admins").select("email,nome,papel,ativo").eq("email", em).maybeSingle();
+  if (!data) throw new Erro("Administrador não encontrado.", 404);
+  return data;
+}
+async function donosAtivos() {
+  const { count } = await db.from("auraxis_admins").select("email", { count: "exact", head: true }).eq("papel", "dono").eq("ativo", true);
+  return count || 0;
+}
+async function adminCriar(q: Quem, b: any) {
+  exigir(ehDono(q), SO_DONO);
+  const email = String(b.email || "").trim().toLowerCase();
+  const nome = String(b.nome || "").trim().slice(0, 60);
+  const papel = b.papel === "dono" ? "dono" : "suporte";
+  const senha = String(b.senha || "");
+  if (!EMAIL_OK.test(email) || email.endsWith("@" + DOMINIO)) throw new Erro("Digite um e-mail válido.");
+  if (nome.length < 2) throw new Erro("Digite o nome.");
+  if (senha.length < 10) throw new Erro("A senha provisória precisa ter pelo menos 10 caracteres.");
+  const { data: eq } = await db.from("equipe").select("email").eq("email", email).maybeSingle();
+  if (eq) throw new Erro("Esse e-mail já é login de uma empresa cliente. Use outro e-mail para a Auraxis.");
+  const { data: ja } = await db.from("auraxis_admins").select("email").eq("email", email).maybeSingle();
+  if (ja) throw new Erro("Esse e-mail já é administrador.");
+  let uid = await db.rpc("uid_por_email", { p_email: email }).then((r) => r.data as string | null);
+  if (uid) {
+    const { error } = await db.auth.admin.updateUserById(uid, { password: senha });
+    if (error) throw new Erro(`Não deu para preparar o login: ${error.message}`, 500);
+  } else {
+    const { data: cri, error } = await db.auth.admin.createUser({ email, password: senha, email_confirm: true, user_metadata: { name: nome, auraxis: true } });
+    if (error || !cri?.user) throw new Erro(`Não deu para criar o login: ${error?.message || "erro"}`, 500);
+    uid = cri.user.id;
+  }
+  const { error: e2 } = await db.from("auraxis_admins").insert({ email, nome, papel, ativo: true, trocar_senha: true, criado_por: q.email });
+  if (e2) throw new Erro(`Não deu para cadastrar: ${e2.message}`, 500);
+  await registrar(q, null, "admin_criar", email, { nome, papel });
+  return { ok: true };
+}
+async function adminAlterar(q: Quem, b: any) {
+  exigir(ehDono(q), SO_DONO);
+  const a = await adminDe(b.email);
+  if (a.email === q.email) throw new Erro("Você não pode mudar o seu próprio acesso. Peça a outro Dono.");
+  const patch: Record<string, unknown> = {};
+  if (b.papel === "dono" || b.papel === "suporte") patch.papel = b.papel;
+  if (typeof b.ativo === "boolean") patch.ativo = b.ativo;
+  if (typeof b.nome === "string" && b.nome.trim().length >= 2) patch.nome = b.nome.trim().slice(0, 60);
+  if (a.papel === "dono" && a.ativo && (patch.papel === "suporte" || patch.ativo === false) && (await donosAtivos()) <= 1) throw new Erro("Precisa ficar pelo menos um Dono ativo.");
+  if (!Object.keys(patch).length) return { ok: true };
+  const { error } = await db.from("auraxis_admins").update(patch).eq("email", a.email);
+  if (error) throw new Erro(error.message, 500);
+  await registrar(q, null, "admin_alterar", a.email, patch);
+  return { ok: true };
+}
+async function adminSenha(q: Quem, b: any) {
+  exigir(ehDono(q), SO_DONO);
+  const a = await adminDe(b.email);
+  if (a.email === q.email) throw new Erro("Para trocar a sua própria senha use “Trocar minha senha”.");
+  const senha = String(b.senha || "");
+  if (senha.length < 10) throw new Erro("A senha provisória precisa ter pelo menos 10 caracteres.");
+  const uid = await uidDe(a.email);
+  const { error } = await db.auth.admin.updateUserById(uid, { password: senha });
+  if (error) throw new Erro(`Não deu para trocar a senha: ${error.message}`, 500);
+  await db.from("auraxis_admins").update({ trocar_senha: true }).eq("email", a.email);
+  await registrar(q, null, "admin_senha", a.email);
+  return { ok: true };
+}
+// Celular perdido: apaga a verificação em duas etapas; no próximo acesso a pessoa cadastra o celular de novo
+async function adminZerarDuasEtapas(q: Quem, b: any) {
+  exigir(ehDono(q), SO_DONO);
+  const a = await adminDe(b.email);
+  if (a.email === q.email) throw new Erro("Peça a outro Dono para zerar a sua verificação.");
+  const uid = await uidDe(a.email);
+  const { data } = await db.auth.admin.mfa.listFactors({ userId: uid });
+  for (const f of data?.factors || []) await db.auth.admin.mfa.deleteFactor({ userId: uid, id: f.id });
+  await db.auth.admin.signOut(uid, "global").catch(() => {});
+  await registrar(q, null, "admin_zerar_duas_etapas", a.email);
+  return { ok: true };
+}
+async function adminRemover(q: Quem, b: any) {
+  exigir(ehDono(q), SO_DONO);
+  const a = await adminDe(b.email);
+  if (a.email === q.email) throw new Erro("Você não pode remover a si mesmo. Peça a outro Dono.");
+  if (a.papel === "dono" && a.ativo && (await donosAtivos()) <= 1) throw new Erro("Precisa ficar pelo menos um Dono ativo.");
+  const { error } = await db.from("auraxis_admins").delete().eq("email", a.email);
+  if (error) throw new Erro(error.message, 500);
+  // O login some do painel; a pessoa é desconectada (o login em si fica, sem acesso a nada)
+  const uid = await db.rpc("uid_por_email", { p_email: a.email }).then((r) => r.data as string | null);
+  if (uid) await db.auth.admin.signOut(uid, "global").catch(() => {});
+  await registrar(q, null, "admin_remover", a.email, { papel: a.papel });
+  return { ok: true };
 }
 
 Deno.serve(async (req) => {
@@ -248,7 +369,7 @@ Deno.serve(async (req) => {
     const q = await quem(req);
     const b = await req.json().catch(() => ({}));
     switch (b.acao) {
-      case "eu": return json({ auraxis: q.auraxis, conta_id: q.contaId, admin_de: q.adminDe });
+      case "eu": return json({ auraxis: q.auraxis, auraxis_papel: q.auraxisPapel, conta_id: q.contaId, admin_de: q.adminDe });
       case "contas": return json(await contas(q));
       case "conta_criar": return json(await contaCriar(q, b));
       case "conta_alterar": return json(await contaAlterar(q, b));
@@ -258,6 +379,12 @@ Deno.serve(async (req) => {
       case "pessoa_alterar": return json(await pessoaAlterar(q, b));
       case "pessoa_permissoes": return json(await pessoaPermissoes(q, b));
       case "robo_chave": return json(await roboChave(q, b));
+      case "admins": return json(await admins(q));
+      case "admin_criar": return json(await adminCriar(q, b));
+      case "admin_alterar": return json(await adminAlterar(q, b));
+      case "admin_senha": return json(await adminSenha(q, b));
+      case "admin_zerar_duas_etapas": return json(await adminZerarDuasEtapas(q, b));
+      case "admin_remover": return json(await adminRemover(q, b));
       default: return json({ erro: "Ação desconhecida." }, 400);
     }
   } catch (e) {

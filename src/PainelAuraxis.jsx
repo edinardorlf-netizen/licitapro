@@ -244,7 +244,7 @@ function NovaConta({ aoCriar, notify }) {
   );
 }
 
-function ContaAdmin({ conta, notify, euEmail, onVoltar, recarregar }) {
+function ContaAdmin({ conta, dono, notify, euEmail, onVoltar, recarregar, Empresas, Telegram }) {
   const aparelho = useAparelho();
   const [busy, setBusy] = useState("");
   const [chave, setChave] = useState("");
@@ -281,7 +281,7 @@ function ContaAdmin({ conta, notify, euEmail, onVoltar, recarregar }) {
             {conta.logo && <button type="button" className="btn ghost sm" disabled={!!busy} onClick={() => alterar({ logo: null }, "Logo removido")}>Remover</button>}
           </div>
           <p className="hint" style={{ margin: 0 }}>O logo aparece na tela de entrada dos aparelhos desta empresa.</p>
-          <label className="toggle"><input type="checkbox" checked={conta.ativa} disabled={!!busy} onChange={(e) => { if (!e.target.checked && !confirm(`Desligar a conta "${conta.nome}"? Ninguém dela consegue entrar enquanto estiver desligada. Os dados ficam guardados.`)) return; alterar({ ativa: e.target.checked }, e.target.checked ? "Conta religada" : "Conta desligada"); }} />Conta ativa</label>
+          {dono && <label className="toggle"><input type="checkbox" checked={conta.ativa} disabled={!!busy} onChange={(e) => { if (!e.target.checked && !confirm(`Desligar a conta "${conta.nome}"? Ninguém dela consegue entrar enquanto estiver desligada. Os dados ficam guardados.`)) return; alterar({ ativa: e.target.checked }, e.target.checked ? "Conta religada" : "Conta desligada"); }} />Conta ativa</label>}
         </div>
         <div className="card form">
           <div className="card-h" style={{ marginBottom: 0 }}><h2>Link e QR code da empresa</h2></div>
@@ -289,7 +289,8 @@ function ContaAdmin({ conta, notify, euEmail, onVoltar, recarregar }) {
           {!(aparelho && aparelho.codigo === conta.codigo) && <button type="button" className="btn ghost sm" style={{ alignSelf: "flex-start" }} onClick={() => { prenderAparelho(conta); notify("Este aparelho agora abre na tela de entrada desta empresa"); }}>Usar este aparelho nesta empresa</button>}
         </div>
       </div>
-      <ModulosConta conta={conta} notify={notify} recarregar={recarregar} />
+      {dono && <ModulosConta conta={conta} notify={notify} recarregar={recarregar} />}
+      {dono && (
       <div className="card form">
         <div className="card-h" style={{ marginBottom: 0 }}><h2>Robô de lances</h2><small>{conta.tem_robo ? "chave cadastrada" : "sem chave"}</small></div>
         <p className="hint" style={{ margin: 0 }}>O robô do computador da empresa usa uma chave para falar com o LicitaPro; a chave diz de qual empresa ele é, e ele só enxerga as disputas dela. No banco fica só uma impressão da chave.</p>
@@ -303,15 +304,21 @@ function ContaAdmin({ conta, notify, euEmail, onVoltar, recarregar }) {
           <button type="button" className="btn ghost sm" style={{ alignSelf: "flex-start" }} disabled={!!busy} onClick={gerarChave}>{busy === "chave" ? <span className="spin" /> : null}{conta.tem_robo ? "Gerar chave nova" : "Gerar chave do robô"}</button>
         )}
       </div>
+      )}
+      {Empresas && <Empresas ctx={{ notify, empresas: [], equipe: [], carregar: () => {} }} ax={conta.id} />}
+      {Telegram && <Telegram ax={conta.id} notify={notify} />}
       <div className="card form">
         <div className="card-h" style={{ marginBottom: 0 }}><h2>Pessoas</h2><small>{conta.pessoas} com acesso</small></div>
         <PessoasConta contaId={conta.id} modulos={conta.modulos} notify={notify} euEmail={euEmail} auraxis onMudou={recarregar} />
       </div>
+      <RegistroAuraxis contaId={conta.id} contas={[conta]} notify={notify} />
     </div>
   );
 }
 
-export default function PainelAuraxis({ notify, onVoltar }) {
+export default function PainelAuraxis({ notify, onVoltar, papel, Empresas, Telegram }) {
+  const dono = papel === "dono";
+  const [aba, setAba] = useState("clientes");
   const [lista, setLista] = useState(null);
   const [aberta, setAberta] = useState(null);
   const [eu, setEu] = useState("");
@@ -321,15 +328,24 @@ export default function PainelAuraxis({ notify, onVoltar }) {
   return (
     <div className="auraxis" style={{ maxWidth: 1100, margin: "0 auto", padding: "18px 16px 60px" }}>
       <div className="top" style={{ marginBottom: 14 }}>
-        <div><h1 style={{ margin: 0 }}>Administrador Auraxis</h1><p style={{ margin: 0 }}>LicitaPro · empresas clientes e acessos</p></div>
+        <div><h1 style={{ margin: 0 }}>Administrador Auraxis</h1><p style={{ margin: 0 }}>LicitaPro · {dono ? "Dono" : "Suporte"} · {eu}</p></div>
         <div className="row-inline" style={{ gap: 8 }}>
           {onVoltar && <button className="btn ghost" onClick={onVoltar}>Voltar ao LicitaPro</button>}
           <button className="btn ghost" onClick={() => sb.auth.signOut()}>Sair</button>
         </div>
       </div>
+      {!conta && (
+        <div className="seg" role="tablist" style={{ marginBottom: 12 }}>
+          {[["clientes", "Clientes"], ["admins", "Administradores Auraxis"], ["registro", "Registro de atividades"]].map(([k, n]) => (
+            <button key={k} type="button" role="tab" aria-selected={aba === k} className={aba === k ? "on" : ""} onClick={() => setAba(k)}>{n}</button>
+          ))}
+        </div>
+      )}
       {conta ? (
-        <ContaAdmin key={conta.id} conta={conta} notify={notify} euEmail={eu} onVoltar={() => setAberta(null)} recarregar={carregar} />
-      ) : (
+        <ContaAdmin key={conta.id} conta={conta} dono={dono} notify={notify} euEmail={eu} onVoltar={() => setAberta(null)} recarregar={carregar} Empresas={Empresas} Telegram={Telegram} />
+      ) : aba === "admins" ? <AdminsAuraxis dono={dono} notify={notify} />
+      : aba === "registro" ? <RegistroAuraxis contas={lista || []} notify={notify} />
+      : (
         <div className="stack">
           {lista === null ? <div className="card empty">Carregando…</div> : !lista.length ? <div className="card empty">Nenhuma conta ainda.</div> : (
             <div className="stack" style={{ gap: 8 }}>
@@ -344,7 +360,117 @@ export default function PainelAuraxis({ notify, onVoltar }) {
               ))}
             </div>
           )}
-          <NovaConta aoCriar={(id) => { carregar().then(() => setAberta(id)); }} notify={notify} />
+          {dono && <NovaConta aoCriar={(id) => { carregar().then(() => setAberta(id)); }} notify={notify} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------- Administradores da Auraxis (Fase 1, 14/12/2026): Dono cadastra, muda e remove; Suporte só vê ---------- */
+function AdminsAuraxis({ dono, notify }) {
+  const [r, setR] = useState(null);
+  const [f, setF] = useState({ email: "", nome: "", papel: "suporte", senha: "" });
+  const [busy, setBusy] = useState("");
+  const carregar = useCallback(() => contas({ acao: "admins" }).then(setR, (e) => { notify(errMsg(e)); setR({ admins: [] }); }), []);
+  useEffect(() => { carregar(); }, [carregar]);
+  const fazer = async (k, body, ok) => {
+    setBusy(k);
+    try { await contas(body); notify(ok); await carregar(); return true; } catch (e) { notify(errMsg(e)); return false; } finally { setBusy(""); }
+  };
+  const cadastrar = async (e) => {
+    e.preventDefault();
+    if (await fazer("novo", { acao: "admin_criar", ...f }, `${f.nome} cadastrado. Entra com o e-mail e a senha provisória, cria a senha dele e cadastra o celular (verificação em duas etapas).`)) setF({ email: "", nome: "", papel: "suporte", senha: "" });
+  };
+  const lista = (r && r.admins) || [];
+  return (
+    <div className="stack">
+      <div className="card form">
+        <div className="card-h" style={{ marginBottom: 0 }}><h2>Administradores Auraxis</h2><small>{lista.filter((a) => a.ativo).length} ativos</small></div>
+        <p className="hint" style={{ margin: 0 }}><b>Dono:</b> tudo, inclusive criar contas de clientes, módulos, chave do robô, desligar clientes e cuidar dos administradores. <b>Suporte:</b> atende os clientes (pessoas, senhas, permissões, empresas, logins dos portais, Telegram), sem mexer em contas nem administradores. Todos entram com verificação em duas etapas e tudo fica no registro.</p>
+        {r === null ? <p className="hint">Carregando…</p> : (
+          <div style={{ overflowX: "auto" }}>
+            <table className="itab">
+              <thead><tr><th>Nome / e-mail</th><th>Papel</th><th>Situação</th><th></th></tr></thead>
+              <tbody>
+                {lista.map((a) => {
+                  const eu = a.email === r.eu;
+                  return (
+                    <tr key={a.email} style={!a.ativo ? { opacity: 0.55 } : null}>
+                      <td><b>{a.nome || "—"}</b>{eu && <span className="hint"> (você)</span>}<div className="hint">{a.email}</div></td>
+                      <td>{dono && !eu ? (
+                        <select className="input" value={a.papel} disabled={!!busy} onChange={(e) => fazer(a.email, { acao: "admin_alterar", email: a.email, papel: e.target.value }, "Papel alterado")}>
+                          <option value="dono">Dono</option><option value="suporte">Suporte</option>
+                        </select>) : a.papel === "dono" ? "Dono" : "Suporte"}</td>
+                      <td>{!a.ativo ? "desligado" : a.trocar_senha ? "aguardando criar a senha" : a.duas_etapas ? "✓ duas etapas" : "⚠ sem duas etapas ainda"}</td>
+                      <td>{dono && !eu && (
+                        <div className="row-inline" style={{ gap: 6, flexWrap: "wrap" }}>
+                          <button type="button" className="btn ghost sm" disabled={!!busy} onClick={() => { const s = prompt(`Nova senha provisória para ${a.nome || a.email} (mínimo 10 caracteres):`); if (s) fazer(a.email, { acao: "admin_senha", email: a.email, senha: s }, "Senha provisória trocada"); }}>Nova senha provisória</button>
+                          {a.duas_etapas && <button type="button" className="btn ghost sm" disabled={!!busy} onClick={() => confirm(`Zerar a verificação em duas etapas de ${a.nome || a.email}? Use só se a pessoa perdeu o celular. No próximo acesso ela cadastra de novo.`) && fazer(a.email, { acao: "admin_zerar_duas_etapas", email: a.email }, "Verificação zerada")}>Zerar duas etapas</button>}
+                          <button type="button" className="btn ghost sm" disabled={!!busy} onClick={() => fazer(a.email, { acao: "admin_alterar", email: a.email, ativo: !a.ativo }, a.ativo ? "Administrador desligado" : "Administrador religado")}>{a.ativo ? "Desligar" : "Religar"}</button>
+                          <button type="button" className="btn ghost sm" disabled={!!busy} onClick={() => confirm(`Remover ${a.nome || a.email} dos administradores Auraxis? A pessoa perde o acesso ao painel na hora.`) && fazer(a.email, { acao: "admin_remover", email: a.email }, "Administrador removido")}>Remover</button>
+                        </div>
+                      )}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {dono && (
+          <form className="form" onSubmit={cadastrar} noValidate autoComplete="off" style={{ borderTop: "1px solid var(--line-2)", paddingTop: 12 }}>
+            <b style={{ fontSize: 13.5 }}>Cadastrar administrador</b>
+            <div className="fgrid">
+              <div className="field"><label htmlFor="ax-nome">Nome</label><input id="ax-nome" className="input" maxLength={60} value={f.nome} onChange={(e) => setF({ ...f, nome: e.target.value })} /></div>
+              <div className="field"><label htmlFor="ax-email">E-mail (é o login)</label><input id="ax-email" className="input" type="email" autoComplete="off" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
+              <div className="field"><label htmlFor="ax-papel">Papel</label><select id="ax-papel" className="input" value={f.papel} onChange={(e) => setF({ ...f, papel: e.target.value })}><option value="suporte">Suporte</option><option value="dono">Dono</option></select></div>
+              <div className="field"><label htmlFor="ax-senha">Senha provisória (mín. 10)</label><input id="ax-senha" className="input" autoComplete="new-password" value={f.senha} onChange={(e) => setF({ ...f, senha: e.target.value })} /></div>
+            </div>
+            <p className="hint" style={{ margin: 0 }}>A pessoa entra com o e-mail e a senha provisória, cria a senha dela e cadastra o celular. Ninguém muda nem remove o próprio acesso, e sempre fica pelo menos um Dono ativo.</p>
+            <button className="btn" style={{ alignSelf: "flex-start" }} disabled={!!busy}>{busy === "novo" ? <span className="spin" /> : null}Cadastrar</button>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Registro de tudo que a Auraxis faz (quem, quando, em qual cliente e o quê) ---------- */
+const ACOES_AX = {
+  conta_criar: "Criou a conta", conta_alterar: "Alterou a conta", pessoa_criar: "Cadastrou pessoa", pessoa_senha: "Deu senha provisória",
+  pessoa_alterar: "Alterou pessoa", pessoa_permissoes: "Mudou permissões", robo_chave: "Gerou chave do robô", empresa_criar: "Cadastrou empresa",
+  empresa_alterar: "Alterou empresa", login_portal_salvar: "Salvou login de portal", login_portal_remover: "Removeu login de portal", telegram: "Configurou Telegram",
+  admin_criar: "Cadastrou administrador", admin_alterar: "Alterou administrador", admin_senha: "Senha provisória de administrador",
+  admin_zerar_duas_etapas: "Zerou duas etapas", admin_remover: "Removeu administrador",
+};
+function RegistroAuraxis({ contaId = null, contas: lista = [], notify }) {
+  const [linhas, setLinhas] = useState(null);
+  useEffect(() => {
+    sb.rpc("ax_registro", { p_conta: contaId, p_limite: contaId ? 100 : 300 }).then(({ data, error }) => { if (error) { notify(errMsg(error)); setLinhas([]); } else setLinhas(data || []); });
+  }, [contaId]);
+  const nomeConta = (id) => (lista.find((c) => c.id === id) || {}).nome || "";
+  const detalhe = (d) => Object.entries(d || {}).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : typeof v === "object" && v !== null ? JSON.stringify(v) : v}`).join(" · ");
+  return (
+    <div className="card form">
+      <div className="card-h" style={{ marginBottom: 0 }}><h2>Registro de atividades da Auraxis</h2><small>{contaId ? "desta empresa" : "todas as empresas"}</small></div>
+      <p className="hint" style={{ margin: 0 }}>Tudo o que um administrador Auraxis faz fica aqui e não pode ser apagado pelo app. Senhas nunca aparecem.</p>
+      {linhas === null ? <p className="hint">Carregando…</p> : !linhas.length ? <p className="hint">Nada registrado ainda.</p> : (
+        <div style={{ overflowX: "auto" }}>
+          <table className="itab compacta">
+            <thead><tr><th>Quando</th><th>Quem</th>{!contaId && <th>Empresa</th>}<th>O quê</th><th>Detalhe</th></tr></thead>
+            <tbody>
+              {linhas.map((l) => (
+                <tr key={l.id}>
+                  <td style={{ whiteSpace: "nowrap" }}>{new Date(l.em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</td>
+                  <td>{l.quem}{l.papel ? <span className="hint"> · {l.papel}</span> : null}</td>
+                  {!contaId && <td>{l.conta_id ? nomeConta(l.conta_id) || "—" : "Auraxis"}</td>}
+                  <td>{ACOES_AX[l.acao] || l.acao}{l.alvo ? <b> · {l.alvo}</b> : null}</td>
+                  <td className="hint">{detalhe(l.detalhe)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
     </div>
