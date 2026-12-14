@@ -11,7 +11,7 @@ import { sb, brl, errMsg } from "./util.js";
 import { todas } from "./dados.js";
 import { dataBR } from "./orcamento.js";
 import { saldosBancos } from "./financeiro.js";
-import { decodificar, lerExtrato, chavesDasLinhas, sugerirTodas, adivinharCategoria, nomeDoBanco, resumoExtrato } from "./conciliacao.js";
+import { decodificar, lerExtrato, chavesDasLinhas, sugerirTodas, adivinharCategoria, nomeDoBanco, resumoExtrato, cnpjsNoTexto, textoReceita, comReceita } from "./conciliacao.js";
 import { Quadro, Cartao } from "./FinRelatorios.jsx";
 import { CampoCategoria } from "./Financeiro.jsx";
 
@@ -46,7 +46,32 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, catsL, recarr
   useEffect(() => { (async () => { try { const l = await todas(() => sb.from("fin_extrato_linhas").select("vinculo_id").eq("status", "conciliado")); setUsadosTodos(new Set(l.map((x) => x.vinculo_id))); } catch { /* sem tabela ainda */ } })(); }, [linhas]);
 
   const titulos = useMemo(() => ({ pagar: pag, receber: rec }), [pag, rec]);
-  const sug = useMemo(() => (linhas ? sugerirTodas(linhas, titulos, bancoId, usadosTodos) : { melhor: new Map(), todas: new Map() }), [linhas, titulos, bancoId, usadosTodos]);
+  // CNPJ no texto do banco (fundo municipal etc.) → razão social e cidade pela Receita; guardado neste aparelho
+  const [receita, setReceita] = useState(() => { try { return new Map(Object.entries(JSON.parse(localStorage.getItem("licitapro.fin.receita2") || "{}"))); } catch { return new Map(); } });
+  useEffect(() => {
+    if (!linhas) return;
+    const falta = [...new Set(linhas.filter((l) => l.status === "pendente").flatMap((l) => cnpjsNoTexto(l.descricao)))].filter((c) => !receita.has(c));
+    if (!falta.length) return;
+    let parar = false;
+    (async () => {
+      const novos = new Map(receita);
+      for (const c of falta.slice(0, 40)) {
+        if (parar) return;
+        try {
+          const r = await fetch(`https://minhareceita.org/${c}`);
+          if (r.status === 404) novos.set(c, null);
+          else if (r.ok) { const j = await r.json(); novos.set(c, { nome: j.razao_social || "", fantasia: j.nome_fantasia || "", cidade: j.municipio || "", uf: j.uf || "", publico: String(j.codigo_natureza_juridica || "").startsWith("1") }); }
+          else break; // Receita fora do ar: tenta de novo na próxima vez
+        } catch { break; }
+        await new Promise((ok) => setTimeout(ok, 400));
+      }
+      if (parar || novos.size === receita.size) return; // nada novo (Receita fora do ar): não insiste
+      try { localStorage.setItem("licitapro.fin.receita2", JSON.stringify(Object.fromEntries(novos))); } catch { /* cheio */ }
+      setReceita(novos);
+    })();
+    return () => { parar = true; };
+  }, [linhas, receita]);
+  const sug = useMemo(() => (linhas ? sugerirTodas(comReceita(linhas, receita), titulos, bancoId, usadosTodos) : { melhor: new Map(), todas: new Map() }), [linhas, receita, titulos, bancoId, usadosTodos]);
   const porId = useMemo(() => new Map([...pag.map((t) => [t.id, { tipo: "pagar", t }]), ...rec.map((t) => [t.id, { tipo: "receber", t }])]), [pag, rec]);
   const resumo = useMemo(() => resumoExtrato(linhas || []), [linhas]);
   const saldoApp = useMemo(() => saldosBancos(bancos, rec, pag).bancos.find((b) => b.id === bancoId), [bancos, rec, pag, bancoId]);
@@ -202,7 +227,7 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, catsL, recarr
                     <React.Fragment key={l.id}>
                       <tr>
                         <td style={{ whiteSpace: "nowrap" }}>{dataBR(l.data)}</td>
-                        <td style={{ minWidth: 200 }}>{l.descricao || "—"}</td>
+                        <td style={{ minWidth: 200 }}>{l.descricao || "—"}{textoReceita(l.descricao, receita) && <div className="hint" title="Consulta do CNPJ na Receita">🔎 {cnpjsNoTexto(l.descricao).map((c) => receita.get(c)).filter(Boolean).map((x) => `${x.fantasia || x.nome}${x.cidade ? ` (${x.cidade}/${x.uf})` : ""}`).join(" · ")}</div>}</td>
                         <td className="n" style={{ color: v < 0 ? "var(--red)" : "var(--green)", whiteSpace: "nowrap" }}>{v < 0 ? "−" : "+"} {brl(Math.abs(v))}</td>
                         <td style={{ minWidth: 240 }}>
                           {l.status === "conciliado" && (vinc ? <><b>✓ {nomeT(vinc)}</b><div className="hint">{vinc.tipo === "pagar" ? "A pagar" : "A receber"} · venc. {dataBR(vinc.t.vencimento)} · {brl(vinc.t.valor)}{l.criou ? " · criada pela conciliação" : l.baixou ? " · baixada pela conciliação" : " · já estava paga"}</div></> : <span className="hint">✓ conciliado</span>)}

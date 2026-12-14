@@ -250,3 +250,28 @@ export function resumoExtrato(linhas) {
   for (const k of ["entradas", "saidas", "valorPendente"]) r[k] = c2(r[k]);
   return r;
 }
+
+// ---------------------------------------------------------------------
+// CNPJ no texto do banco → quem pagou (Receita), 14/12/2026, pedido do dono.
+// Órgão paga pelo Fundo Municipal de Saúde e o banco escreve "FUNDO MUNICIPAL DE" + CNPJ, sem a cidade.
+// A Conciliação consulta o CNPJ na Receita (minhareceita.org, público) e junta razão social, fantasia e cidade ao texto
+// usado na sugestão — assim o nome do cliente bate.
+// ---------------------------------------------------------------------
+/** CNPJs (14 números, com ou sem pontuação) que aparecem no texto. CPF com zeros na frente fica de fora. */
+export function cnpjsNoTexto(t) {
+  const out = [];
+  for (const m of String(t || "").matchAll(/\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}/g)) {
+    const d = m[0].replace(/\D/g, "");
+    if (d.length === 14 && !d.startsWith("000") && !out.includes(d)) out.push(d);
+  }
+  return out;
+}
+
+/** Texto extra de uma linha a partir das consultas já feitas (Map cnpj → { nome, fantasia, cidade, uf, publico } | null). */
+export function textoReceita(descricao, receita) {
+  // a cidade só conta para órgão público (natureza 1xxx): empresa privada já se acha pelo nome, e a cidade dela confundiria
+  return cnpjsNoTexto(descricao).map((c) => receita.get(c)).filter(Boolean).map((r) => [r.nome, r.fantasia, r.publico ? r.cidade : ""].filter(Boolean).join(" ")).join(" ");
+}
+
+/** Linhas com o texto da Receita somado à descrição (só para sugerir; a descrição gravada não muda). */
+export const comReceita = (linhas, receita) => linhas.map((l) => { const x = textoReceita(l.descricao, receita); return x ? { ...l, descricao: `${l.descricao} ${x}` } : l; });
