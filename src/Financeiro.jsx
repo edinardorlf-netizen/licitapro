@@ -14,6 +14,7 @@ import { Metricas, Fluxo, DRE, PlanoBancos, Quadro, Cartao } from "./FinRelatori
 import Impostos from "./FinImpostos.jsx";
 import Dividas from "./FinDividas.jsx";
 import Conciliacao from "./FinConciliacao.jsx";
+import ImportarOuro from "./FinImportarOuro.jsx";
 
 const quem = (email) => String(email || "").split("@")[0].split(".")[0] || null;
 const pct = (v) => (v == null ? "—" : `${(v * 100).toFixed(1).replace(".", ",")}%`);
@@ -124,7 +125,7 @@ export default function Financeiro({ ctx }) {
       </>}
       {sub === "pagar" && <Contas ctx={ctx} pode={pode} tipo="pagar" contas={pag} setContas={setPag} filtro={filtroP} setFiltro={setFiltroP} orcs={orcs} cats={cats} catsL={catsL} bancos={bancos} procs={procs} pcs={pcs} />}
       {sub === "conciliacao" && <Conciliacao ctx={ctx} pode={pode} bancos={bancos} rec={rec} pag={pag} catsL={catsL} recarregar={carregar} irPlano={() => setSub("plano")} />}
-      {sub === "lancar" && pode && <Lancar ctx={ctx} clientes={clientes} orcs={orcs} semConta={a.semConta} catsL={catsL} procs={procs} pcs={pcs} pag={pag} depois={carregar} />}
+      {sub === "lancar" && pode && <Lancar ctx={ctx} clientes={clientes} orcs={orcs} semConta={a.semConta} catsL={catsL} procs={procs} pcs={pcs} pag={pag} rec={rec} depois={carregar} />}
       {sub === "plano" && <PlanoBancos ctx={ctx} pode={pode} cats={catsL} setCats={setCats} bancos={bancos} recarregar={carregar} />}
       {!pode && <p className="hint">Seu perfil (ou este aparelho) só consulta o financeiro. Lançar e dar baixa é no computador, por quem tem “Altera” em Financeiro.</p>}
     </div>
@@ -343,16 +344,16 @@ function Contas({ ctx, pode, tipo, contas, setContas, filtro, setFiltro, orcs, c
 
 // ---------------------------------------------------------------------
 // ➕ Lançar
-//   a receber: de orçamento aprovado · à mão (privado ou licitação) · PDF do boleto
-//   a pagar:   à mão · PDF do boleto · de pedido de compra aprovado
+//   a receber: de orçamento aprovado · à mão (privado ou licitação) · PDF do boleto · Ouro Web (Excel)
+//   a pagar:   à mão · PDF do boleto · de pedido de compra aprovado · Ouro Web (Excel)
 // ---------------------------------------------------------------------
-function Lancar({ ctx, clientes, orcs, semConta, catsL, procs, pcs, pag, depois }) {
+function Lancar({ ctx, clientes, orcs, semConta, catsL, procs, pcs, pag, rec, depois }) {
   const [tipo, setTipo] = useState("pagar");
   const pcsSemConta = pcs.filter((p) => !pag.some((c) => c.compra_pedido_id === p.id && c.status !== "cancelado"));
   const [modo, setModo] = useState("mao");
   const modos = tipo === "receber"
-    ? [["orcamento", `🧾 De orçamento aprovado${semConta.length ? ` (${semConta.length})` : ""}`], ["boleto", "📄 PDF do boleto"], ["mao", "✍ À mão (privado ou licitação)"]]
-    : [["mao", "✍ À mão"], ["boleto", "📄 PDF do boleto"], ["pedido", `🛒 De pedido de compra${pcsSemConta.length ? ` (${pcsSemConta.length})` : ""}`]];
+    ? [["orcamento", `🧾 De orçamento aprovado${semConta.length ? ` (${semConta.length})` : ""}`], ["boleto", "📄 PDF do boleto"], ["mao", "✍ À mão (privado ou licitação)"], ["ouro", "📊 Ouro Web (Excel)"]]
+    : [["mao", "✍ À mão"], ["boleto", "📄 PDF do boleto"], ["pedido", `🛒 De pedido de compra${pcsSemConta.length ? ` (${pcsSemConta.length})` : ""}`], ["ouro", "📊 Ouro Web (Excel)"]];
   const fornecedores = useMemo(() => [...new Set(pag.map((c) => c.fornecedor_nome).concat(pcs.map((p) => p.fornecedor)).filter(Boolean))].sort(), [pag, pcs]);
   return (
     <div className="stack">
@@ -362,6 +363,7 @@ function Lancar({ ctx, clientes, orcs, semConta, catsL, procs, pcs, pag, depois 
       {tipo === "receber" && modo === "mao" && <AMaoReceber ctx={ctx} clientes={clientes} catsL={catsL} procs={procs} depois={depois} />}
       {modo === "boleto" && <DeBoleto ctx={ctx} tipo={tipo} clientes={clientes} fornecedores={fornecedores} orcs={orcs} catsL={catsL} depois={depois} />}
       {tipo === "pagar" && modo === "mao" && <AMaoPagar ctx={ctx} fornecedores={fornecedores} catsL={catsL} depois={depois} />}
+      {modo === "ouro" && <ImportarOuro ctx={ctx} rec={rec} pag={pag} catRec={catPorCodigo(catsL, "101")} catCompra={catPorCodigo(catsL, "4628")} depois={depois} />}
       {tipo === "pagar" && modo === "pedido" && <DePedidoCompra ctx={ctx} pcs={pcsSemConta} catsL={catsL} depois={depois} />}
     </div>
   );

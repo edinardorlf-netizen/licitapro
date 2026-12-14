@@ -125,7 +125,7 @@ export function chavesDasLinhas(linhas) {
 // Sugestões de par
 // ---------------------------------------------------------------------
 const dias = (a, b) => Math.round((Date.parse(`${a}T12:00:00Z`) - Date.parse(`${b}T12:00:00Z`)) / 86400000);
-const PALAVRAS_VAZIAS = new Set("ltda me epp eireli sa s/a s.a cia comercio de da do das dos e com pix ted doc pagto pagamento pag transf transferencia boleto titulo recebido enviado receb env credito debito compra cobranca liquidacao".split(" "));
+const PALAVRAS_VAZIAS = new Set("ltda me epp eireli sa s/a s.a cia comercio de da do das dos e com pix ted doc pagto pagamento pag transf transferencia boleto titulo recebido enviado receb env credito debito compra cobranca liquidacao prefeitura municipal municipio fundo saude fundacao secretaria hospital estado minas gerais distribuidora industria produtos hospitalares hospitalar medicos medica brasil importadora".split(" "));
 const palavras = (t) => sem(t).replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length >= 3 && !PALAVRAS_VAZIAS.has(w) && !/^\d+$/.test(w));
 const digitos = (t) => String(t || "").replace(/\D/g, "");
 
@@ -143,6 +143,8 @@ export function nomeBate(descricaoBanco, nome, doc) {
  * Possíveis pares de uma linha do extrato, do mais provável para o menos.
  * Saída (valor < 0) → fin_pagar; entrada → fin_receber.
  *   - em aberto: mesmo valor (ou até 5% de diferença = juros/desconto), vencimento até 15 dias de distância;
+ *     com o nome batendo e o mesmo valor, aceita pagamento atrasado (a receber: órgão público paga até 150 dias
+ *     depois; a pagar: até 60) ou adiantado (40 / 20 dias) — certeza pela soma: valor + nome;
  *   - já pago sem extrato: mesmo valor pago, pago até 5 dias de distância, mesmo banco ou sem banco.
  * `usados`: ids de títulos já ligados a outra linha (não sugere de novo).
  */
@@ -160,8 +162,9 @@ export function sugerir(linha, { pagar = [], receber = [] }, bancoId, usados = n
     if (t.status === "aberto") {
       const dif = Math.abs(Number(t.valor) - v);
       const igual = dif < 0.005, perto = dif <= Math.max(0.05, Number(t.valor) * 0.05);
-      const dd = Math.abs(dias(linha.data, t.vencimento));
-      if (!(igual || (perto && nb >= 0.5)) || dd > 15) continue;
+      const atraso = dias(linha.data, t.vencimento), dd = Math.abs(atraso);
+      const longe = igual && nb >= 0.5 && (saida ? atraso >= -20 && atraso <= 60 : atraso >= -40 && atraso <= 150);
+      if (!(igual || (perto && nb >= 0.5)) || (dd > 15 && !longe)) continue;
       pontos = (igual ? 60 : 30) + Math.max(0, 25 - dd * 2) + nb * 30;
       motivo.push(igual ? "mesmo valor" : `valor ${Number(t.valor) > v ? "menor" : "maior"} (${(v - Number(t.valor)).toFixed(2).replace(".", ",")})`);
       motivo.push(dd === 0 ? "vence no dia" : `vence ${dd} dia(s) ${t.vencimento > linha.data ? "depois" : "antes"}`);
