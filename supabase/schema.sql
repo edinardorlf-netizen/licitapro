@@ -3509,3 +3509,7 @@ alter function public.itens_ganhos_tocar() set search_path = public;
 alter function public.contratos_tocar() set search_path = public;
 alter function public.robo_guarda_lance() set search_path = public;
 -- reclassificar_editais: login sem empresa é recusado; fin_criar_plano: pelo app só na própria conta
+
+-- Migração fin_conferir (14/12/2026) · fin_receber.conferir e fin_pagar.conferir (boolean, padrão false): título importado do
+-- Ouro Web com status ainda sem comprovação ("A confirmar"). fin_conciliar limpa a marca; título já pago ligado ao extrato
+-- fica com a data/valor/banco do extrato. Texto completo em supabase/migracoes/fin_conferir.sql.

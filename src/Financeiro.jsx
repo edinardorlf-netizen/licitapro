@@ -217,7 +217,7 @@ function Analises({ a, abrirLista, irLancar }) {
 // ---------------------------------------------------------------------
 // 📥 Contas a receber · 📤 Contas a pagar (mesma tela)
 // ---------------------------------------------------------------------
-const FILTROS = [["abertas", "Em aberto"], ["vencidas", "Vencidas"], ["semana", "Vencem em 7 dias"], ["pagas", "Baixadas"], ["canceladas", "Canceladas"], ["todas", "Todas"]];
+const FILTROS = [["abertas", "Em aberto"], ["vencidas", "Vencidas"], ["semana", "Vencem em 7 dias"], ["pagas", "Baixadas"], ["conferir", "A confirmar (Ouro Web)"], ["canceladas", "Canceladas"], ["todas", "Todas"]];
 
 function Contas({ ctx, pode, tipo, contas, setContas, filtro, setFiltro, orcs, cats, catsL, bancos, procs, pcs }) {
   const { notify } = ctx;
@@ -237,6 +237,7 @@ function Contas({ ctx, pode, tipo, contas, setContas, filtro, setFiltro, orcs, c
     if (filtro === "semana" && !(s === "hoje" || s === "semana")) return false;
     if (filtro === "pagas" && c.status !== "pago") return false;
     if (filtro === "canceladas" && c.status !== "cancelado") return false;
+    if (filtro === "conferir" && !(c.conferir && c.status !== "cancelado")) return false;
     if (cat === "sem" ? c.categoria_id : cat && c.categoria_id !== cat) return false;
     if (q) {
       const p = c.processo_id && procPorId.get(c.processo_id);
@@ -248,6 +249,7 @@ function Contas({ ctx, pode, tipo, contas, setContas, filtro, setFiltro, orcs, c
   if (filtro === "pagas") vis.sort((x, y) => String(y.pago_em || "").localeCompare(String(x.pago_em || "")));
   const total = vis.reduce((s, c) => s + Number(c.status === "pago" ? c.valor_pago ?? c.valor : c.valor), 0);
   const semCat = contas.filter((c) => c.status !== "cancelado" && !c.categoria_id).length;
+  const aConferir = contas.filter((c) => c.conferir && c.status !== "cancelado").length;
 
   const salvar = async (id, patch) => {
     const { data, error } = await sb.from(T.tabela).update({ ...patch, alterado_em: new Date().toISOString(), alterado_por: quem(ctx.email) }).eq("id", id).select().single();
@@ -259,7 +261,7 @@ function Contas({ ctx, pode, tipo, contas, setContas, filtro, setFiltro, orcs, c
     const v = parseNum(baixa.valor);
     if (!baixa.data) return notify("Informe a data.");
     if (!(v > 0)) return notify("Informe o valor.");
-    if (await salvar(baixa.id, { status: "pago", pago_em: baixa.data, valor_pago: v, banco_id: baixa.banco || null })) { notify(`${T.feito}: registrado.`); setBaixa(null); }
+    if (await salvar(baixa.id, { status: "pago", pago_em: baixa.data, valor_pago: v, banco_id: baixa.banco || null, conferir: false })) { notify(`${T.feito}: registrado.`); setBaixa(null); }
   };
   const apagar = async (c) => {
     if (!window.confirm(`Apagar de vez a conta de ${T.nome(c)} (${brl(c.valor)}, vencimento ${dataBR(c.vencimento)})? Prefira “Cancelar” se ela só não vale mais.`)) return;
@@ -274,6 +276,7 @@ function Contas({ ctx, pode, tipo, contas, setContas, filtro, setFiltro, orcs, c
   return (
     <div className="stack">
       {semCat > 0 && <div className="alerta-lance" style={{ background: "var(--amber-soft)", color: "var(--amber)", cursor: "pointer" }} onClick={() => { setCat("sem"); setFiltro("todas"); }}>{semCat} conta(s) sem conta do plano: escolha a conta na coluna “Conta do plano” para entrarem certo no DRE. Clique para ver.</div>}
+      {aConferir > 0 && filtro !== "conferir" && <div className="alerta-lance" style={{ background: "var(--amber-soft)", color: "var(--amber)", cursor: "pointer" }} onClick={() => setFiltro("conferir")}>{aConferir} conta(s) vindas do Ouro Web <b>a confirmar</b>: a situação (em aberto ou {T.feito.toLowerCase()}) é a do ERP, sem comprovante. A 🏦 Conciliação com o extrato confirma sozinha; ou confira e clique ✓ Confirmar. Clique para ver.</div>}
       <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <select className="input" style={{ width: "auto" }} value={filtro} onChange={(e) => setFiltro(e.target.value)} aria-label="Filtro">{FILTROS.map(([k, t]) => <option key={k} value={k}>{k === "pagas" ? `${T.feito}s` : t}</option>)}</select>
         <select className="input" style={{ width: "auto", maxWidth: 280 }} value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Conta do plano">
@@ -312,10 +315,11 @@ function Contas({ ctx, pode, tipo, contas, setContas, filtro, setFiltro, orcs, c
                     <td className="n">{c.parcelas > 1 ? `${c.parcela}/${c.parcelas}` : "única"}</td>
                     <td className="n">{brl(c.valor)}{c.status === "pago" && c.valor_pago != null && Number(c.valor_pago) !== Number(c.valor) && <div className="hint">{T.feito.toLowerCase()} {brl(c.valor_pago)}</div>}</td>
                     <td>{c.forma}{c.linha_digitavel && <div><button type="button" className="linklike hint" style={{ background: "none", border: 0, padding: 0, cursor: "pointer", textDecoration: "underline" }} onClick={() => copiar(c.linha_digitavel)} title={c.linha_digitavel}>copiar linha</button></div>}</td>
-                    <td style={{ whiteSpace: "nowrap" }}><Situacao c={c} tipo={tipo} />{c.status === "pago" && c.pago_em && <div className="hint">em {dataBR(c.pago_em)}{c.banco_id && bancos.find((b) => b.id === c.banco_id) ? ` · ${bancos.find((b) => b.id === c.banco_id).nome}` : ""}</div>}</td>
+                    <td style={{ whiteSpace: "nowrap" }}><Situacao c={c} tipo={tipo} />{c.conferir && c.status !== "cancelado" && <div className="hint" style={{ color: "var(--amber)" }} title="Situação vinda do Ouro Web, ainda sem comprovante (extrato)">⚠ a confirmar</div>}{c.status === "pago" && c.pago_em && <div className="hint">em {dataBR(c.pago_em)}{c.banco_id && bancos.find((b) => b.id === c.banco_id) ? ` · ${bancos.find((b) => b.id === c.banco_id).nome}` : ""}</div>}</td>
                     {pode && <td style={{ whiteSpace: "nowrap" }}>
+                      {c.conferir && c.status !== "cancelado" && <button type="button" className="btn ghost sm" title="Conferi: a situação está certa" onClick={() => salvar(c.id, { conferir: false })}>✓ Confirmar</button>}
                       {c.status === "aberto" && <button type="button" className="btn sm" onClick={() => setBaixa({ id: c.id, data: hoje, valor: fmtIn(c.valor), banco: bancosAt.length === 1 ? bancosAt[0].id : "" })}>{T.fazer}</button>}
-                      {c.status !== "aberto" && <button type="button" className="btn ghost sm" onClick={() => salvar(c.id, { status: "aberto", pago_em: null, valor_pago: null })}>Reabrir</button>}
+                      {c.status !== "aberto" && <button type="button" className="btn ghost sm" onClick={() => salvar(c.id, { status: "aberto", pago_em: null, valor_pago: null, conferir: false })}>Reabrir</button>}
                       {c.status === "aberto" && <button type="button" className="btn ghost sm" onClick={() => window.confirm("Cancelar esta conta? Ela sai do em aberto e das análises (dá para reabrir).") && salvar(c.id, { status: "cancelado" })}>Cancelar</button>}
                       {ctx.admin && <button type="button" className="btn ghost sm" onClick={() => apagar(c)} title="Apagar de vez">🗑</button>}
                     </td>}
@@ -363,7 +367,7 @@ function Lancar({ ctx, clientes, orcs, semConta, catsL, procs, pcs, pag, rec, de
       {tipo === "receber" && modo === "mao" && <AMaoReceber ctx={ctx} clientes={clientes} catsL={catsL} procs={procs} depois={depois} />}
       {modo === "boleto" && <DeBoleto ctx={ctx} tipo={tipo} clientes={clientes} fornecedores={fornecedores} orcs={orcs} catsL={catsL} depois={depois} />}
       {tipo === "pagar" && modo === "mao" && <AMaoPagar ctx={ctx} fornecedores={fornecedores} catsL={catsL} depois={depois} />}
-      {modo === "ouro" && <ImportarOuro ctx={ctx} rec={rec} pag={pag} catRec={catPorCodigo(catsL, "101")} catCompra={catPorCodigo(catsL, "4628")} depois={depois} />}
+      {modo === "ouro" && <ImportarOuro ctx={ctx} rec={rec} pag={pag} catsL={catsL} catRec={catPorCodigo(catsL, "101")} catCompra={catPorCodigo(catsL, "4628")} depois={depois} />}
       {tipo === "pagar" && modo === "pedido" && <DePedidoCompra ctx={ctx} pcs={pcsSemConta} catsL={catsL} depois={depois} />}
     </div>
   );

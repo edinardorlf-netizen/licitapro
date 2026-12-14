@@ -145,6 +145,7 @@ export function nomeBate(descricaoBanco, nome, doc) {
  *   - em aberto: mesmo valor (ou até 5% de diferença = juros/desconto), vencimento até 15 dias de distância;
  *     com o nome batendo e o mesmo valor, aceita pagamento atrasado (a receber: órgão público paga até 150 dias
  *     depois; a pagar: até 60) ou adiantado (40 / 20 dias) — certeza pela soma: valor + nome;
+ *   - "a confirmar" já pago (Ouro Web): como em aberto, usando a data de pagamento do ERP;
  *   - já pago sem extrato: mesmo valor pago, pago até 5 dias de distância, mesmo banco ou sem banco.
  * `usados`: ids de títulos já ligados a outra linha (não sugere de novo).
  */
@@ -159,15 +160,19 @@ export function sugerir(linha, { pagar = [], receber = [] }, bancoId, usados = n
     const doc = saida ? t.fornecedor_doc : t.cliente_doc;
     const nb = nomeBate(linha.descricao, nome, doc);
     let pontos, motivo = [];
-    if (t.status === "aberto") {
+    // "a confirmar" (Ouro Web) já pago: a data do ERP não é comprovante — trata como em aberto, pela data que o ERP deu
+    const erpPago = t.status === "pago" && t.conferir;
+    if (t.status === "aberto" || erpPago) {
+      const ref = erpPago ? t.pago_em || t.vencimento : t.vencimento;
       const dif = Math.abs(Number(t.valor) - v);
       const igual = dif < 0.005, perto = dif <= Math.max(0.05, Number(t.valor) * 0.05);
-      const atraso = dias(linha.data, t.vencimento), dd = Math.abs(atraso);
+      const atraso = dias(linha.data, ref), dd = Math.abs(atraso);
       const longe = igual && nb >= 0.5 && (saida ? atraso >= -20 && atraso <= 60 : atraso >= -40 && atraso <= 150);
       if (!(igual || (perto && nb >= 0.5)) || (dd > 15 && !longe)) continue;
       pontos = (igual ? 60 : 30) + Math.max(0, 25 - dd * 2) + nb * 30;
       motivo.push(igual ? "mesmo valor" : `valor ${Number(t.valor) > v ? "menor" : "maior"} (${(v - Number(t.valor)).toFixed(2).replace(".", ",")})`);
-      motivo.push(dd === 0 ? "vence no dia" : `vence ${dd} dia(s) ${t.vencimento > linha.data ? "depois" : "antes"}`);
+      motivo.push(erpPago ? `Ouro Web diz ${saida ? "pago" : "recebido"} ${dd === 0 ? "no dia" : `${dd} dia(s) ${ref > linha.data ? "depois" : "antes"}`}`
+        : dd === 0 ? "vence no dia" : `vence ${dd} dia(s) ${t.vencimento > linha.data ? "depois" : "antes"}`);
     } else if (t.status === "pago") {
       if (t.banco_id && bancoId && t.banco_id !== bancoId) continue;
       const pago = Number(t.valor_pago ?? t.valor);
