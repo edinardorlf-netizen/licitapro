@@ -156,6 +156,7 @@ export function sugerir(linha, { pagar = [], receber = [] }, bancoId, usados = n
   const out = [];
   for (const t of lista) {
     if (usados.has(t.id) || t.status === "cancelado") continue;
+    if (String(t.documento || "").startsWith("JUROS:")) continue; // juros ligados a um título: saem junto com ele
     const nome = saida ? t.fornecedor_nome : t.cliente_nome;
     const doc = saida ? t.fornecedor_doc : t.cliente_doc;
     const nb = nomeBate(linha.descricao, nome, doc);

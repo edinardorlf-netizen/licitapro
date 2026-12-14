@@ -9,7 +9,7 @@ import { sb, brl, errMsg } from "./util.js";
 import { todas } from "./dados.js";
 import { paginasPdf } from "./estoque.js";
 import { parcelas as parcelasDaCondicao, dataBR, nOrc } from "./orcamento.js";
-import { FORMAS, hojeISO, somaDiasISO, difDias, situacao, SITUACAO, analisar, lerBoleto, soDigitos, nomeCategoria } from "./financeiro.js";
+import { FORMAS, hojeISO, somaDiasISO, difDias, situacao, SITUACAO, analisar, lerBoleto, soDigitos, nomeCategoria, jurosPorTitulo } from "./financeiro.js";
 import { Metricas, Fluxo, DRE, PlanoBancos, Quadro, Cartao } from "./FinRelatorios.jsx";
 import Impostos from "./FinImpostos.jsx";
 import Dividas from "./FinDividas.jsx";
@@ -229,6 +229,8 @@ function Contas({ ctx, pode, tipo, contas, setContas, filtro, setFiltro, orcs, c
   const orcPorId = useMemo(() => new Map(orcs.map((o) => [o.id, o])), [orcs]);
   const procPorId = useMemo(() => new Map(procs.map((p) => [p.id, p])), [procs]);
   const pcPorId = useMemo(() => new Map(pcs.map((p) => [p.id, p])), [pcs]);
+  const jurosDe = useMemo(() => (tipo === "pagar" ? jurosPorTitulo(contas) : new Map()), [contas, tipo]);
+  const tituloDeJuros = (c) => String(c.documento || "").startsWith("JUROS:") && contas.find((t) => t.id === c.documento.slice(6));
   const bancosAt = bancos.filter((b) => b.ativo !== false);
   const vis = contas.filter((c) => {
     const s = situacao(c, hoje);
@@ -303,7 +305,7 @@ function Contas({ ctx, pode, tipo, contas, setContas, filtro, setFiltro, orcs, c
                     <td style={{ minWidth: 160 }}>{T.nome(c)}{c[T.campoDoc] && <div className="hint">{c[T.campoDoc]}</div>}{tipo === "receber" && c.origem === "licitacao" && <div className="hint">🏛 licitação</div>}</td>
                     <td style={{ minWidth: 160 }}>{c.descricao || "—"}
                       {c.nota_fiscal && <div className="hint">NF {c.nota_fiscal}</div>}
-                      {c.documento && <div className="hint">Doc. {c.documento}</div>}
+                      {c.documento && !c.documento.startsWith("JUROS:") && <div className="hint">Doc. {c.documento}</div>}
                       {p && <div className="hint">{p.orgao} · {p.numero}</div>}
                       {o && <div className="hint">Orçamento nº {nOrc(o.numero)}</div>}
                       {pc && <div className="hint">{numPC(pc)} · {pc.fornecedor}</div>}
@@ -313,7 +315,9 @@ function Contas({ ctx, pode, tipo, contas, setContas, filtro, setFiltro, orcs, c
                       ? <CampoCategoria mini cats={catsL} tipo={tipo} value={c.categoria_id} onChange={(v) => salvar(c.id, { categoria_id: v })} />
                       : <span className="hint">{nomeCategoria(k)}</span>}</td>
                     <td className="n">{c.parcelas > 1 ? `${c.parcela}/${c.parcelas}` : "única"}</td>
-                    <td className="n">{brl(c.valor)}{c.status === "pago" && c.valor_pago != null && Number(c.valor_pago) !== Number(c.valor) && <div className="hint">{T.feito.toLowerCase()} {brl(c.valor_pago)}</div>}</td>
+                    <td className="n">{brl(c.valor)}{c.status === "pago" && c.valor_pago != null && Number(c.valor_pago) !== Number(c.valor) && <div className="hint">{T.feito.toLowerCase()} {brl(c.valor_pago)}{Number(c.valor_pago) < Number(c.valor) && <> · desconto {brl(Number(c.valor) - Number(c.valor_pago))}</>}</div>}
+                      {jurosDe.get(c.id) && <div className="hint" style={{ color: "var(--red)", cursor: "pointer" }} title="Juros/multa lançados à parte na conta 4361 (clique para ver)" onClick={() => { setFiltro("todas"); setCat(""); setQ(jurosDe.get(c.id).documento); }}>+ juros {brl(jurosDe.get(c.id).valor)} → 4361</div>}
+                      {tituloDeJuros(c) && <div className="hint" style={{ cursor: "pointer" }} title="Clique para ver o título" onClick={() => { const t = tituloDeJuros(c); setFiltro("todas"); setCat(""); setQ(t.documento || t.descricao || ""); }}>juros do título {brl(tituloDeJuros(c).valor)}</div>}</td>
                     <td>{c.forma}{c.linha_digitavel && <div><button type="button" className="linklike hint" style={{ background: "none", border: 0, padding: 0, cursor: "pointer", textDecoration: "underline" }} onClick={() => copiar(c.linha_digitavel)} title={c.linha_digitavel}>copiar linha</button></div>}</td>
                     <td style={{ whiteSpace: "nowrap" }}><Situacao c={c} tipo={tipo} />{c.conferir && c.status !== "cancelado" && <div className="hint" style={{ color: "var(--amber)" }} title="Situação vinda do Ouro Web, ainda sem comprovante (extrato)">⚠ a confirmar</div>}{c.status === "pago" && c.pago_em && <div className="hint">em {dataBR(c.pago_em)}{c.banco_id && bancos.find((b) => b.id === c.banco_id) ? ` · ${bancos.find((b) => b.id === c.banco_id).nome}` : ""}</div>}</td>
                     {pode && <td style={{ whiteSpace: "nowrap" }}>

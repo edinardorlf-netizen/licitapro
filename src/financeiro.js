@@ -328,6 +328,40 @@ export const SIMPLES_SUBLIMITE = 3600000;
 export const SIMPLES_TETO = 4800000;
 
 /** Métricas mês a mês (12 meses até o atual) e termômetro do Simples */
+/** Juros/multa lançados à parte (documento 'JUROS:<id do título>', conta 4361) por título. */
+export function jurosPorTitulo(pagar) {
+  const m = new Map();
+  for (const c of pagar) {
+    const d = String(c.documento || "");
+    if (d.startsWith("JUROS:") && c.status !== "cancelado") m.set(d.slice(6), c);
+  }
+  return m;
+}
+
+/** Contas a pagar: quanto se pagou de juros (lançamentos ligados) e de desconto (pago abaixo do valor), com médias. */
+export function jurosDescontos(pagar, desde = null) {
+  const porId = new Map(pagar.map((c) => [c.id, c]));
+  const j = { total: 0, n: 0, base: 0, dias: 0, nDias: 0 }, d = { total: 0, n: 0, base: 0 };
+  let pagos = 0;
+  for (const c of pagar) {
+    if (c.status !== "pago" || (desde && String(c.pago_em || "") < desde)) continue;
+    const doc = String(c.documento || "");
+    if (doc.startsWith("JUROS:")) {
+      const t = porId.get(doc.slice(6));
+      j.total += n(c.valor); j.n++; j.base += t ? n(t.valor) : 0;
+      if (t && t.vencimento && c.pago_em) { j.dias += Math.max(0, (new Date(c.pago_em) - new Date(t.vencimento)) / 864e5); j.nDias++; }
+      continue;
+    }
+    pagos++;
+    if (c.valor_pago != null && n(c.valor_pago) < n(c.valor) - 0.004) { d.total += n(c.valor) - n(c.valor_pago); d.n++; d.base += n(c.valor); }
+  }
+  return {
+    pagos,
+    juros: { total: r2(j.total), n: j.n, media: j.n ? r2(j.total / j.n) : 0, pct: j.base ? j.total / j.base : 0, diasAtraso: j.nDias ? Math.round(j.dias / j.nDias) : 0 },
+    descontos: { total: r2(d.total), n: d.n, media: d.n ? r2(d.total / d.n) : 0, pct: d.base ? d.total / d.base : 0 },
+  };
+}
+
 export function metricas(receber, pagar, cats, hoje = hojeISO()) {
   const mesAtual = mesDe(hoje);
   const meses = []; for (let i = -11; i <= 0; i++) meses.push(somaMes(mesAtual, i));

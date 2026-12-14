@@ -3550,3 +3550,4 @@ revoke all on public.auraxis_registro from anon, authenticated;
 -- RPC fin_aprender_origem(p_tipo, p_chaves, p_nome, p_doc, p_categoria, p_exemplo, p_por). Texto completo em supabase/migracoes/fin_origens.sql.
 
 -- Migração fin_emissao_padrao (14/12/2026) · trigger: emissão vazia em fin_pagar/fin_receber vira pago_em, senão vencimento. Texto em supabase/migracoes/fin_emissao_padrao.sql.
+-- Migração fin_juros_ligados (14/12/2026) · trigger fin_pagar_juros: conta a pagar paga acima do valor → juros em lançamento ligado (4361, documento JUROS:<id>); título fica com valor_pago = valor. Texto em supabase/migracoes/fin_juros_ligados.sql.

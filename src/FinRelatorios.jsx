@@ -9,7 +9,7 @@ import { carregarExcel, baixar } from "./cotacao.js";
 import { abasExcel, linhasCsv, textoArquivo } from "./estoque.js";
 import { lerPlanoContas } from "./planoContas.js";
 import {
-  hojeISO, mesDe, somaMes, nomeMes, difDias, DRE_LINHAS, NOME_DRE, montarDRE, fluxoCaixa, saldosBancos, realizadoPorMes, metricas,
+  hojeISO, mesDe, somaMes, nomeMes, difDias, DRE_LINHAS, NOME_DRE, montarDRE, fluxoCaixa, saldosBancos, realizadoPorMes, metricas, jurosDescontos,
 } from "./financeiro.js";
 
 const pct = (v) => (v == null || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(1).replace(".", ",")}%`);
@@ -56,6 +56,7 @@ function Barras({ dados, series, altura = 160 }) {
 // ---------------------------------------------------------------------
 export function Metricas({ rec, pag, cats }) {
   const m = useMemo(() => metricas(rec, pag, cats), [rec, pag, cats]);
+  const jd = useMemo(() => jurosDescontos(pag), [pag]);
   const s = m.simples;
   const corSimples = s.pctSub >= 1 ? "var(--red)" : s.pctSub >= 0.85 ? "var(--amber)" : "var(--green)";
   const vazio = !rec.length && !pag.length;
@@ -68,6 +69,15 @@ export function Metricas({ rec, pag, cats }) {
         <Cartao t={`Pagamentos feitos em ${m.atual.nome}`} v={brl(m.atual.pagamentos)} sub={`recebimentos ${brl(m.atual.recebimentos)}`} />
         <Cartao t={`Lucro de ${m.atual.nome} (DRE)`} v={brl(m.atual.lucro)} cor={cor(m.atual.lucro)} sub={m.atual.faturamento ? `${pct(m.atual.lucro / m.atual.faturamento)} do faturamento` : ""} />
       </div>
+      <Quadro titulo="💸 Juros e descontos nas contas a pagar">
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 10 }}>
+          <Cartao t="Juros/multa pagos" v={brl(jd.juros.total)} cor={jd.juros.total > 0 ? "var(--red)" : undefined} sub={`${jd.juros.n} título(s) de ${jd.pagos} pagos · conta 4361`} />
+          <Cartao t="Média de juros por título atrasado" v={brl(jd.juros.media)} sub={jd.juros.n ? `${pct(jd.juros.pct)} do valor · ${jd.juros.diasAtraso} dia(s) de atraso em média` : "nenhum ainda"} />
+          <Cartao t="Descontos obtidos" v={brl(jd.descontos.total)} cor={jd.descontos.total > 0 ? "var(--green)" : undefined} sub={`${jd.descontos.n} título(s) pagos abaixo do valor`} />
+          <Cartao t="Média de desconto por título" v={brl(jd.descontos.media)} sub={jd.descontos.n ? `${pct(jd.descontos.pct)} do valor` : "nenhum ainda"} />
+        </div>
+        <div className="hint">Quando uma conta é paga acima do valor (atraso), a diferença vira um lançamento ligado ao título na conta 4361 Juros de mora; paga abaixo, a diferença fica no título como desconto. Conta tudo o que já foi pago.</div>
+      </Quadro>
       <Quadro titulo="🌡 Termômetro do Simples Nacional (faturamento dos últimos 12 meses)">
         <div style={{ fontSize: 22, fontWeight: 800, color: corSimples }}>{brl(s.rbt12)}</div>
         <div style={{ position: "relative", height: 16, background: "var(--line, #E5E7EB)", borderRadius: 8, overflow: "hidden" }}>
