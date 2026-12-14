@@ -1,6 +1,6 @@
 // =====================================================================
 // LicitaPro · Financeiro — v57 (02/12/2026) contas a receber do privado; completo desde 04/12/2026 (pedido do dono):
-// 📊 Métricas · 💵 Fluxo de caixa · 📈 DRE · 🧮 Impostos (FinImpostos.jsx, 07/12) · 💳 Dívidas (FinDividas.jsx, 09/12) · 🏦 Conciliação (FinConciliacao.jsx, 09/12) · 📥 Contas a receber (privado e licitações) · 📤 Contas a pagar ·
+// 📊 Métricas · 📅 Por ano (FinAnual.jsx, 14/12) · 💵 Fluxo de caixa · 📈 DRE · 🧮 Impostos (FinImpostos.jsx, 07/12) · 💳 Dívidas (FinDividas.jsx, 09/12) · 🏦 Conciliação (FinConciliacao.jsx, 09/12) · 📥 Contas a receber (privado e licitações) · 📤 Contas a pagar ·
 // ➕ Lançar · ⚙ Plano de contas e bancos. Tabelas fin_receber, fin_pagar, fin_categorias (plano de contas do
 // sistema de gestão), fin_bancos; área de permissão "financeiro". Regras em financeiro.js; relatórios em FinRelatorios.jsx.
 // =====================================================================
@@ -15,6 +15,7 @@ import Impostos from "./FinImpostos.jsx";
 import Dividas from "./FinDividas.jsx";
 import Conciliacao from "./FinConciliacao.jsx";
 import ImportarOuro from "./FinImportarOuro.jsx";
+import PorAno from "./FinAnual.jsx";
 
 const quem = (email) => String(email || "").split("@")[0].split(".")[0] || null;
 const pct = (v) => (v == null ? "—" : `${(v * 100).toFixed(1).replace(".", ",")}%`);
@@ -93,7 +94,7 @@ export default function Financeiro({ ctx }) {
   const abrirReceber = (f) => { setFiltroR(f); setVerRec("lista"); setSub("receber"); };
   const abrirPagar = (f) => { setFiltroP(f); setSub("pagar"); };
   const soma = (l) => l.reduce((s, c) => s + Number(c.valor || 0), 0);
-  const SUBS = [["metricas", "📊 Métricas"], ["fluxo", "💵 Fluxo de caixa"], ["dre", "📈 DRE"], ["impostos", "🧮 Impostos"], ["dividas", "💳 Dívidas"], ["receber", "📥 A receber", a.qtdVencidas], ["pagar", "📤 A pagar", pagVenc.length], ["conciliacao", "🏦 Conciliação"], ...(pode ? [["lancar", "➕ Lançar"]] : []), ["plano", "⚙ Plano de contas e bancos"]];
+  const SUBS = [["metricas", "📊 Métricas"], ["anos", "📅 Por ano"], ["fluxo", "💵 Fluxo de caixa"], ["dre", "📈 DRE"], ["impostos", "🧮 Impostos"], ["dividas", "💳 Dívidas"], ["receber", "📥 A receber", a.qtdVencidas], ["pagar", "📤 A pagar", pagVenc.length], ["conciliacao", "🏦 Conciliação"], ...(pode ? [["lancar", "➕ Lançar"]] : []), ["plano", "⚙ Plano de contas e bancos"]];
   return (
     <div className="stack">
       {cab}
@@ -114,6 +115,7 @@ export default function Financeiro({ ctx }) {
         {SUBS.map(([id, nome, c]) => <button key={id} type="button" role="tab" aria-selected={sub === id} className={sub === id ? "on" : ""} onClick={() => setSub(id)}>{nome}{c ? <span className="cnt">{c}</span> : null}</button>)}
       </div>
       {sub === "metricas" && <Metricas rec={rec} pag={pag} cats={cats} />}
+      {sub === "anos" && <PorAno rec={rec} pag={pag} cats={cats} />}
       {sub === "fluxo" && <Fluxo rec={rec} pag={pag} bancos={bancos} irPlano={() => setSub("plano")} />}
       {sub === "dre" && <DRE rec={rec} pag={pag} cats={cats} />}
       {sub === "impostos" && <Impostos ctx={ctx} pode={pode} rec={rec} pag={pag} cats={cats} />}
