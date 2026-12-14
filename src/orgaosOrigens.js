@@ -76,7 +76,10 @@ export function clienteDoOrgao(razao, clientes, natureza) {
   const t = tipoOrgao(razao);
   const mesmo = lista.find((c) => tipoOrgao(c) === t);
   if (NATUREZAS_ESTADUAIS.includes(String(natureza))) return mesmo && t !== "prefeitura" && t !== "outro" ? mesmo : null; // estadual: só com cliente do mesmo tipo
-  return mesmo || lista.find((c) => tipoOrgao(c) === "prefeitura") || [...lista].sort()[0];
+  if (mesmo) return mesmo;
+  // consórcio só recebe o próprio CNPJ: prefeitura, fundos e câmara da cidade-sede não são dele
+  const resto = lista.filter((c) => tipoOrgao(c) !== "consorcio");
+  return resto.find((c) => tipoOrgao(c) === "prefeitura") || resto.sort()[0] || null;
 }
 
 /**
@@ -88,8 +91,9 @@ export function linhasPreCadastro(grupos, achados, por) {
   for (const g of grupos) {
     const clientes = [...g.clientes];
     const cod6 = String(g.cidade.cod7).slice(0, 6);
-    out.push({ tipo: "receber", chave: `ibge:${cod6}`, nome: clientes[0], doc: null, categoria_id: null,
-      ambiguo: clientes.length > 1, outros_nomes: clientes.slice(1), vezes: 1, exemplo: `Pré-cadastro: município ${g.cidade.nome}`, criado_por: por });
+    const doMunicipio = clientes.filter((c) => tipoOrgao(c) !== "consorcio"); // o código IBGE no banco é da prefeitura/fundo, não do consórcio
+    if (doMunicipio.length) out.push({ tipo: "receber", chave: `ibge:${cod6}`, nome: doMunicipio[0], doc: null, categoria_id: null,
+      ambiguo: doMunicipio.length > 1, outros_nomes: doMunicipio.slice(1), vezes: 1, exemplo: `Pré-cadastro: município ${g.cidade.nome}`, criado_por: por });
     for (const o of achados.get(g.cidade.cod7) || []) {
       const nome = clienteDoOrgao(o.razao_social, clientes, o.natureza);
       if (!nome) continue;

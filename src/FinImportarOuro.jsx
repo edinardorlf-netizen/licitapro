@@ -94,7 +94,7 @@ export default function ImportarOuro({ ctx, rec, pag, catsL = [], catRec, catCom
         if (!l.novos?.length) continue;
         const rows = l.novos.map((t) => {
           const doc = docs.get(nomeChave(t.nome)) || null;
-          const base = { valor: t.valor, vencimento: t.vencimento, obs: obs(t, l.pago), criado_por: por, conferir: true, emissao: t.emissao || null,
+          const base = { valor: t.valor, vencimento: t.vencimento, obs: obs(t, l.pago), criado_por: por, conferir: true, emissao: t.emissao || (l.pago ? t.pago_em : t.vencimento),
             status: l.pago ? "pago" : "aberto", pago_em: l.pago ? t.pago_em : null, valor_pago: l.pago ? t.valor : null };
           if (l.tabela === "receber") {
             const pub = ehPublico(t.nome);

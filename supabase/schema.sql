@@ -3548,3 +3548,5 @@ revoke all on public.auraxis_registro from anon, authenticated;
 -- Migração fin_origens (14/12/2026) · fin_origens (conta_id, tipo pagar|receber, chave, nome, doc, categoria_id, ambiguo,
 -- outros_nomes, vezes, exemplo): o que a Conciliação aprendeu sobre a origem do dinheiro (cnpj:/cpf:/ag:/ibge:/txt:).
 -- RPC fin_aprender_origem(p_tipo, p_chaves, p_nome, p_doc, p_categoria, p_exemplo, p_por). Texto completo em supabase/migracoes/fin_origens.sql.
+
+-- Migração fin_emissao_padrao (14/12/2026) · trigger: emissão vazia em fin_pagar/fin_receber vira pago_em, senão vencimento. Texto em supabase/migracoes/fin_emissao_padrao.sql.
