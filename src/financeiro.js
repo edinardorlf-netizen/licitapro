@@ -400,3 +400,52 @@ export function metricas(receber, pagar, cats, hoje = hojeISO()) {
     fornecedores: [...fornecedores.entries()].map(([nome, valor]) => ({ nome, valor })).sort((a, b) => b.valor - a.valor).slice(0, 10),
   };
 }
+
+// ---------------------------------------------------------------------
+// 📅 Por ano (14/12/2026): notas fiscais (fin_notas) + contas recebidas/pagas, ano a ano.
+// ---------------------------------------------------------------------
+const CONTAS_MERCADORIA = new Set(["4628", "4629", "4754", "4755"]);
+const topo = (m, n = 12) => [...m.entries()].map(([nome, x]) => ({ nome, valor: Math.round(x.v * 100) / 100, n: x.n })).sort((a, b) => b.valor - a.valor).slice(0, n);
+const somaEm = (m, k, v) => { const x = m.get(k) || { v: 0, n: 0 }; x.v += v; x.n += 1; m.set(k, x); };
+export function resumoAnual(notas = [], rec = [], pag = [], cats = new Map()) {
+  const porAno = {};
+  const novo = () => ({ vendas: 0, cmv: 0, margem: 0, compras: 0, recebido: 0, pago: 0, despesas: 0, juros: 0, nVendas: 0,
+    meses: Array.from({ length: 12 }, () => ({ vendas: 0, cmv: 0, margem: 0, compras: 0, recebido: 0, pago: 0 })),
+    _cli: new Map(), _cid: new Map(), _for: new Map(), _cta: new Map(), _ven: new Map() });
+  const de = (iso) => { const y = String(iso || "").slice(0, 4); if (!/^\d{4}$/.test(y)) return null; return (porAno[y] = porAno[y] || novo()); };
+  let inicio = null;
+  for (const n of notas) {
+    const A = de(n.data); if (!A) continue; const m = A.meses[Number(n.data.slice(5, 7)) - 1];
+    const tot = Number(n.total || 0);
+    if (n.tipo === "venda") {
+      const cmv = Number(n.cmv || 0), mg = n.margem == null ? tot - cmv : Number(n.margem);
+      A.vendas += tot; A.cmv += cmv; A.margem += mg; m.vendas += tot; m.cmv += cmv; m.margem += mg;
+      if (tot > 0) { A.nVendas += 1; if (!inicio || n.data < inicio) inicio = n.data; somaEm(A._cli, n.nome, tot); somaEm(A._cid, n.cidade || "—", tot); somaEm(A._ven, n.vendedor || "—", tot); }
+    } else { A.compras += tot; m.compras += tot; somaEm(A._for, n.nome, tot); }
+  }
+  for (const c of rec) {
+    if (c.status !== "pago" || !c.pago_em) continue; const A = de(c.pago_em); if (!A) continue;
+    const v = Number(c.valor_pago ?? c.valor ?? 0); A.recebido += v; A.meses[Number(c.pago_em.slice(5, 7)) - 1].recebido += v;
+  }
+  for (const c of pag) {
+    if (c.status !== "pago" || !c.pago_em) continue; const A = de(c.pago_em); if (!A) continue;
+    const v = Number(c.valor_pago ?? c.valor ?? 0), cat = cats.get(c.categoria_id), cod = cat ? String(cat.codigo) : "";
+    A.pago += v; A.meses[Number(c.pago_em.slice(5, 7)) - 1].pago += v;
+    if (cod === "4361") A.juros += v;
+    if (!CONTAS_MERCADORIA.has(cod)) A.despesas += v;
+    somaEm(A._cta, cat ? `${cat.codigo} · ${cat.nome}` : "sem conta do plano", v);
+  }
+  const anos = Object.keys(porAno).filter((y) => { const A = porAno[y]; return A.vendas || A.recebido || A.pago; }).sort();
+  const hojeY = new Date().getFullYear();
+  for (const y of anos) {
+    const A = porAno[y];
+    A.margemPct = A.vendas ? A.margem / A.vendas : null;
+    A.ticket = A.nVendas ? Math.round((A.vendas / A.nVendas) * 100) / 100 : 0;
+    A.nClientes = A._cli.size;
+    A.mesesNegativos = A.meses.filter((m) => m.vendas > 0 && m.margem < 0).length;
+    A.parcial = Number(y) >= hojeY || (inicio && inicio.slice(0, 4) === y && inicio.slice(5, 7) !== "01");
+    A.clientes = topo(A._cli); A.cidades = topo(A._cid); A.fornecedores = topo(A._for); A.contas = topo(A._cta, 15); A.vendedores = topo(A._ven);
+    for (const k of ["_cli", "_cid", "_for", "_cta", "_ven"]) delete A[k];
+  }
+  return { anos, porAno, inicio };
+}
