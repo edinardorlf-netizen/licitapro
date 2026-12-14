@@ -3510,8 +3510,7 @@ alter function public.contratos_tocar() set search_path = public;
 alter function public.robo_guarda_lance() set search_path = public;
 -- reclassificar_editais: login sem empresa é recusado; fin_criar_plano: pelo app só na própria conta
 
--- =====================================================================
--- Migrações controle_so_auraxis e auraxis_dono_suporte (14/12/2026, pedido do dono: Fase 1)
+-- ==============================================================-- Migrações controle_so_auraxis e auraxis_dono_suporte (14/12/2026, pedido do dono: Fase 1)
 -- Só o administrador Auraxis mexe em pessoas, senhas, empresas (CNPJ), logins dos portais e Telegram.
 -- O texto completo de cada função está em supabase_migrations.schema_migrations (nome da migração).
 -- =====================================================================
@@ -3541,3 +3540,11 @@ revoke all on public.auraxis_registro from anon, authenticated;
 -- auraxis_papel(); ax_exigir(); ax_registrar() (só service/definer); ax_registro(conta, limite);
 -- ax_empresas, ax_salvar_empresa, ax_acessos, ax_salvar_acesso, ax_remover_acesso, ax_telegram, ax_definir_telegram (todas com ax_exigir e registro);
 -- meu_acesso() devolve auraxis, auraxis_ok e auraxis_papel; senha_criada() também vale para auraxis_admins.
+=======
+-- Migração fin_conferir (14/12/2026) · fin_receber.conferir e fin_pagar.conferir (boolean, padrão false): título importado do
+-- Ouro Web com status ainda sem comprovação ("A confirmar"). fin_conciliar limpa a marca; título já pago ligado ao extrato
+-- fica com a data/valor/banco do extrato. Texto completo em supabase/migracoes/fin_conferir.sql.
+
+-- Migração fin_origens (14/12/2026) · fin_origens (conta_id, tipo pagar|receber, chave, nome, doc, categoria_id, ambiguo,
+-- outros_nomes, vezes, exemplo): o que a Conciliação aprendeu sobre a origem do dinheiro (cnpj:/cpf:/ag:/ibge:/txt:).
+-- RPC fin_aprender_origem(p_tipo, p_chaves, p_nome, p_doc, p_categoria, p_exemplo, p_por). Texto completo em supabase/migracoes/fin_origens.sql.

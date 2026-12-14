@@ -11,15 +11,17 @@ import { sb, brl, errMsg } from "./util.js";
 import { todas } from "./dados.js";
 import { dataBR } from "./orcamento.js";
 import { saldosBancos } from "./financeiro.js";
-import { decodificar, lerExtrato, chavesDasLinhas, sugerirTodas, adivinharCategoria, nomeDoBanco, resumoExtrato } from "./conciliacao.js";
+import { decodificar, lerExtrato, chavesDasLinhas, sugerirTodas, adivinharCategoria, nomeDoBanco, resumoExtrato, cnpjsNoTexto, textoReceita, comReceita, origensDe, origemConhecida, comOrigens, ibgeNoTexto } from "./conciliacao.js";
 import { Quadro, Cartao } from "./FinRelatorios.jsx";
 import { CampoCategoria } from "./Financeiro.jsx";
+import { ehPublico } from "./erpOuro.js";
+import { NATUREZAS_PUBLICAS, clientesPorCidade, linhasPreCadastro, tipoOrgao } from "./orgaosOrigens.js";
 
 const quem = (email) => String(email || "").split("@")[0].split(".")[0] || null;
 const COR = { alta: "var(--green)", media: "var(--amber)", baixa: "var(--muted, #6B7280)" };
 const FILTROS = [["pendente", "Falta conciliar"], ["conciliado", "Conciliadas"], ["ignorado", "Ignoradas"], ["todas", "Todas"]];
 
-export default function Conciliacao({ ctx, pode, bancos, rec, pag, catsL, recarregar, irPlano }) {
+export default function Conciliacao({ ctx, pode, bancos, rec, pag, procs = [], catsL, recarregar, irPlano }) {
   const { notify } = ctx;
   const ativos = bancos.filter((b) => b.ativo !== false);
   const [bancoId, setBancoId] = useState(ativos[0]?.id || "");
@@ -46,7 +48,66 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, catsL, recarr
   useEffect(() => { (async () => { try { const l = await todas(() => sb.from("fin_extrato_linhas").select("vinculo_id").eq("status", "conciliado")); setUsadosTodos(new Set(l.map((x) => x.vinculo_id))); } catch { /* sem tabela ainda */ } })(); }, [linhas]);
 
   const titulos = useMemo(() => ({ pagar: pag, receber: rec }), [pag, rec]);
-  const sug = useMemo(() => (linhas ? sugerirTodas(linhas, titulos, bancoId, usadosTodos) : { melhor: new Map(), todas: new Map() }), [linhas, titulos, bancoId, usadosTodos]);
+  // CNPJ no texto do banco (fundo municipal etc.) → razão social e cidade pela Receita; guardado neste aparelho
+  const [receita, setReceita] = useState(() => { try { return new Map(Object.entries(JSON.parse(localStorage.getItem("licitapro.fin.receita2") || "{}"))); } catch { return new Map(); } });
+  useEffect(() => {
+    if (!linhas) return;
+    const falta = [...new Set(linhas.filter((l) => l.status === "pendente").flatMap((l) => cnpjsNoTexto(l.descricao)))].filter((c) => !receita.has(c));
+    if (!falta.length) return;
+    let parar = false;
+    (async () => {
+      const novos = new Map(receita);
+      for (const c of falta.slice(0, 40)) {
+        if (parar) return;
+        try {
+          const r = await fetch(`https://minhareceita.org/${c}`);
+          if (r.status === 404) novos.set(c, null);
+          else if (r.ok) { const j = await r.json(); novos.set(c, { nome: j.razao_social || "", fantasia: j.nome_fantasia || "", cidade: j.municipio || "", uf: j.uf || "", publico: String(j.codigo_natureza_juridica || "").startsWith("1") }); }
+          else break; // Receita fora do ar: tenta de novo na próxima vez
+        } catch { break; }
+        await new Promise((ok) => setTimeout(ok, 400));
+      }
+      if (parar || novos.size === receita.size) return; // nada novo (Receita fora do ar): não insiste
+      try { localStorage.setItem("licitapro.fin.receita2", JSON.stringify(Object.fromEntries(novos))); } catch { /* cheio */ }
+      setReceita(novos);
+    })();
+    return () => { parar = true; };
+  }, [linhas, receita]);
+  // Origens já conhecidas (fin_origens): CNPJ/CPF/agência/código IBGE/texto do banco → quem paga ou recebe
+  const [origensL, setOrigensL] = useState([]);
+  const carregarOrigens = async () => { try { setOrigensL(await todas(() => sb.from("fin_origens").select("*"))); } catch { /* sem tabela ainda */ } };
+  useEffect(() => { carregarOrigens(); }, []);
+  const origens = useMemo(() => new Map(origensL.map((o) => [`${o.tipo}|${o.chave}`, o])), [origensL]);
+  // Código IBGE no texto ("MG 316110 FMS EMENDA") → nome da cidade (lista do IBGE por estado, guardada no aparelho)
+  const [ibge, setIbge] = useState(() => { try { return new Map(JSON.parse(localStorage.getItem("licitapro.fin.ibge") || "[]")); } catch { return new Map(); } });
+  useEffect(() => {
+    if (!linhas) return;
+    const ufs = [...new Set(linhas.flatMap((l) => ibgeNoTexto(l.descricao)).filter((x) => !ibge.has(x.cod)).map((x) => x.uf))].filter((uf) => !ibge.has(`UF:${uf}`));
+    if (!ufs.length) return;
+    let parar = false;
+    (async () => {
+      const novo = new Map(ibge);
+      for (const uf of ufs.slice(0, 5)) {
+        try {
+          const r = await fetch(`https://servicodados.ibge.gov.br/api/v1/localidades/estados/${uf}/municipios`);
+          if (!r.ok) continue;
+          for (const m of await r.json()) novo.set(String(m.id).slice(0, 6), m.nome);
+          novo.set(`UF:${uf}`, true);
+        } catch { /* IBGE fora do ar */ }
+      }
+      if (parar || novo.size === ibge.size) return;
+      try { localStorage.setItem("licitapro.fin.ibge", JSON.stringify([...novo])); } catch { /* cheio */ }
+      setIbge(novo);
+    })();
+    return () => { parar = true; };
+  }, [linhas, ibge]);
+  const sug = useMemo(() => (linhas ? sugerirTodas(comOrigens(comReceita(linhas, receita), origens, ibge), titulos, bancoId, usadosTodos) : { melhor: new Map(), todas: new Map() }), [linhas, receita, origens, ibge, titulos, bancoId, usadosTodos]);
+  // Ao confirmar, ensina a origem da linha (as chaves vêm do texto original do banco)
+  const aprender = async (l, tipo, nome, doc, categoria) => {
+    const chaves = origensDe(l.descricao);
+    if (!chaves.length || !nome) return;
+    await sb.rpc("fin_aprender_origem", { p_tipo: tipo, p_chaves: chaves, p_nome: nome, p_doc: doc || null, p_categoria: categoria || null, p_exemplo: l.descricao || "", p_por: quem(ctx.email) });
+  };
   const porId = useMemo(() => new Map([...pag.map((t) => [t.id, { tipo: "pagar", t }]), ...rec.map((t) => [t.id, { tipo: "receber", t }])]), [pag, rec]);
   const resumo = useMemo(() => resumoExtrato(linhas || []), [linhas]);
   const saldoApp = useMemo(() => saldosBancos(bancos, rec, pag).bancos.find((b) => b.id === bancoId), [bancos, rec, pag, bancoId]);
@@ -93,10 +154,12 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, catsL, recarr
   };
 
   // ---------- conciliar ----------
-  const depois = async () => { await Promise.all([carregar(), recarregar()]); };
+  const depois = async () => { await Promise.all([carregar(), recarregar(), carregarOrigens()]); };
   const conciliar = async (l, tipo, id, silencioso) => {
     const { error } = await sb.rpc("fin_conciliar", { p_linha: l.id, p_tipo: tipo, p_titulo: id, p_por: quem(ctx.email) });
     if (error) { notify(errMsg(error)); return false; }
+    const v = porId.get(id);
+    if (v) await aprender(l, tipo, tipo === "pagar" ? v.t.fornecedor_nome : v.t.cliente_nome, tipo === "pagar" ? v.t.fornecedor_doc : v.t.cliente_doc, v.t.categoria_id);
     if (!silencioso) { notify("Conciliado: título baixado com este banco e a data do extrato."); await depois(); }
     return true;
   };
@@ -124,12 +187,13 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, catsL, recarr
     if (error) return notify(errMsg(error));
     depois();
   };
-  const abrirNovo = (l) => setNovo({ linhaId: l.id, nome: nomeDoBanco(l.descricao), cat: adivinharCategoria(l.descricao, l.valor, catsL) || "", descricao: l.descricao });
+  const abrirNovo = (l) => { const o = origemConhecida(l, origens); setNovo({ linhaId: l.id, nome: o?.nome || nomeDoBanco(l.descricao), cat: o?.categoria_id || adivinharCategoria(l.descricao, l.valor, catsL) || "", descricao: l.descricao }); };
   const criarNovo = async (l) => {
     if (!novo.nome.trim()) return notify("Informe o nome.");
     if (!novo.cat && !window.confirm("Lançar sem conta do plano? (não entra certo no DRE)")) return;
     const { error } = await sb.rpc("fin_conciliar_novo", { p_linha: l.id, p_categoria: novo.cat || null, p_nome: novo.nome.trim(), p_descricao: novo.descricao, p_por: quem(ctx.email) });
     if (error) return notify(errMsg(error));
+    await aprender(l, l.valor < 0 ? "pagar" : "receber", novo.nome.trim(), null, novo.cat || null);
     notify(`Lançado em ${l.valor < 0 ? "A pagar" : "A receber"} como pago.`); setNovo(null); depois();
   };
 
@@ -202,7 +266,9 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, catsL, recarr
                     <React.Fragment key={l.id}>
                       <tr>
                         <td style={{ whiteSpace: "nowrap" }}>{dataBR(l.data)}</td>
-                        <td style={{ minWidth: 200 }}>{l.descricao || "—"}</td>
+                        <td style={{ minWidth: 200 }}>{l.descricao || "—"}{textoReceita(l.descricao, receita) && <div className="hint" title="Consulta do CNPJ na Receita">🔎 {cnpjsNoTexto(l.descricao).map((c) => receita.get(c)).filter(Boolean).map((x) => `${x.fantasia || x.nome}${x.cidade ? ` (${x.cidade}/${x.uf})` : ""}`).join(" · ")}</div>}
+                          {ibgeNoTexto(l.descricao).some((x) => ibge.get(x.cod)) && <div className="hint" title="Código IBGE do município no texto do banco">📍 {ibgeNoTexto(l.descricao).map((x) => ibge.get(x.cod)).filter(Boolean).join(" · ")}</div>}
+                          {(() => { const o = origemConhecida(l, origens); return o && <div className="hint" style={{ color: "var(--green, #15803d)" }} title={`Aprendido em conciliações anteriores (${o.chave})`}>🔑 já conhecido: {o.nome}</div>; })()}</td>
                         <td className="n" style={{ color: v < 0 ? "var(--red)" : "var(--green)", whiteSpace: "nowrap" }}>{v < 0 ? "−" : "+"} {brl(Math.abs(v))}</td>
                         <td style={{ minWidth: 240 }}>
                           {l.status === "conciliado" && (vinc ? <><b>✓ {nomeT(vinc)}</b><div className="hint">{vinc.tipo === "pagar" ? "A pagar" : "A receber"} · venc. {dataBR(vinc.t.vencimento)} · {brl(vinc.t.valor)}{l.criou ? " · criada pela conciliação" : l.baixou ? " · baixada pela conciliação" : " · já estava paga"}</div></> : <span className="hint">✓ conciliado</span>)}
@@ -252,6 +318,163 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, catsL, recarr
           )}
         </>
       )}
+      <OrigensConhecidas ctx={ctx} pode={pode} origensL={origensL} recarregar={carregarOrigens} rec={rec} procs={procs} />
+    </div>
+  );
+}
+
+/** 🔑 Quem está por trás de cada origem do dinheiro, aprendido nas conciliações (fin_origens). */
+function OrigensConhecidas({ ctx, pode, origensL, recarregar, rec, procs }) {
+  const [aberto, setAberto] = useState(false);
+  const [q, setQ] = useState("");
+  const ROT = { cnpj: "CNPJ", cpf: "CPF", ag: "Banco/agência", ibge: "Município (IBGE)", txt: "Texto do banco" };
+  const vis = origensL.filter((o) => !q || `${o.nome} ${o.chave} ${o.exemplo || ""}`.toLowerCase().includes(q.toLowerCase()))
+    .sort((a, b) => a.tipo.localeCompare(b.tipo) || a.nome.localeCompare(b.nome));
+  const apagar = async (o) => {
+    if (!window.confirm(`Esquecer que ${o.chave} é ${o.nome}?`)) return;
+    const { error } = await sb.from("fin_origens").delete().eq("id", o.id);
+    if (error) return ctx.notify(errMsg(error));
+    recarregar();
+  };
+  return (
+    <Quadro titulo={`🔑 Origens conhecidas (${origensL.length})`} acao={<button type="button" className="btn ghost sm" onClick={() => setAberto(!aberto)}>{aberto ? "Esconder" : "Ver"}</button>}>
+      <p className="hint" style={{ margin: 0 }}>
+        Cada conciliação confirmada ensina ao sistema quem está por trás do dinheiro: CNPJ ou CPF que o banco mostra, banco e agência,
+        código do município (IBGE) ou, sem nada disso, o texto do banco. Na próxima linha igual a sugestão já sabe o nome (🔑 já conhecido).
+        Se a mesma origem já levou a nomes diferentes, fica “ambígua” e não é usada.
+      </p>
+      {pode && <PreCadastro ctx={ctx} rec={rec} procs={procs} depois={() => { recarregar(); setAberto(true); }} />}
+      {aberto && <>
+        <input className="input" style={{ maxWidth: 320 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar nome, CNPJ, texto…" aria-label="Buscar origem" />
+        {!vis.length ? <div className="hint">Nada ainda: confirme conciliações para o sistema aprender.</div> : (
+          <div style={{ maxHeight: 420, overflow: "auto" }}>
+            <table className="itab compacta">
+              <thead><tr><th>Tipo</th><th>Origem</th><th>Quem é</th><th className="n">Vezes</th><th>Exemplo no banco</th>{pode && <th />}</tr></thead>
+              <tbody>{vis.map((o) => {
+                const [k, ...v] = o.chave.split(":");
+                return (
+                  <tr key={o.id}>
+                    <td>{o.tipo === "pagar" ? "📤 Pagamento" : "📥 Recebimento"}</td>
+                    <td><span className="hint">{ROT[k] || k}</span><div>{v.join(":")}</div></td>
+                    <td>{o.ambiguo ? <span style={{ color: "var(--amber)" }}>⚠ ambígua: {[o.nome, ...(o.outros_nomes || [])].join(" / ")}</span> : o.nome}{o.doc && <div className="hint">{o.doc}</div>}</td>
+                    <td className="n">{o.vezes}</td>
+                    <td className="hint" style={{ maxWidth: 280 }}>{o.exemplo}</td>
+                    {pode && <td><button type="button" className="btn ghost sm" title="Esquecer" onClick={() => apagar(o)}>🗑</button></td>}
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+          </div>
+        )}
+      </>}
+    </Quadro>
+  );
+}
+
+/**
+ * 🏛 Pré-cadastrar órgãos: para cada município dos clientes públicos (Financeiro) e dos processos, busca na Receita
+ * todos os CNPJs públicos da cidade e grava nas Origens conhecidas, ligados ao cliente daquela cidade.
+ */
+function PreCadastro({ ctx, rec, procs, depois }) {
+  const [uf, setUf] = useState("MG");
+  const [prog, setProg] = useState(null); // { feito, total }
+  const [res, setRes] = useState(null);   // { grupos, semCidade, achados, linhas, falhas }
+  const [gravando, setGravando] = useState(false);
+  const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+  const buscar = async () => {
+    setRes(null);
+    try {
+      const r = await fetch(`https://servicodados.ibge.gov.br/api/v1/localidades/estados/${uf}/municipios`);
+      if (!r.ok) throw new Error("O IBGE não respondeu agora. Tente de novo.");
+      const cidades = (await r.json()).map((m) => ({ cod7: String(m.id), nome: m.nome }));
+      const clientes = [
+        ...rec.filter((t) => t.status !== "cancelado" && (t.origem === "licitacao" || ehPublico(t.cliente_nome))).map((t) => ({ nome: t.cliente_nome, erp: true, municipio: (String(t.obs || "").match(/· ([^·/]+)\/[A-Z]{2}\b/) || [])[1] })),
+        ...procs.filter((p) => p.orgao).map((p) => ({ nome: p.orgao, municipio: p.municipio })),
+      ];
+      const { grupos, semCidade } = clientesPorCidade(clientes, cidades);
+      if (!grupos.length) throw new Error(`Nenhum cliente público de ${uf} encontrado. Importe os títulos do Ouro Web ou cadastre os processos antes.`);
+      const achados = new Map(), falhas = [];
+      setProg({ feito: 0, total: grupos.length });
+      for (let i = 0; i < grupos.length; i++) {
+        const g = grupos[i], lista = [];
+        let cursor = null, ok = false;
+        // a Receita (minhareceita.org) recusa busca pesada por 1 minuto: espera e tenta de novo
+        for (let tent = 0; tent < 4 && !ok; tent++) {
+          try {
+            do {
+              const q = await fetch(`https://minhareceita.org/?municipio=${g.cidade.cod7}&natureza_juridica=${NATUREZAS_PUBLICAS}&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+              const j = await q.json().catch(() => ({}));
+              if (!q.ok || !Array.isArray(j.data)) throw new Error(j.message || String(q.status));
+              for (const x of j.data) lista.push({ cnpj: String(x.cnpj).padStart(14, "0"), razao_social: x.razao_social, natureza: x.codigo_natureza_juridica, situacao: x.descricao_situacao_cadastral });
+              cursor = j.cursor || null;
+              if (cursor) await espera(1500);
+            } while (cursor);
+            ok = true;
+          } catch { lista.length = 0; cursor = null; setProg({ feito: i, total: grupos.length, esperando: true }); await espera(65000); }
+        }
+        if (ok) achados.set(g.cidade.cod7, lista); else falhas.push(g.cidade.nome);
+        setProg({ feito: i + 1, total: grupos.length });
+        await espera(2000);
+      }
+      setRes({ grupos, semCidade, achados, falhas, linhas: linhasPreCadastro(grupos, achados, quem(ctx.email)) });
+    } catch (e) { ctx.notify(errMsg(e)); }
+    setProg(null);
+  };
+
+  const gravar = async () => {
+    setGravando(true);
+    try {
+      // refaz o pré-cadastro anterior (o que foi aprendido em conciliações fica)
+      const { error: e1 } = await sb.from("fin_origens").delete().like("exemplo", "Pré-cadastro:%").eq("vezes", 1);
+      if (e1) throw e1;
+      let n = 0;
+      for (let i = 0; i < res.linhas.length; i += 300) {
+        const { data, error } = await sb.from("fin_origens").upsert(res.linhas.slice(i, i + 300), { onConflict: "conta_id,tipo,chave", ignoreDuplicates: true }).select("id");
+        if (error) throw error;
+        n += (data || []).length;
+      }
+      ctx.notify(`${n} origem(ns) pré-cadastrada(s).`);
+      setRes(null); depois();
+    } catch (e) { ctx.notify(errMsg(e)); }
+    setGravando(false);
+  };
+
+  const nCnpj = res ? res.linhas.filter((l) => l.chave.startsWith("cnpj:")).length : 0;
+  return (
+    <div className="card" style={{ padding: 10 }}>
+      <div className="row-inline" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <b>🏛 Pré-cadastrar órgãos</b>
+        <select className="input" style={{ width: "auto" }} value={uf} onChange={(e) => setUf(e.target.value)} aria-label="Estado">
+          {"AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO".split(" ").map((u) => <option key={u}>{u}</option>)}
+        </select>
+        <button type="button" className="btn sm" disabled={!!prog || gravando} onClick={buscar}>{prog ? <><span className="spin" /> {prog.feito}/{prog.total} cidades{prog.esperando ? " (a Receita pediu 1 minuto…)" : ""}</> : "Buscar na Receita"}</button>
+      </div>
+      <p className="hint" style={{ margin: "6px 0 0" }}>
+        Para cada cidade dos clientes públicos (títulos do Financeiro) e dos processos, busca na Receita todos os CNPJs públicos
+        da cidade (município, câmara, fundos de saúde, assistência e educação, SAAE, fundações, hospitais, órgãos do estado…)
+        e liga cada um ao cliente daquela cidade. Importe antes os títulos do Ouro Web, para usar os nomes de cliente dele.
+      </p>
+      {res && <div className="stack" style={{ gap: 6, marginTop: 6 }}>
+        <div><b>{res.grupos.length} cidade(s)</b> · <b>{nCnpj} CNPJ(s)</b> públicos achados{res.falhas.length > 0 && <> · <span style={{ color: "var(--red)" }}>sem resposta: {res.falhas.join(", ")}</span></>}</div>
+        {res.semCidade.length > 0 && <div className="hint">Sem cidade reconhecida (ficam de fora): {res.semCidade.slice(0, 15).join(" · ")}{res.semCidade.length > 15 ? ` e mais ${res.semCidade.length - 15}` : ""}</div>}
+        <div style={{ maxHeight: 320, overflow: "auto" }}>
+          <table className="itab compacta">
+            <thead><tr><th>Cidade</th><th>Cliente(s)</th><th>Órgãos achados → cliente</th></tr></thead>
+            <tbody>{res.grupos.map((g) => (
+              <tr key={g.cidade.cod7}>
+                <td>{g.cidade.nome}</td>
+                <td>{[...g.clientes].join(" · ")}</td>
+                <td className="hint">{res.linhas.filter((l) => l.chave.startsWith("cnpj:") && l.exemplo.endsWith(`(${g.cidade.nome})`)).map((l) => `${l.exemplo.replace(/^Pré-cadastro: /, "").replace(/ \([^)]*\)$/, "")} [${tipoOrgao(l.exemplo)}] → ${l.nome}`).join(" · ") || "—"}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+        <div className="row-inline" style={{ gap: 8 }}>
+          <button type="button" className="btn" disabled={gravando} onClick={gravar}>{gravando ? <span className="spin" /> : null}Gravar {res.linhas.length} origem(ns)</button>
+          <button type="button" className="btn ghost" disabled={gravando} onClick={() => setRes(null)}>Descartar</button>
+        </div>
+      </div>}
     </div>
   );
 }
