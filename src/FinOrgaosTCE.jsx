@@ -173,6 +173,8 @@ export default function PagamentosOrgaos({ ctx, pode, rec, bancos, recarregar })
           O TCE recebe os dados das prefeituras com 1 a 2 meses de atraso: os pagamentos mais recentes aparecem nos meses seguintes.
         </details>
         {pode && <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+          <a className="btn ghost sm" href="https://dadosabertos.tce.mg.gov.br/#/public/detalhar-categoria/jurisdicionado/download" target="_blank" rel="noreferrer"
+            title="Página do TCE-MG com o pacote de todos os municípios: escolha o ano e clique em Baixar na linha Despesas">🌐 Abrir o site do TCE (baixar Despesas)</a>
           <label className="btn sm" style={{ cursor: busy ? "wait" : "pointer", opacity: busy ? 0.6 : 1 }}>📎 Enviar arquivo do TCE (.zip)
             <input type="file" accept=".zip,application/zip" multiple disabled={!!busy} style={{ display: "none" }} onChange={(e) => { enviar([...e.target.files]); e.target.value = ""; }} /></label>
           <label className="hint" style={{ display: "flex", gap: 6, alignItems: "center" }}>
