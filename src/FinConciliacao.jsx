@@ -9,6 +9,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { sb, brl, errMsg } from "./util.js";
 import { todas } from "./dados.js";
+import PagamentosOrgaos from "./FinOrgaosTCE.jsx";
 import { dataBR } from "./orcamento.js";
 import { saldosBancos } from "./financeiro.js";
 import { decodificar, lerExtrato, chavesDasLinhas, sugerirTodas, adivinharCategoria, nomeDoBanco, resumoExtrato, cnpjsNoTexto, textoReceita, comReceita, origensDe, origemConhecida, comOrigens, ibgeNoTexto } from "./conciliacao.js";
@@ -319,6 +320,7 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, procs = [], c
           )}
         </>
       )}
+      <PagamentosOrgaos ctx={ctx} pode={pode} rec={rec} bancos={bancos} recarregar={() => { recarregar(); carregar(); }} />
       <OrigensConhecidas ctx={ctx} pode={pode} origensL={origensL} recarregar={carregarOrigens} rec={rec} procs={procs} />
     </div>
   );
