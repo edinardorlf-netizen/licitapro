@@ -264,6 +264,9 @@ export function casarComExtrato(grupos, rec, linhas) {
     const daNota = titulos.map((t) => linhaDoTitulo.get(t.id)).filter(Boolean);
     const linha = cand.find((l) => daNota.includes(l)) || cand[0] || null;
     const ligadosNaLinha = linha ? new Set([linha.vinculo_id, ...(linha.extras || []).map((e) => e.id)].filter(Boolean)) : new Set();
+    // crédito que já está ligado só a notas de fora deste pagamento: pode ser de outro órgão (mesmo valor por acaso);
+    // fica por último, depois de tentar as somas do dia
+    const fraca = !!linha && titulos.length > 0 && linha.status === "conciliado" && ligadosNaLinha.size > 0 && !titulos.some((t) => ligadosNaLinha.has(t.id));
     let situacao, motivo = "";
     if (!g.nfs.length || (faltam.length && !titulos.length)) { situacao = "sem_nf"; motivo = g.nfs.length ? `NF ${faltam.join(", ")} não está no Financeiro` : "o TCE não ligou nota a este pagamento"; }
     else if (!linha) { situacao = "sem_linha"; motivo = "nenhum crédito com esse valor no extrato até 7 dias depois"; }
@@ -275,9 +278,11 @@ export function casarComExtrato(grupos, rec, linhas) {
       const sobra = [...ligadosNaLinha].filter((id) => !titulos.some((t) => t.id === id)).map((id) => porId.get(id)?.nota_fiscal).filter(Boolean);
       motivo = [...outras, sobra.length ? `o crédito está ligado também a NF ${sobra.join(", ")}` : "", linha.status === "conciliado" && !outras.length && !sobra.length ? "o crédito está ligado a outros títulos" : "", faltam.length ? `NF ${faltam.join(", ")} não está no Financeiro` : ""].filter(Boolean).join("; ") || "títulos já baixados sem ligação com este crédito";
     }
-    return { ...g, titulos, faltam, linha, candidatos: cand, situacao, motivo };
+    return { ...g, titulos, faltam, linha, candidatos: cand, situacao, motivo, fraca };
   };
   const reservar = (r) => { if (r.linha) usadas.add(r.linha.id); return r; };
+  const firme = (r) => !!r.linha && !r.fraca; // achou o crédito e ele não é de outro órgão
+  const aberto = (r) => !r.linha || r.fraca; // ainda vale tentar as somas
   const parte = (g, k, pagamentos) => {
     const nfs = []; for (const p of pagamentos) for (const n of p.nfs || []) if (!nfs.some((x) => x.numero === n.numero)) nfs.push(n);
     return { ...g, chave: `${g.chave}|${k}`, pagamentos, nfs, liquido: r2(pagamentos.reduce((s, p) => s + Number(p.liquido), 0)) };
@@ -285,15 +290,16 @@ export function casarComExtrato(grupos, rec, linhas) {
   const juntar = (lista, f) => { const m = new Map(); for (const x of lista) { const k = f(x); m.set(k, [...(m.get(k) || []), x]); } return [...m.entries()]; };
   const out = [], resto = [], sobra = [];
   // 1) o órgão mandou um crédito só no dia
-  for (const g of grupos) { const r = avaliar(g); if (r.linha || g.pagamentos.length === 1) out.push(reservar(r)); else resto.push(g); }
+  for (const g of grupos) { const r = avaliar(g); if (firme(r)) out.push(reservar(r)); else if (g.pagamentos.length === 1) sobra.push(r); else resto.push(g); }
   // 2) um crédito por ordem de pagamento, ou por pagamento
   for (const g of resto) {
     const ordens = juntar(g.pagamentos, (p) => p.ordem || p.seq);
     for (const [k, ps] of ordens.length > 1 ? ordens : [[null, g.pagamentos]]) {
       const s = k == null ? g : parte(g, `op${k}`, ps);
       const r = avaliar(s);
-      if (r.linha || ps.length === 1) { (r.linha ? out : sobra).push(reservar(r)); continue; }
-      for (const p of ps) { const r1 = avaliar(parte(s, p.seq, [p])); (r1.linha ? out : sobra).push(reservar(r1)); }
+      if (firme(r)) { out.push(reservar(r)); continue; }
+      if (ps.length === 1) { sobra.push(r); continue; }
+      for (const p of ps) { const r1 = avaliar(parte(s, p.seq, [p])); if (firme(r1)) out.push(reservar(r1)); else sobra.push(r1); }
     }
   }
   // 3) o que sobrou do mesmo município no mesmo dia num crédito só (prefeitura + fundo, por exemplo)
@@ -301,21 +307,21 @@ export function casarComExtrato(grupos, rec, linhas) {
   for (const [, lista] of juntar(sobra, (r) => `${r.ibge}|${r.data}`)) {
     if (lista.length > 1) {
       const r = avaliar(parte(lista[0], "cidade", lista.flatMap((x) => x.pagamentos)));
-      if (r.linha) { out.push(reservar(r)); continue; }
+      if (firme(r)) { out.push(reservar(r)); continue; }
     }
     fim.push(...lista);
   }
   // 4) o banco juntou só parte das ordens: notas já ligadas ao mesmo crédito cuja soma dá o valor dele
-  const comLinha = juntar(fim.filter((r) => r.situacao === "sem_linha" && r.titulos.length && r.titulos.every((t) => linhaDoTitulo.get(t.id) === linhaDoTitulo.get(r.titulos[0].id))), (r) => linhaDoTitulo.get(r.titulos[0].id)?.id);
+  const comLinha = juntar(fim.filter((r) => aberto(r) && r.titulos.length && r.titulos.every((t) => linhaDoTitulo.get(t.id) === linhaDoTitulo.get(r.titulos[0].id))), (r) => linhaDoTitulo.get(r.titulos[0].id)?.id);
   for (const [lid, lista] of comLinha) {
     const l = linhas.find((x) => x.id === lid);
     if (!l || usadas.has(lid) || Math.abs(lista.reduce((s, r) => s + r.liquido, 0) - Number(l.valor)) > 0.011) continue;
     const r = avaliar(parte(lista[0], `l${lid}`, lista.flatMap((x) => x.pagamentos)));
-    if (r.linha) { out.push(reservar(r)); fim = fim.filter((x) => !lista.includes(x)); }
+    if (firme(r)) { out.push(reservar(r)); fim = fim.filter((x) => !lista.includes(x)); }
   }
   // 5) crédito ainda sem ligação que é a soma de alguns pagamentos do mesmo município (até 7 dias antes)
   for (const l of creditos.filter((x) => x.status === "pendente" && !usadas.has(x.id))) {
-    for (const [, lista] of juntar(fim.filter((r) => r.situacao === "sem_linha"), (r) => r.ibge)) {
+    for (const [, lista] of juntar(fim.filter(aberto), (r) => r.ibge)) {
       const perto = lista.filter((r) => dias(r.data, l.data) >= -1 && dias(r.data, l.data) <= 7).map((r) => ({ valor: r.liquido, r }));
       const achou = perto.length > 1 ? somaExata(perto, Number(l.valor), 6) : null;
       if (!achou || achou.length < 2) continue;
@@ -324,6 +330,7 @@ export function casarComExtrato(grupos, rec, linhas) {
       if (r.linha?.id === l.id) { out.push(reservar({ ...r, motivo: r.motivo || `soma de ${rs.length} pagamentos` })); fim = fim.filter((x) => !rs.includes(x)); break; }
     }
   }
-  out.push(...fim);
+  // o que sobrou: avalia de novo (o crédito "fraco" pode ter ido para uma soma) e mostra como está
+  for (const r of fim) out.push(r.linha && !usadas.has(r.linha.id) && !r.fraca ? reservar(r) : reservar(avaliar(r)));
   return out.sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
 }
