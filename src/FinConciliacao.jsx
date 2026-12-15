@@ -320,7 +320,8 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, procs = [], c
           )}
         </>
       )}
-      <PagamentosOrgaos ctx={ctx} pode={pode} rec={rec} bancos={bancos} recarregar={() => { recarregar(); carregar(); }} />
+      {/* TCE-MG: só na conta da Mirafarma (decisão do dono, 14/12/2026) */}
+      {ctx.conta?.codigo === "mirafarma" && <PagamentosOrgaos ctx={ctx} pode={pode} rec={rec} bancos={bancos} recarregar={() => { recarregar(); carregar(); }} />}
       <OrigensConhecidas ctx={ctx} pode={pode} origensL={origensL} recarregar={carregarOrigens} rec={rec} procs={procs} />
     </div>
   );
