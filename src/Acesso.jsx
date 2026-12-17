@@ -33,6 +33,14 @@ export function manifestoDaEmpresa(convite) {
   if (ARR || !convite || typeof document === "undefined") return;
   const el = document.querySelector('link[rel="manifest"]');
   if (!el || el.dataset.convite === convite) return;
+  // iPhone: o app da Tela de Início tem memória separada do Safari e abre no start_url do manifesto.
+  // Sem manifesto, o iPhone guarda o endereço aberto (com o ?empresa=), e o app instalado já abre preso à empresa.
+  if (ehIphone()) {
+    el.remove();
+    const q = new URLSearchParams(location.search);
+    if (q.get("empresa") !== convite) { q.set("empresa", convite); history.replaceState(history.state, "", `${location.pathname}?${q}${location.hash}`); }
+    return;
+  }
   const base = location.origin + location.pathname;
   fetch("manifest.webmanifest").then((r) => r.json()).then((m) => {
     const abs = (u) => new URL(u, base).href;
@@ -41,6 +49,7 @@ export function manifestoDaEmpresa(convite) {
     el.dataset.convite = convite;
   }).catch(() => {});
 }
+export const ehIphone = () => typeof navigator !== "undefined" && (/iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
 /* Pedido de instalação guardado pelo index.html (Android/computador) */
 export function useInstalar() {
   const [p, setP] = useState(() => (typeof window !== "undefined" ? window.__instalar || null : null));
@@ -52,7 +61,7 @@ export function InstalarApp() {
   if (typeof window === "undefined") return null;
   const instalado = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone;
   if (instalado) return null;
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const ios = ehIphone();
   if (pedido) return <button type="button" className="btn ghost block" onClick={async () => { pedido.prompt(); try { await pedido.userChoice; } catch (e) { /* ignora */ } window.__instalar = null; window.dispatchEvent(new Event("licitapro-instalar")); }}>📲 Instalar o app neste aparelho</button>;
   if (ios) return <p className="hint" style={{ margin: 0, textAlign: "center" }}>📲 Para instalar no iPhone: toque em <b>Compartilhar</b> (o quadrado com a seta) e depois em <b>Adicionar à Tela de Início</b>.</p>;
   return null;
@@ -257,15 +266,16 @@ export function Entrar() {
                 <span className="hint">Ou entre em outra empresa:</span>
               </div>
             )}
-            {!empresas.length && <p className="hint" style={{ margin: 0 }}>Primeira vez neste aparelho: abra o link da empresa enviado pela Auraxis, ou cole o link aqui (só é pedido uma vez).</p>}
-            <div className="field"><label htmlFor="a-cod">Link da empresa</label><input id="a-cod" className="input" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Cole aqui o link recebido" value={f.link} onChange={muda("link")} /></div>
+            <div className="banner info" style={{ margin: 0 }}><span>{empresas.length ? "Para entrar em outra empresa, " : "Este aparelho ainda não está ligado à sua empresa. "}abra o <b>link que a Auraxis enviou</b> (WhatsApp ou e-mail). Depois é só o seu nome e a senha.</span></div>
           </>
         )}
+        {aparelho && <>
         <div className="field"><label htmlFor="a-nome">Seu nome</label><input id="a-nome" className="input" autoComplete="username" autoCapitalize="words" value={f.nome} onChange={muda("nome")} /></div>
         <div className="field"><label htmlFor="a-senha2">Senha</label><CampoSenha id="a-senha2" autoComplete="current-password" value={f.senha} onChange={muda("senha")} /></div>
         {err && <p className="err">{err}</p>}
         <button className="btn block" disabled={busy}>{busy ? "Aguarde…" : "Entrar"}</button>
         <p className="hint" style={{ margin: 0, textAlign: "center" }}>Esqueceu a senha? Peça uma senha provisória nova ao administrador da empresa.</p>
+        </>}
         {aparelho && <InstalarApp />}
         {aparelho && <button type="button" className="linkbtn" onClick={() => { soltarAparelho(); setErr(""); }}>{empresas.length > 1 ? "Entrar em outra empresa" : `Não é da ${aparelho.nome}? Entrar em outra empresa`}</button>}
       </form>
