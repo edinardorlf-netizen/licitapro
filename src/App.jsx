@@ -29,7 +29,7 @@ import OrdensContrato from "./OrdensContrato.jsx";
 import Demandas from "./Demandas.jsx";
 import LeituraEdital from "./LeituraEdital.jsx";
 import CustoEstoque from "./CustoEstoque.jsx";
-import { Entrar, VincularAparelho, TrocarSenha, CampoSenha, LinkConta, prenderAparelho, aparelhoLido, ehInterno, empresasLidas } from "./Acesso.jsx";
+import { Entrar, TrocarSenha, CampoSenha, LinkConta, prenderAparelho, aparelhoLido, ehInterno, empresasLidas, conviteDaUrl, contaPorConvite, manifestoDaEmpresa } from "./Acesso.jsx";
 /* Sai e volta para a entrada, onde a pessoa escolhe outra empresa deste aparelho */
 const trocarEmpresa = () => sb.auth.signOut();
 import PainelAuraxis from "./PainelAuraxis.jsx";
@@ -421,10 +421,25 @@ export default function App() {
     if (!a || a.codigo !== c.codigo || a.nome !== c.nome || (a.logo || null) !== (c.logo || null)) prenderAparelho(c);
   }, [acesso && acesso.conta && JSON.stringify(acesso.conta)]);
 
-  const vincular = (hash.match(/^#entrar\/([a-z0-9]{3,30})$/i) || [])[1];
+  // Link da empresa (?empresa=<convite>, ou #entrar/<convite>): prende o aparelho sozinho e vai direto para a entrada
+  const conviteUrl = useMemo(() => conviteDaUrl(), [hash]);
+  const [vinc, setVinc] = useState(() => (!conviteUrl || (aparelhoLido() || {}).convite === conviteUrl ? "ok" : "carregando"));
+  useEffect(() => {
+    if (conviteUrl && /^#entrar\//i.test(location.hash)) history.replaceState(null, "", `${location.pathname}?empresa=${conviteUrl}`);
+    manifestoDaEmpresa(conviteUrl || (aparelhoLido() || {}).convite);
+    if (!conviteUrl || (aparelhoLido() || {}).convite === conviteUrl) { setVinc("ok"); return; }
+    setVinc("carregando");
+    contaPorConvite(conviteUrl).then((f) => {
+      if (!f) return setVinc("nao");
+      prenderAparelho({ ...f, convite: conviteUrl });
+      try { sessionStorage.setItem("licitapro.bemvindo", f.codigo); } catch (e) { /* ignora */ }
+      setVinc("ok");
+    }, () => setVinc("nao"));
+  }, [conviteUrl]);
   let body;
   if (!sb) body = <div className="auth card empty"><b>Configuração ausente</b>Preencha o arquivo config.js.</div>;
-  else if (vincular) body = <VincularAparelho convite={vincular.toLowerCase()} />;
+  else if (vinc === "carregando") body = <div className="auth"><div className="empty">Preparando o acesso da empresa…</div></div>;
+  else if (vinc === "nao" && !session) body = <div className="auth" style={{ paddingInline: 16 }}><div className="card form"><b style={{ fontSize: 17 }}>Link desatualizado</b><p style={{ margin: 0 }}>Este link não abre nenhuma empresa. Ele pode ter sido trocado: peça o link novo a quem enviou.</p><button className="btn" onClick={() => { location.replace(location.pathname); }}>Ir para a entrada</button></div></div>;
   else if (session === undefined) body = <div className="auth"><div className="empty">Carregando…</div></div>;
   else if (!session) body = <Entrar />;
   else if (recovery) body = <NovaSenha onDone={() => setRecovery(false)} notify={setToast} />;

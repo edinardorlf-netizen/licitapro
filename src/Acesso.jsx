@@ -17,9 +17,46 @@ export const codigoConta = (t) => slug(t).replace(/-/g, "");
 export const emailInterno = (codigo, nome) => `${slug(nome)}.${codigo}@${DOMINIO}`;
 export const ehInterno = (email) => String(email || "").endsWith("@" + DOMINIO);
 // O link leva o CONVITE da conta (secreto, troca no painel Auraxis); o código fica só com a Auraxis (17/12/2026)
-export const linkDaConta = (convite) => `${appUrl()}#entrar/${convite}`;
+// Formato ...?empresa=<convite> (fica no endereço, então o app instalado também abre preso à empresa); #entrar/<convite> ainda vale
+export const linkDaConta = (convite) => `${appUrl()}?empresa=${convite}`;
 /* Aceita o link inteiro colado ou só o convite */
-export const conviteDe = (t) => { const s = String(t || "").trim(); const m = s.match(/#entrar\/([a-z0-9]{3,30})/i); return (m ? m[1] : s).toLowerCase().replace(/[^a-z0-9]/g, ""); };
+export const conviteDe = (t) => { const s = String(t || "").trim(); const m = s.match(/(?:#entrar\/|[?&]empresa=)([a-z0-9]{3,30})/i); return (m ? m[1] : s).toLowerCase().replace(/[^a-z0-9]/g, ""); };
+/* Convite que veio no endereço aberto (link ou QR), ou "" */
+export function conviteDaUrl() {
+  if (typeof location === "undefined") return "";
+  const q = new URLSearchParams(location.search).get("empresa");
+  const h = (location.hash.match(/^#entrar\/([a-z0-9]{3,30})$/i) || [])[1];
+  return String(q || h || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+/* O app instalado abre no endereço da empresa (start_url com o convite), também no iPhone */
+export function manifestoDaEmpresa(convite) {
+  if (ARR || !convite || typeof document === "undefined") return;
+  const el = document.querySelector('link[rel="manifest"]');
+  if (!el || el.dataset.convite === convite) return;
+  const base = location.origin + location.pathname;
+  fetch("manifest.webmanifest").then((r) => r.json()).then((m) => {
+    const abs = (u) => new URL(u, base).href;
+    const novo = { ...m, id: base, start_url: `${base}?empresa=${convite}`, scope: base, icons: (m.icons || []).map((i) => ({ ...i, src: abs(i.src) })) };
+    el.href = URL.createObjectURL(new Blob([JSON.stringify(novo)], { type: "application/manifest+json" }));
+    el.dataset.convite = convite;
+  }).catch(() => {});
+}
+/* Pedido de instalação guardado pelo index.html (Android/computador) */
+export function useInstalar() {
+  const [p, setP] = useState(() => (typeof window !== "undefined" ? window.__instalar || null : null));
+  useEffect(() => { const f = () => setP(window.__instalar || null); window.addEventListener("licitapro-instalar", f); return () => window.removeEventListener("licitapro-instalar", f); }, []);
+  return p;
+}
+export function InstalarApp() {
+  const pedido = useInstalar();
+  if (typeof window === "undefined") return null;
+  const instalado = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone;
+  if (instalado) return null;
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (pedido) return <button type="button" className="btn ghost block" onClick={async () => { pedido.prompt(); try { await pedido.userChoice; } catch (e) { /* ignora */ } window.__instalar = null; window.dispatchEvent(new Event("licitapro-instalar")); }}>📲 Instalar o app neste aparelho</button>;
+  if (ios) return <p className="hint" style={{ margin: 0, textAlign: "center" }}>📲 Para instalar no iPhone: toque em <b>Compartilhar</b> (o quadrado com a seta) e depois em <b>Adicionar à Tela de Início</b>.</p>;
+  return null;
+}
 
 // ---------- empresas lembradas neste navegador ----------
 // O aparelho lembra VÁRIAS empresas (quem tem mais de uma empresa usa o mesmo computador);
@@ -43,9 +80,10 @@ export function empresasLidas() {
 function gravarLista(l) {
   try { localStorage.setItem(LISTA, JSON.stringify(l)); } catch (e) { /* ignora */ }
 }
-export function prenderAparelho({ codigo, nome, logo }) {
-  const ficha = { codigo, nome, logo: logo || null };
+export function prenderAparelho({ codigo, nome, logo, convite }) {
   const l = empresasLidas(); // antes de trocar a escolhida, para não perder a anterior
+  const velho = l.find((x) => x.codigo === codigo);
+  const ficha = { codigo, nome, logo: logo || null, convite: convite || (velho && velho.convite) || null };
   try { localStorage.setItem(CHAVE, JSON.stringify(ficha)); } catch (e) { /* navegador sem armazenamento: só não lembra */ }
   const i = l.findIndex((x) => x.codigo === codigo);
   gravarLista(i >= 0 ? l.map((x, j) => (j === i ? ficha : x)) : [...l, ficha]);
@@ -137,6 +175,7 @@ export function Entrar() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [info, setInfo] = useState("");
+  const [bemVindo] = useState(() => { try { return sessionStorage.getItem("licitapro.bemvindo") || ""; } catch (e) { return ""; } });
   const muda = (k) => (v) => setF((x) => ({ ...x, [k]: typeof v === "string" ? v : v.target.value }));
 
   const porNome = async (e) => {
@@ -195,6 +234,7 @@ export function Entrar() {
       <Marca aparelho={aparelho} />
       <form className="card form" onSubmit={porNome} noValidate>
         <b>Entrar</b>
+        {aparelho && bemVindo === aparelho.codigo && <div className="banner info" style={{ margin: 0 }}><span>Tudo pronto: este aparelho já é da <b>{aparelho.nome}</b>. Entre com o nome e a senha que você recebeu. No primeiro acesso você cria a sua senha.</span></div>}
         {aparelho && empresas.length > 1 && (
           <div className="field">
             <label htmlFor="a-emp">Empresa</label>
@@ -226,6 +266,7 @@ export function Entrar() {
         {err && <p className="err">{err}</p>}
         <button className="btn block" disabled={busy}>{busy ? "Aguarde…" : "Entrar"}</button>
         <p className="hint" style={{ margin: 0, textAlign: "center" }}>Esqueceu a senha? Peça uma senha provisória nova ao administrador da empresa.</p>
+        {aparelho && <InstalarApp />}
         {aparelho && <button type="button" className="linkbtn" onClick={() => { soltarAparelho(); setErr(""); }}>{empresas.length > 1 ? "Entrar em outra empresa" : `Não é da ${aparelho.nome}? Entrar em outra empresa`}</button>}
       </form>
       <button type="button" className="linkbtn" style={{ alignSelf: "center", fontSize: 12, color: "var(--muted)" }} onClick={() => { setModo("email"); setErr(""); }}>Entrar com e-mail (administrador)</button>
