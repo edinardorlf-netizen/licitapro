@@ -1,0 +1,62 @@
+{
+  "name": "licitapro-desktop",
+  "productName": "LicitaPro",
+  "version": "1.0.0",
+  "description": "LicitaPro · um sistema Auraxis",
+  "author": "Auraxis",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "abrir": "electron .",
+    "instalador": "node gerar-instalador.mjs"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "br.com.auraxistec.licitapro",
+    "productName": "LicitaPro",
+    "copyright": "Auraxis",
+    "directories": {
+      "output": "saida",
+      "buildResources": "recursos"
+    },
+    "files": [
+      "main.js",
+      "erro.html",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "empresa.json",
+        "to": "empresa.json"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "recursos/icone.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "LicitaPro",
+      "uninstallDisplayName": "LicitaPro",
+      "runAfterFinish": true,
+      "language": "1046"
+    }
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
+  }
+}
