@@ -2,7 +2,7 @@
 
 App interno da equipe para acompanhar licitações em Minas Gerais.
 
-**Endereço:** https://edinardorlf-netizen.github.io/licitapro/
+**Endereço:** https://app.auraxistec.com.br/
 
 ## O que faz
 
