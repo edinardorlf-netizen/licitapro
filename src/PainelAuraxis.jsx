@@ -259,6 +259,16 @@ function ContaAdmin({ conta, dono, notify, euEmail, onVoltar, recarregar, Empres
   const aparelho = useAparelho();
   const [busy, setBusy] = useState("");
   const [chave, setChave] = useState("");
+  // Convite secreto do link (o código da conta fica só aqui no painel)
+  const [convite, setConvite] = useState("");
+  useEffect(() => { setConvite(""); sb.rpc("ax_convite", { p_conta: conta.id, p_novo: false }).then(({ data }) => setConvite(data || "")); }, [conta.id]);
+  const novoConvite = async () => {
+    if (!confirm("Gerar um link novo faz o link e o QR code atuais pararem de funcionar para aparelhos novos (os aparelhos já configurados continuam entrando). Continuar?")) return;
+    setBusy("convite");
+    const { data, error } = await sb.rpc("ax_convite", { p_conta: conta.id, p_novo: true });
+    if (error) notify(errMsg(error)); else { setConvite(data || ""); notify("Link novo gerado. Mande o link novo à empresa."); }
+    setBusy("");
+  };
   const alterar = async (patch, ok) => {
     setBusy("conta");
     try { await contas({ acao: "conta_alterar", conta_id: conta.id, ...patch }); notify(ok); recarregar(); } catch (e) { notify(errMsg(e)); }
@@ -296,7 +306,9 @@ function ContaAdmin({ conta, dono, notify, euEmail, onVoltar, recarregar, Empres
         </div>
         <div className="card form">
           <div className="card-h" style={{ marginBottom: 0 }}><h2>Link e QR code da empresa</h2></div>
-          <LinkConta codigo={conta.codigo} notify={notify} />
+          {convite ? <LinkConta convite={convite} codigo={conta.codigo} notify={notify} /> : <span className="hint">Carregando o link…</span>}
+          <p className="hint" style={{ margin: 0 }}>O link leva um convite secreto, não o código <b>{conta.codigo}</b> (que fica só com a Auraxis).</p>
+          <button type="button" className="btn ghost sm" style={{ alignSelf: "flex-start" }} disabled={!!busy || !convite} onClick={novoConvite}>{busy === "convite" ? "Gerando…" : "Gerar link novo"}</button>
           {!(aparelho && aparelho.codigo === conta.codigo) && <button type="button" className="btn ghost sm" style={{ alignSelf: "flex-start" }} onClick={() => { prenderAparelho(conta); notify("Este aparelho agora abre na tela de entrada desta empresa"); }}>Usar este aparelho nesta empresa</button>}
         </div>
       </div>

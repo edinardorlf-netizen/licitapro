@@ -424,7 +424,7 @@ export default function App() {
   const vincular = (hash.match(/^#entrar\/([a-z0-9]{3,30})$/i) || [])[1];
   let body;
   if (!sb) body = <div className="auth card empty"><b>Configuração ausente</b>Preencha o arquivo config.js.</div>;
-  else if (vincular) body = <VincularAparelho codigo={vincular.toLowerCase()} />;
+  else if (vincular) body = <VincularAparelho convite={vincular.toLowerCase()} />;
   else if (session === undefined) body = <div className="auth"><div className="empty">Carregando…</div></div>;
   else if (!session) body = <Entrar />;
   else if (recovery) body = <NovaSenha onDone={() => setRecovery(false)} notify={setToast} />;
@@ -2345,10 +2345,10 @@ function Ajustes({ ctx }) {
       <div className="grid2">
         <div className="stack">
           <Equipe equipe={equipe} email={email} conta={ctx.conta} />
-          {admin && ctx.conta && (
+          {admin && ctx.conta && ctx.conta.convite && (
             <div className="card form">
-              <div className="card-h" style={{ marginBottom: 0 }}><h2>Link da empresa</h2><small>código {ctx.conta.codigo}</small></div>
-              <LinkConta codigo={ctx.conta.codigo} notify={notify} />
+              <div className="card-h" style={{ marginBottom: 0 }}><h2>Link da empresa</h2></div>
+              <LinkConta convite={ctx.conta.convite} codigo={ctx.conta.codigo} notify={notify} />
             </div>
           )}
           <Notificacoes notify={notify} />

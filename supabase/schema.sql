@@ -3540,7 +3540,6 @@ revoke all on public.auraxis_registro from anon, authenticated;
 -- auraxis_papel(); ax_exigir(); ax_registrar() (só service/definer); ax_registro(conta, limite);
 -- ax_empresas, ax_salvar_empresa, ax_acessos, ax_salvar_acesso, ax_remover_acesso, ax_telegram, ax_definir_telegram (todas com ax_exigir e registro);
 -- meu_acesso() devolve auraxis, auraxis_ok e auraxis_papel; senha_criada() também vale para auraxis_admins.
-=======
 -- Migração fin_conferir (14/12/2026) · fin_receber.conferir e fin_pagar.conferir (boolean, padrão false): título importado do
 -- Ouro Web com status ainda sem comprovação ("A confirmar"). fin_conciliar limpa a marca; título já pago ligado ao extrato
 -- fica com a data/valor/banco do extrato. Texto completo em supabase/migracoes/fin_conferir.sql.
@@ -3623,3 +3622,9 @@ drop policy if exists "ver" on public.fin_orgaos_pagamentos;
 create policy "ver" on public.fin_orgaos_pagamentos for select to authenticated using ((select public.is_equipe()) and (select public.tem_perm('financeiro')));
 drop policy if exists "alterar" on public.fin_orgaos_pagamentos;
 create policy "alterar" on public.fin_orgaos_pagamentos for all to authenticated using ((select public.pode_alterar('financeiro'))) with check ((select public.pode_alterar('financeiro')));
+
+-- Migração contas_convite (17/12/2026, pedido do dono: o código de cada cliente fica só com a Auraxis)
+-- contas.convite (12 caracteres aleatórios, único; padrão novo_convite()): o link da empresa é ...#entrar/<convite>.
+-- conta_convite(p_convite) (anon) devolve codigo/nome/logo para prender o aparelho; conta_publica (pelo código) fechada.
+-- ax_convite(p_conta, p_novo) = Auraxis vê/gera convite novo (registro 'convite_novo').
+-- meu_acesso.conta.convite só para o administrador da conta. Os logins continuam <nome>.<codigo>@contas.licitapro.invalid.

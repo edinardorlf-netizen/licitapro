@@ -1,7 +1,7 @@
 // =====================================================================
 // LicitaPro · entrada no sistema, no mesmo jeito do LojaPro
 // A equipe entra com NOME + senha. O aparelho guarda a empresa (conta) depois da
-// primeira vez (código digitado, link ou QR code), então nas próximas basta nome e senha.
+// primeira vez (link da empresa ou QR code, com o convite secreto), então nas próximas basta nome e senha.
 // Por dentro o login usa um e-mail interno que ninguém vê e para onde nada é enviado
 // (<nome>.<código>@contas.licitapro.invalid), montado igual na função licita-contas.
 // O administrador Auraxis e quem já entrava por e-mail continuam com "Entrar com e-mail".
@@ -16,7 +16,10 @@ export const slug = (t) => normalizar(t).replace(/[^a-z0-9]+/g, "-").replace(/^-
 export const codigoConta = (t) => slug(t).replace(/-/g, "");
 export const emailInterno = (codigo, nome) => `${slug(nome)}.${codigo}@${DOMINIO}`;
 export const ehInterno = (email) => String(email || "").endsWith("@" + DOMINIO);
-export const linkDaConta = (codigo) => `${appUrl()}#entrar/${codigo}`;
+// O link leva o CONVITE da conta (secreto, troca no painel Auraxis); o código fica só com a Auraxis (17/12/2026)
+export const linkDaConta = (convite) => `${appUrl()}#entrar/${convite}`;
+/* Aceita o link inteiro colado ou só o convite */
+export const conviteDe = (t) => { const s = String(t || "").trim(); const m = s.match(/#entrar\/([a-z0-9]{3,30})/i); return (m ? m[1] : s).toLowerCase().replace(/[^a-z0-9]/g, ""); };
 
 // ---------- empresas lembradas neste navegador ----------
 // O aparelho lembra VÁRIAS empresas (quem tem mais de uma empresa usa o mesmo computador);
@@ -79,10 +82,10 @@ export function useAparelho() {
   return a;
 }
 
-export async function contaPublica(codigo) {
-  const cod = codigoConta(codigo);
-  if (cod.length < 3) return null;
-  const { data, error } = await sb.rpc("conta_publica", { p_codigo: cod });
+export async function contaPorConvite(texto) {
+  const cv = conviteDe(texto);
+  if (cv.length < 3) return null;
+  const { data, error } = await sb.rpc("conta_convite", { p_convite: cv });
   if (error) throw error;
   return data && data[0] ? data[0] : null;
 }
@@ -125,12 +128,12 @@ const ERROS = (e) => {
   return errMsg(e);
 };
 
-/* Tela de entrada: código da empresa (só na 1ª vez no aparelho) + nome + senha */
+/* Tela de entrada: link da empresa (só na 1ª vez no aparelho) + nome + senha */
 export function Entrar() {
   const aparelho = useAparelho();
   const empresas = useEmpresas();
   const [modo, setModo] = useState("nome"); // nome | email | esqueci
-  const [f, setF] = useState({ codigo: "", nome: "", email: "", senha: "" });
+  const [f, setF] = useState({ link: "", nome: "", email: "", senha: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [info, setInfo] = useState("");
@@ -142,8 +145,8 @@ export function Entrar() {
     if (f.senha.length < 6) return setErr("A senha precisa ter pelo menos 6 caracteres.");
     setBusy(true);
     try {
-      const ficha = aparelho || (await contaPublica(f.codigo));
-      if (!ficha) throw new Error("Código da empresa não encontrado. Confira com quem instalou o sistema.");
+      const ficha = aparelho || (await contaPorConvite(f.link));
+      if (!ficha) throw new Error("Link da empresa não encontrado. Abra o link enviado pela Auraxis ou peça um novo.");
       const { error } = await sb.auth.signInWithPassword({ email: emailInterno(ficha.codigo, f.nome), password: f.senha });
       if (error) throw error;
       if (!aparelho) prenderAparelho(ficha); // fica lembrada junto com as outras
@@ -208,14 +211,14 @@ export function Entrar() {
                 {empresas.map((x) => (
                   <div key={x.codigo} className="row-inline" style={{ gap: 6 }}>
                     <button type="button" className="btn ghost sm" style={{ flex: 1, justifyContent: "flex-start" }} onClick={() => prenderAparelho(x)}>{x.nome}</button>
-                    <button type="button" className="iconbtn" aria-label={`Tirar ${x.nome} deste aparelho`} title="Tirar deste aparelho" onClick={() => { if (confirm(`Tirar "${x.nome}" da lista deste aparelho? Para voltar, basta digitar o código de novo.`)) esquecerEmpresa(x.codigo); }}>×</button>
+                    <button type="button" className="iconbtn" aria-label={`Tirar ${x.nome} deste aparelho`} title="Tirar deste aparelho" onClick={() => { if (confirm(`Tirar "${x.nome}" da lista deste aparelho? Para voltar, abra o link da empresa de novo.`)) esquecerEmpresa(x.codigo); }}>×</button>
                   </div>
                 ))}
                 <span className="hint">Ou entre em outra empresa:</span>
               </div>
             )}
-            {!empresas.length && <p className="hint" style={{ margin: 0 }}>Primeira vez neste aparelho: informe o código da empresa (só é pedido uma vez).</p>}
-            <div className="field"><label htmlFor="a-cod">Código da empresa</label><input id="a-cod" className="input" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={f.codigo} onChange={muda("codigo")} /></div>
+            {!empresas.length && <p className="hint" style={{ margin: 0 }}>Primeira vez neste aparelho: abra o link da empresa enviado pela Auraxis, ou cole o link aqui (só é pedido uma vez).</p>}
+            <div className="field"><label htmlFor="a-cod">Link da empresa</label><input id="a-cod" className="input" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="Cole aqui o link recebido" value={f.link} onChange={muda("link")} /></div>
           </>
         )}
         <div className="field"><label htmlFor="a-nome">Seu nome</label><input id="a-nome" className="input" autoComplete="username" autoCapitalize="words" value={f.nome} onChange={muda("nome")} /></div>
@@ -223,7 +226,7 @@ export function Entrar() {
         {err && <p className="err">{err}</p>}
         <button className="btn block" disabled={busy}>{busy ? "Aguarde…" : "Entrar"}</button>
         <p className="hint" style={{ margin: 0, textAlign: "center" }}>Esqueceu a senha? Peça uma senha provisória nova ao administrador da empresa.</p>
-        {aparelho && <button type="button" className="linkbtn" onClick={() => { soltarAparelho(); setErr(""); }}>{empresas.length > 1 ? "Entrar em outra empresa (novo código)" : `Não é da ${aparelho.nome}? Entrar em outra empresa`}</button>}
+        {aparelho && <button type="button" className="linkbtn" onClick={() => { soltarAparelho(); setErr(""); }}>{empresas.length > 1 ? "Entrar em outra empresa" : `Não é da ${aparelho.nome}? Entrar em outra empresa`}</button>}
       </form>
       <button type="button" className="linkbtn" style={{ alignSelf: "center", fontSize: 12, color: "var(--muted)" }} onClick={() => { setModo("email"); setErr(""); }}>Entrar com e-mail (administrador)</button>
     </div>
@@ -231,12 +234,12 @@ export function Entrar() {
 }
 
 /* Aberto pelo link da empresa (…#entrar/codigo) ou pelo QR code: prende este aparelho à empresa */
-export function VincularAparelho({ codigo }) {
+export function VincularAparelho({ convite }) {
   const aparelho = useAparelho();
   const [ficha, setFicha] = useState(undefined);
   const [antes] = useState(aparelhoLido);
   const [feito, setFeito] = useState(false);
-  useEffect(() => { contaPublica(codigo).then(setFicha, () => setFicha(null)); }, [codigo]);
+  useEffect(() => { contaPorConvite(convite).then(setFicha, () => setFicha(null)); }, [convite]);
   const prender = () => { prenderAparelho(ficha); setFeito(true); };
   // A empresa do link entra na lista do aparelho (as outras continuam lembradas)
   useEffect(() => { if (ficha && !feito) prender(); }, [ficha]); // eslint-disable-line
@@ -249,7 +252,7 @@ export function VincularAparelho({ codigo }) {
         {!ficha ? (
           <>
             <b style={{ fontSize: 17 }}>Empresa não encontrada</b>
-            <p style={{ margin: 0 }}>O link <b>{codigo}</b> não corresponde a nenhuma empresa ativa. Confira com quem instalou o sistema.</p>
+            <p style={{ margin: 0 }}>Este link não corresponde a nenhuma empresa ativa. Ele pode ter sido trocado: peça o link novo à Auraxis.</p>
             <button className="btn" onClick={continuar}>Ir para a entrada</button>
           </>
         ) : outra ? (
@@ -301,19 +304,19 @@ export function TrocarSenha({ nome, conta, onFeito }) {
 }
 
 /* QR code do link da empresa: aponta a câmera e o aparelho já fica preso à empresa */
-export function QrConta({ codigo }) {
+export function QrConta({ convite }) {
   const [img, setImg] = useState(null);
-  const link = linkDaConta(codigo);
+  const link = linkDaConta(convite);
   useEffect(() => { let vivo = true; QRCode.toDataURL(link, { width: 200, margin: 1 }).then((u) => vivo && setImg(u)).catch(() => {}); return () => { vivo = false; }; }, [link]);
   return img ? <img src={img} alt={`QR code do link ${link}`} width="160" height="160" style={{ borderRadius: 8, border: "1px solid var(--line)" }} /> : null;
 }
 
-export function LinkConta({ codigo, notify }) {
-  const link = linkDaConta(codigo);
+export function LinkConta({ convite, codigo, notify }) {
+  const link = linkDaConta(convite);
   const aparelho = useAparelho();
   return (
     <div className="row-inline" style={{ gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
-      <QrConta codigo={codigo} />
+      <QrConta convite={convite} />
       <div className="stack" style={{ gap: 6, minWidth: 0, flex: "1 1 220px" }}>
         <code style={{ wordBreak: "break-all", fontSize: 12.5 }}>{link}</code>
         <div className="row-inline" style={{ gap: 6, flexWrap: "wrap" }}>
