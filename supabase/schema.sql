@@ -3628,3 +3628,8 @@ create policy "alterar" on public.fin_orgaos_pagamentos for all to authenticated
 -- conta_convite(p_convite) (anon) devolve codigo/nome/logo para prender o aparelho; conta_publica (pelo código) fechada.
 -- ax_convite(p_conta, p_novo) = Auraxis vê/gera convite novo (registro 'convite_novo').
 -- meu_acesso.conta.convite só para o administrador da conta. Os logins continuam <nome>.<codigo>@contas.licitapro.invalid.
+
+-- Migração contas_celular_abas (17/12/2026, pedido do dono: a Auraxis escolhe o que cada cliente vê no celular)
+-- contas.celular_abas text[] (ordem = ordem da barra; null = todas as seções que funcionam no celular; Ajustes sempre).
+-- ax_celular(p_conta) / ax_celular_salvar(p_conta, p_abas) (Auraxis, com registro 'celular_abas'); meu_acesso.conta.celular.
+-- Mirafarma: radar, financeiro, contratos, processos, orcamentos.

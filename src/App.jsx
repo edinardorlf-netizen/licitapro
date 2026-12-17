@@ -625,11 +625,14 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   const ir = (t) => { setProcId(null); setTab(t); };
   const totalNV = Object.values(naoVistas).reduce((a, r) => a + Number(r.importantes || 0), 0);
   // celular: só monitoramento (robô, produtos e reequilíbrio ficam no computador)
-  const abas = TABS_APP.filter((t) => (!celular || !t.pc) && modulo(t.id) && (!PERM_ABA[t.id] || perm(PERM_ABA[t.id])));
+  // A Auraxis escolhe, por cliente, o que aparece no celular (contas.celular_abas; vazio = todas as do celular). Ajustes sempre fica.
+  const noCel = !ARREMATE && celular && conta && Array.isArray(conta.celular) ? conta.celular : null;
+  const abas = TABS_APP.filter((t) => (!celular || !t.pc) && (!noCel || t.id === "ajustes" || noCel.includes(t.id)) && modulo(t.id) && (!PERM_ABA[t.id] || perm(PERM_ABA[t.id])))
+    .sort((a, b) => (noCel ? (a.id === "ajustes" ? 99 : noCel.indexOf(a.id)) - (b.id === "ajustes" ? 99 : noCel.indexOf(b.id)) : 0));
   // Celular (aprovado pelo dono em 02/12/2026, para todos os perfis): ícone + nome curto.
   // Até 5 seções cabem todas; com mais, ficam 4 atalhos e o resto vai para "Mais".
   const soIcones = false;
-  const fixas = abas.length <= 5 ? abas : abas.filter((t) => BNAV_FIXAS.includes(t.id)).slice(0, 4);
+  const fixas = abas.length <= 5 ? abas : noCel ? abas.filter((t) => t.id !== "ajustes").slice(0, 4) : abas.filter((t) => BNAV_FIXAS.includes(t.id)).slice(0, 4);
   const outras = abas.filter((t) => !fixas.includes(t));
   const ctx = { session, email, papel, admin, perm, alt, modulo, pode, podeEquipe, celular, equipe, config, empresas, procs, naoVistas, carregar, notify, abrir, ir, setConfig, conta, abrirAuraxis };
   // Aba sem permissão (ex.: link antigo): vai para a primeira liberada

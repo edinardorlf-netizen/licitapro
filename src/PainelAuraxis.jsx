@@ -214,6 +214,39 @@ function ModulosConta({ conta, notify, recarregar }) {
   );
 }
 
+/* O que a empresa vê no celular (a Auraxis escolhe; a ordem marcada é a ordem da barra; vazio = tudo o que funciona no celular) */
+const NO_CELULAR = [
+  { id: "inicio", nome: "Início" }, { id: "radar", nome: "Busca de Editais" }, { id: "processos", nome: "Acompanhamento" }, { id: "robo", nome: "Lances" },
+  { id: "contratos", nome: "Contratos" }, { id: "demandas", nome: "Compras" }, { id: "agenda", nome: "Agenda" }, { id: "orcamentos", nome: "Orçamentos" }, { id: "financeiro", nome: "Financeiro" },
+];
+function CelularConta({ conta, notify }) {
+  const [salvo, setSalvo] = useState(undefined);
+  const [sel, setSel] = useState([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { sb.rpc("ax_celular", { p_conta: conta.id }).then(({ data, error }) => { if (error) return setSalvo(null); setSalvo(data || null); setSel(data || []); }); }, [conta.id]);
+  if (salvo === undefined) return null;
+  const mods = conta.modulos || [];
+  const temModulo = (id) => !["demandas", "orcamentos", "financeiro"].includes(id) || mods.includes(id);
+  const mudou = (sel.join() || "") !== ((salvo || []).join() || "");
+  const salvar = async () => {
+    setBusy(true);
+    const { error } = await sb.rpc("ax_celular_salvar", { p_conta: conta.id, p_abas: sel.length ? sel : null });
+    if (error) notify(errMsg(error)); else { setSalvo(sel.length ? sel : null); notify("Celular salvo. Vale quando cada pessoa abrir o app de novo."); }
+    setBusy(false);
+  };
+  return (
+    <div className="card form">
+      <div className="card-h" style={{ marginBottom: 0 }}><h2>No celular</h2><small>o que aparece no app do celular</small></div>
+      <p className="hint" style={{ margin: 0 }}>Marque as seções, na ordem em que devem aparecer na barra (as 4 primeiras ficam fixas; o resto vai para "Mais"). Nada marcado = tudo o que funciona no celular. Ajustes, Trocar de empresa e Sair sempre aparecem. No computador nada muda.</p>
+      {NO_CELULAR.filter((t) => temModulo(t.id)).map((t) => {
+        const i = sel.indexOf(t.id);
+        return <label key={t.id} className="toggle"><input type="checkbox" disabled={busy} checked={i >= 0} onChange={(e) => setSel((s) => (e.target.checked ? [...s, t.id] : s.filter((x) => x !== t.id)))} /><span><b>{t.nome}</b>{i >= 0 ? <span className="hint"> · {i + 1}º na barra</span> : null}</span></label>;
+      })}
+      <button type="button" className="btn" style={{ alignSelf: "flex-start" }} disabled={busy || !mudou} onClick={salvar}>{busy ? <span className="spin" /> : null}Salvar celular</button>
+    </div>
+  );
+}
+
 function NovaConta({ aoCriar, notify }) {
   const [f, setF] = useState({ nome: "", codigo: "", cnpj: "", empresa_nome: "", cidade: "", uf: "MG" });
   const [rec, setRec] = useState(null); // o que veio da Receita (vai para os dados da proposta)
@@ -313,6 +346,7 @@ function ContaAdmin({ conta, dono, notify, euEmail, onVoltar, recarregar, Empres
         </div>
       </div>
       {dono && <ModulosConta conta={conta} notify={notify} recarregar={recarregar} />}
+      <CelularConta conta={conta} notify={notify} />
       {dono && (
       <div className="card form">
         <div className="card-h" style={{ marginBottom: 0 }}><h2>Robô de lances</h2><small>{conta.tem_robo ? "chave cadastrada" : "sem chave"}</small></div>
