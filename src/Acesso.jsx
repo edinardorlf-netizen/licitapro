@@ -98,6 +98,23 @@ export function prenderAparelho({ codigo, nome, logo, convite }) {
   gravarLista(i >= 0 ? l.map((x, j) => (j === i ? ficha : x)) : [...l, ficha]);
   avisar();
 }
+/* Aparelho da Auraxis (entrou no painel com e-mail + duas etapas): lembra TODAS as empresas clientes,
+   sem trocar a escolhida. Na entrada aparece o seletor "Empresa" com todas (pedido do dono, 17/12/2026). */
+export function lembrarEmpresas(contas) {
+  const l = empresasLidas();
+  let mudou = false;
+  const nova = [...l];
+  for (const c of contas || []) {
+    if (!c || !c.codigo || c.ativa === false) continue;
+    const i = nova.findIndex((x) => x.codigo === c.codigo);
+    const ficha = { codigo: c.codigo, nome: c.nome, logo: c.logo || null, convite: (i >= 0 && nova[i].convite) || null };
+    if (i < 0) { nova.push(ficha); mudou = true; }
+    else if (nova[i].nome !== ficha.nome || (nova[i].logo || null) !== ficha.logo) { nova[i] = ficha; mudou = true; }
+  }
+  if (!mudou) return;
+  gravarLista(nova.sort((a, b) => String(a.nome).localeCompare(String(b.nome), "pt-BR")));
+  avisar();
+}
 /* Deixa sem empresa escolhida (para digitar o código de outra); as lembradas continuam */
 export function soltarAparelho() {
   try { localStorage.removeItem(CHAVE); } catch (e) { /* ignora */ }
@@ -256,17 +273,16 @@ export function Entrar() {
           <>
             {empresas.length > 0 && (
               <div className="stack" style={{ gap: 6 }}>
-                <span className="hint">Empresas já usadas neste aparelho:</span>
+                <span className="hint">Escolha a empresa:</span>
                 {empresas.map((x) => (
                   <div key={x.codigo} className="row-inline" style={{ gap: 6 }}>
                     <button type="button" className="btn ghost sm" style={{ flex: 1, justifyContent: "flex-start" }} onClick={() => prenderAparelho(x)}>{x.nome}</button>
                     <button type="button" className="iconbtn" aria-label={`Tirar ${x.nome} deste aparelho`} title="Tirar deste aparelho" onClick={() => { if (confirm(`Tirar "${x.nome}" da lista deste aparelho? Para voltar, abra o link da empresa de novo.`)) esquecerEmpresa(x.codigo); }}>×</button>
                   </div>
                 ))}
-                <span className="hint">Ou entre em outra empresa:</span>
               </div>
             )}
-            <div className="banner info" style={{ margin: 0 }}><span>{empresas.length ? "Para entrar em outra empresa, " : "Este aparelho ainda não está ligado à sua empresa. "}abra o <b>link que a Auraxis enviou</b> (WhatsApp ou e-mail). Depois é só o seu nome e a senha.</span></div>
+            <div className="banner info" style={{ margin: 0 }}><span>{empresas.length ? "Se a sua empresa não está na lista, " : "Este aparelho ainda não está ligado à sua empresa. "}abra o <b>link que a Auraxis enviou</b> (WhatsApp ou e-mail). Depois é só o seu nome e a senha.</span></div>
           </>
         )}
         {aparelho && <>

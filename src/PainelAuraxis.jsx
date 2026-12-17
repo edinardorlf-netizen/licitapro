@@ -7,7 +7,7 @@
 // =====================================================================
 import React, { useState, useEffect, useCallback } from "react";
 import { sb, chamarRobo, errMsg, PAPEIS, PERMISSOES, MODULOS, PACOTE_BASE, contaTem, temPerm, podeAlterar, fmtData } from "./util.js";
-import { codigoConta, LinkConta, prenderAparelho, useAparelho } from "./Acesso.jsx";
+import { codigoConta, LinkConta, prenderAparelho, useAparelho, lembrarEmpresas } from "./Acesso.jsx";
 import BuscarReceita from "./BuscarReceita.jsx";
 import { dadosProposta } from "./receita.js";
 
@@ -379,7 +379,7 @@ export default function PainelAuraxis({ notify, onVoltar, papel, Empresas, Teleg
   const [lista, setLista] = useState(null);
   const [aberta, setAberta] = useState(null);
   const [eu, setEu] = useState("");
-  const carregar = useCallback(() => contas({ acao: "contas" }).then((r) => setLista(r.contas || []), (e) => { notify(errMsg(e)); setLista([]); }), []);
+  const carregar = useCallback(() => contas({ acao: "contas" }).then((r) => { setLista(r.contas || []); lembrarEmpresas(r.contas); }, (e) => { notify(errMsg(e)); setLista([]); }), []);
   useEffect(() => { carregar(); sb.auth.getUser().then(({ data }) => setEu(((data && data.user && data.user.email) || "").toLowerCase())); }, [carregar]);
   const conta = lista && lista.find((c) => c.id === aberta);
   return (

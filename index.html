@@ -35,7 +35,7 @@ window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault()
 window.addEventListener("appinstalled", function () { window.__instalar = null; window.dispatchEvent(new Event("licitapro-instalar")); });
 </script>
 <script src="config.js?v=62"></script>
-<script src="app.js?v=119"></script>
+<script src="app.js?v=120"></script>
 <script>
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", function () { navigator.serviceWorker.register("sw.js").catch(function () {}); });
