@@ -2,7 +2,7 @@
 
 App interno da equipe para acompanhar licitações em Minas Gerais.
 
-**Endereço:** https://app.auraxistec.com.br/
+**Endereço:** https://licitapro.auraxistec.com.br/
 
 ## O que faz
 
