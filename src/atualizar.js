@@ -37,7 +37,7 @@ export function vigiarVersao() {
   };
   const recarregar = (n) => {
     try { sessionStorage.setItem(CHAVE, `${n}|${Date.now()}`); } catch (e) { /* sem memória */ }
-    location.replace(`${location.pathname}?v=${n}-${Date.now()}${location.hash}`); // endereço novo: não vem do cache
+    { const q = new URLSearchParams(location.search); q.set("v", `${n}-${Date.now()}`); location.replace(`${location.pathname}?${q}${location.hash}`); } // endereço novo: não vem do cache (mantém ?empresa=)
   };
   // Já recarregou por esta versão há menos de 10 min e não adiantou (site ainda espalhando): não fica em laço.
   const jaTentou = (n) => { try { const [v, t] = String(sessionStorage.getItem(CHAVE) || "").split("|"); return Number(v) === n && Date.now() - Number(t) < 600000; } catch (e) { return true; } };
