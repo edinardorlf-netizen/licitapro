@@ -119,8 +119,15 @@ async function contaCriar(q: Quem, b: any) {
   const { error: e2 } = await db.rpc("criar_conta_dados", { p_conta: c.id });
   if (e2) { await db.from("contas").delete().eq("id", c.id); throw new Erro(`Não deu para preparar a conta: ${e2.message}`, 500); }
   if (cnpj) {
-    const { error: e3 } = await db.from("empresas").insert({ conta_id: c.id, nome: String(b.empresa_nome || nome).trim().slice(0, 120), cnpj });
+    const { data: emp, error: e3 } = await db.from("empresas").insert({ conta_id: c.id, nome: String(b.empresa_nome || nome).trim().slice(0, 120), cnpj }).select("id").single();
     if (e3) { await registrar(q, c.id, "conta_criar", c.nome, { codigo }); return { conta: c, aviso: `Conta criada, mas a empresa não foi cadastrada: ${e3.message}` }; }
+    // Dados da Receita (botão "Buscar na Receita" do painel) → dados da empresa na proposta, para o cliente conferir
+    const de = b.dados_empresa && typeof b.dados_empresa === "object" ? b.dados_empresa : null;
+    if (de && emp) {
+      const CAMPOS = ["razao", "razao_assinatura", "cnpj", "endereco", "cidade", "email", "representante", "cargo"];
+      const dados = Object.fromEntries(CAMPOS.map((k) => [k, String(de[k] ?? "").trim().slice(0, 300)]).filter(([, v]) => v));
+      if (Object.keys(dados).length) await db.from("empresa_proposta").upsert({ empresa_id: emp.id, conta_id: c.id, dados, atualizado_por: q.email });
+    }
   }
   await registrar(q, c.id, "conta_criar", c.nome, { codigo, cnpj: cnpj || null });
   return { conta: c };

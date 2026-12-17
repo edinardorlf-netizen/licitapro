@@ -8,6 +8,8 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { sb, chamarRobo, errMsg, PAPEIS, PERMISSOES, MODULOS, PACOTE_BASE, contaTem, temPerm, podeAlterar, fmtData } from "./util.js";
 import { codigoConta, LinkConta, prenderAparelho, useAparelho } from "./Acesso.jsx";
+import BuscarReceita from "./BuscarReceita.jsx";
+import { dadosProposta } from "./receita.js";
 
 const contas = (body) => chamarRobo(body, "licita-contas");
 
@@ -214,15 +216,22 @@ function ModulosConta({ conta, notify, recarregar }) {
 
 function NovaConta({ aoCriar, notify }) {
   const [f, setF] = useState({ nome: "", codigo: "", cnpj: "", empresa_nome: "", cidade: "", uf: "MG" });
+  const [rec, setRec] = useState(null); // o que veio da Receita (vai para os dados da proposta)
+  const [chaveRec, setChaveRec] = useState(0);
   const [busy, setBusy] = useState(false);
   const muda = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const achou = (r) => {
+    setRec(r);
+    setF((x) => ({ ...x, cnpj: r.cnpj, empresa_nome: r.razao, nome: x.nome || r.fantasia || r.razao, cidade: r.cidade || x.cidade, uf: r.uf || x.uf }));
+  };
   const enviar = async (e) => {
     e.preventDefault();
     setBusy(true);
     try {
-      const r = await contas({ acao: "conta_criar", ...f, codigo: f.codigo || f.nome });
+      const doCnpj = rec && rec.cnpj.replace(/\D/g, "") === f.cnpj.replace(/\D/g, "");
+      const r = await contas({ acao: "conta_criar", ...f, codigo: f.codigo || f.nome, dados_empresa: doCnpj ? dadosProposta(rec) : null });
       notify(r.aviso || `Conta "${r.conta.nome}" criada. Agora escolha os módulos e cadastre o administrador dela.`);
-      setF({ nome: "", codigo: "", cnpj: "", empresa_nome: "", cidade: "", uf: "MG" });
+      setF({ nome: "", codigo: "", cnpj: "", empresa_nome: "", cidade: "", uf: "MG" }); setRec(null); setChaveRec((k) => k + 1);
       aoCriar(r.conta.id);
     } catch (e2) { notify(errMsg(e2)); }
     setBusy(false);
@@ -233,11 +242,13 @@ function NovaConta({ aoCriar, notify }) {
       <div className="fgrid">
         <div className="field"><label htmlFor="nc-nome">Nome do cliente</label><input id="nc-nome" className="input" maxLength={120} value={f.nome} onChange={muda("nome")} placeholder="Ex.: Mirafarma" /></div>
         <div className="field"><label htmlFor="nc-cod">Código (para os aparelhos)</label><input id="nc-cod" className="input" maxLength={30} value={f.codigo} onChange={muda("codigo")} placeholder={codigoConta(f.nome) || "ex.: mirafarma"} /></div>
-        <div className="field"><label htmlFor="nc-cnpj">CNPJ da empresa (opcional)</label><input id="nc-cnpj" className="input" inputMode="numeric" value={f.cnpj} onChange={muda("cnpj")} /></div>
+        <div className="field"><label htmlFor="nc-cnpj">CNPJ da empresa (opcional)</label><input id="nc-cnpj" className="input" inputMode="numeric" value={f.cnpj} onChange={muda("cnpj")} placeholder="00.000.000/0000-00" /></div>
         <div className="field"><label htmlFor="nc-razao">Razão social (opcional)</label><input id="nc-razao" className="input" maxLength={120} value={f.empresa_nome} onChange={muda("empresa_nome")} /></div>
         <div className="field"><label htmlFor="nc-cid">Cidade</label><input id="nc-cid" className="input" maxLength={80} value={f.cidade} onChange={muda("cidade")} /></div>
         <div className="field"><label htmlFor="nc-uf">UF</label><input id="nc-uf" className="input" maxLength={2} value={f.uf} onChange={muda("uf")} /></div>
       </div>
+      <BuscarReceita key={chaveRec} cnpj={f.cnpj} aoAchar={achou} notify={notify} />
+      <p className="hint" style={{ margin: 0 }}>Com o CNPJ, "Buscar na Receita" preenche razão social, nome, cidade e UF; ao criar a conta, endereço, e-mail e representante já vão para os dados da proposta (Ajustes da proposta), para conferir depois.</p>
       <p className="hint" style={{ margin: 0 }}>O código é curto, só letras e números, e não muda depois. Fica: <b>{codigoConta(f.codigo || f.nome) || "—"}</b>. Outros CNPJs do mesmo cliente (ex.: uma segunda empresa) são cadastrados depois, dentro da conta, em Ajustes → Empresas.</p>
       <button className="btn" style={{ alignSelf: "flex-start" }} disabled={busy}>{busy ? <span className="spin" /> : null}Criar conta</button>
     </form>
