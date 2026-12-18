@@ -3633,3 +3633,35 @@ create policy "alterar" on public.fin_orgaos_pagamentos for all to authenticated
 -- contas.celular_abas text[] (ordem = ordem da barra; null = todas as seções que funcionam no celular; Ajustes sempre).
 -- ax_celular(p_conta) / ax_celular_salvar(p_conta, p_abas) (Auraxis, com registro 'celular_abas'); meu_acesso.conta.celular.
 -- Mirafarma: radar, financeiro, contratos, processos, orcamentos.
+
+-- ---------------------------------------------------------------------
+-- 18/12/2026 (pedido do dono): vários administradores por empresa (ex.: sócios) e a Auraxis desliga/remove qualquer pessoa.
+-- Migrações equipe_guarda_auraxis_desliga_dono + varios_administradores_por_conta.
+create or replace function public.is_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from equipe e join contas k on k.id = e.conta_id and k.ativa
+    where e.email = lower(coalesce(auth.jwt()->>'email', '')) and e.ativo and e.papel = 'admin'
+  );
+$$;
+
+create or replace function public.equipe_guarda()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare d text;
+begin
+  select lower(dono) into d from config where conta_id = new.conta_id;
+  -- O dono (1º administrador) só é desligado ou rebaixado pela Auraxis (função licita-contas, chave de serviço)
+  if tg_op = 'UPDATE' and d is not null and lower(old.email) = d
+     and coalesce(auth.jwt()->>'role', '') <> 'service_role'
+     and (new.papel <> 'admin' or not new.ativo or lower(new.email) <> d) then
+    raise exception 'O acesso do dono do sistema não pode ser alterado';
+  end if;
+  if tg_op = 'UPDATE' and new.conta_id is distinct from old.conta_id then
+    raise exception 'Não é possível mudar a pessoa de conta';
+  end if;
+  if coalesce(auth.jwt()->>'role', '') = 'authenticated' and not public.is_auraxis()
+     and (tg_op = 'INSERT' or new.papel is distinct from old.papel or new.permissoes is distinct from old.permissoes) then
+    raise exception 'Só o administrador Auraxis muda perfil e permissões';
+  end if;
+  return new;
+end $$;

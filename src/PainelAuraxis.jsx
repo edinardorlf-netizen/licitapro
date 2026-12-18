@@ -141,18 +141,19 @@ export function PessoasConta({ contaId, modulos, notify, euEmail, auraxis, onMud
                 <tr key={p.email} style={!p.ativo ? { opacity: 0.55 } : null}>
                   <td><b>{p.nome || "—"}</b>{!p.interno && <div className="hint">entra com e-mail: {p.email}</div>}{p.email === euEmail && <span className="hint"> (você)</span>}</td>
                   <td>
-                    {p.papel === "admin" ? PAPEIS.admin : (
+                    {(p.papel === "admin" && !auraxis) || p.email === euEmail ? PAPEIS[p.papel] || p.papel : (
                       <select className="input" style={{ minWidth: 150 }} value={p.papel} disabled={!!busy} onChange={(e) => fazer(p.email, { acao: "pessoa_alterar", email: p.email, papel: e.target.value }, "Perfil alterado")}>
-                        {Object.entries(PAPEIS).filter(([k]) => k !== "acompanha").filter(([k]) => k !== "admin" || (auraxis && !lista.some((x) => x.papel === "admin"))).map(([k, n]) => <option key={k} value={k}>{n}</option>)}
+                        {Object.entries(PAPEIS).filter(([k]) => k !== "acompanha").filter(([k]) => k !== "admin" || auraxis).map(([k, n]) => <option key={k} value={k}>{n}</option>)}
                       </select>
                     )}
                   </td>
                   <td>{!p.ativo ? "desligado" : p.trocar_senha ? "aguardando criar a senha" : "ativo"}</td>
                   <td>
-                    {p.email !== euEmail && (
+                    {auraxis && p.email !== euEmail && (
                       <div className="row-inline" style={{ gap: 6, flexWrap: "wrap" }}>
                         <button type="button" className="btn ghost sm" disabled={!!busy} onClick={() => novaSenha(p)}>Nova senha provisória</button>
-                        {p.papel !== "admin" && <button type="button" className="btn ghost sm" disabled={!!busy} onClick={() => fazer(p.email, { acao: "pessoa_alterar", email: p.email, ativo: !p.ativo }, p.ativo ? "Acesso desligado" : "Acesso religado")}>{p.ativo ? "Desligar" : "Religar"}</button>}
+                        <button type="button" className="btn ghost sm" disabled={!!busy} onClick={() => { if (p.ativo && !confirm(`Desligar o acesso de ${p.nome || p.email}? A pessoa sai na hora de todos os aparelhos e não entra mais até ser religada.`)) return; fazer(p.email, { acao: "pessoa_alterar", email: p.email, ativo: !p.ativo }, p.ativo ? "Acesso desligado" : "Acesso religado"); }}>{p.ativo ? "Desligar" : "Religar"}</button>
+                        {auraxis && <button type="button" className="btn ghost sm" style={{ color: "var(--red, #b91c1c)" }} disabled={!!busy} onClick={() => { if (!confirm(`Remover ${p.nome || p.email} desta empresa? O login é apagado e não dá para desfazer (para voltar, cadastre de novo).${p.papel === "admin" ? " É o administrador da empresa: cadastre outro depois." : ""}`)) return; fazer(p.email, { acao: "pessoa_remover", email: p.email }, `${p.nome || p.email} removido.`); }}>Remover</button>}
                       </div>
                     )}
                   </td>
@@ -174,7 +175,7 @@ export function PessoasConta({ contaId, modulos, notify, euEmail, auraxis, onMud
           <div className="field"><label htmlFor={`pc-nome-${contaId}`}>Nome (é o que a pessoa digita para entrar)</label><input id={`pc-nome-${contaId}`} className="input" maxLength={60} value={f.nome} onChange={(e) => setF({ ...f, nome: e.target.value })} placeholder="Ex.: Marcio" /></div>
           <div className="field"><label htmlFor={`pc-papel-${contaId}`}>Perfil</label>
             <select id={`pc-papel-${contaId}`} className="input" value={f.papel} onChange={(e) => setF({ ...f, papel: e.target.value })}>
-              {Object.entries(PAPEIS).filter(([k]) => k !== "acompanha").filter(([k]) => k !== "admin" || (auraxis && lista && !lista.some((p) => p.papel === "admin"))).map(([k, n]) => <option key={k} value={k}>{k === "admin" ? "Administrador (dono da empresa)" : n}</option>)}
+              {Object.entries(PAPEIS).filter(([k]) => k !== "acompanha").filter(([k]) => k !== "admin" || auraxis).map(([k, n]) => <option key={k} value={k}>{k === "admin" ? "Administrador (vê e altera tudo)" : n}</option>)}
             </select>
           </div>
           <div className="field"><label htmlFor={`pc-senha-${contaId}`}>Senha provisória</label><input id={`pc-senha-${contaId}`} className="input" autoComplete="off" minLength={6} value={f.senha} onChange={(e) => setF({ ...f, senha: e.target.value })} /></div>
@@ -496,7 +497,7 @@ function AdminsAuraxis({ dono, notify }) {
 /* ---------- Registro de tudo que a Auraxis faz (quem, quando, em qual cliente e o quê) ---------- */
 const ACOES_AX = {
   conta_criar: "Criou a conta", conta_alterar: "Alterou a conta", pessoa_criar: "Cadastrou pessoa", pessoa_senha: "Deu senha provisória",
-  pessoa_alterar: "Alterou pessoa", pessoa_permissoes: "Mudou permissões", robo_chave: "Gerou chave do robô", empresa_criar: "Cadastrou empresa",
+  pessoa_alterar: "Alterou pessoa", pessoa_remover: "Removeu pessoa", pessoa_permissoes: "Mudou permissões", robo_chave: "Gerou chave do robô", empresa_criar: "Cadastrou empresa",
   empresa_alterar: "Alterou empresa", login_portal_salvar: "Salvou login de portal", login_portal_remover: "Removeu login de portal", telegram: "Configurou Telegram",
   admin_criar: "Cadastrou administrador", admin_alterar: "Alterou administrador", admin_senha: "Senha provisória de administrador",
   admin_zerar_duas_etapas: "Zerou duas etapas", admin_remover: "Removeu administrador",

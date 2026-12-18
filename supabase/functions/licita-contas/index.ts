@@ -9,7 +9,7 @@
 // verify_jwt = true. Cada conta só enxerga os próprios dados (regras do banco por conta_id).
 //
 // POST { acao, ... }:
-//   eu · contas · conta_criar · conta_alterar · pessoas · pessoa_criar · pessoa_senha · pessoa_alterar · pessoa_permissoes (só Auraxis) · robo_chave
+//   eu · contas · conta_criar · conta_alterar · pessoas · pessoa_criar · pessoa_senha · pessoa_alterar · pessoa_remover · pessoa_permissoes (só Auraxis) · robo_chave
 // =====================================================================
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 
@@ -23,7 +23,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 class Erro extends Error { constructor(msg: string, public status = 400) { super(msg); } }
 
 export const DOMINIO = "contas.licitapro.invalid";
-const normalizar = (t: string) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const normalizar = (t: string) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const slug = (t: string) => normalizar(t).replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 const codigoConta = (t: string) => slug(t).replace(/-/g, "");
 const emailInterno = (codigo: string, nome: string) => `${slug(nome)}.${codigo}@${DOMINIO}`;
@@ -187,7 +187,7 @@ async function pessoaCriar(q: Quem, b: any) {
   const { error: e2 } = await db.from("equipe").insert({ email, nome, papel, ativo: true, conta_id: c.id, login, trocar_senha: true, uid: cri.user.id, permissoes: PERM[papel] });
   if (e2) {
     await db.auth.admin.deleteUser(cri.user.id).catch(() => {});
-    throw new Erro(/dono do sistema/i.test(e2.message) ? "Esta conta já tem um administrador (o dono). Cadastre como Equipe." : `Não deu para cadastrar: ${e2.message}`, 400);
+    throw new Erro(`Não deu para cadastrar: ${e2.message}`, 400);
   }
   // Primeiro administrador da conta vira o dono dela
   if (papel === "admin") await db.from("config").update({ dono: email }).eq("conta_id", c.id).is("dono", null);
@@ -235,7 +235,28 @@ async function pessoaAlterar(q: Quem, b: any) {
   if (!Object.keys(patch).length) return { ok: true };
   const { error } = await db.from("equipe").update(patch).eq("email", p.email);
   if (error) throw new Erro(/dono do sistema/i.test(error.message) ? error.message : `Não deu para alterar: ${error.message}`, 400);
+  // Desligado perde o acesso na hora: minha_conta() só vale para quem está ativo (o app mostra a entrada de novo)
   await registrar(q, p.conta_id, "pessoa_alterar", p.nome || p.email, patch);
+  return { ok: true };
+}
+
+// Remover uma pessoa de uma empresa (só Auraxis, 18/12/2026): sai da equipe e o login interno é apagado.
+// Processos no nome dela ficam sem responsável; se era o dono da conta, a conta fica sem dono até a Auraxis cadastrar outro administrador.
+async function pessoaRemover(q: Quem, b: any) {
+  exigir(q.auraxis, "Só o administrador Auraxis remove pessoas.");
+  const p = await pessoaDe(q, b.email);
+  if (p.email === q.email) throw new Erro("Você não pode remover o seu próprio acesso.");
+  const c = await contaPorId(p.conta_id);
+  const { data: ax } = await db.from("auraxis_admins").select("email").eq("email", p.email).maybeSingle();
+  const uid = await db.rpc("uid_por_email", { p_email: p.email }).then((r) => r.data as string | null);
+  await db.from("config").update({ dono: null }).eq("conta_id", c.id).eq("dono", p.email);
+  const { error } = await db.from("equipe").delete().eq("email", p.email);
+  if (error) throw new Erro(`Não deu para remover: ${error.message}`, 400);
+  if (uid) {
+    // Só apaga o login interno desta empresa; login da Auraxis ou e-mail de fora fica (sem acesso a nada)
+    if (!ax && p.email.endsWith(`.${c.codigo}@${DOMINIO}`)) await db.auth.admin.deleteUser(uid).catch(() => {});
+  }
+  await registrar(q, c.id, "pessoa_remover", p.nome || p.email, { papel: p.papel });
   return { ok: true };
 }
 
@@ -384,6 +405,7 @@ Deno.serve(async (req) => {
       case "pessoa_criar": return json(await pessoaCriar(q, b));
       case "pessoa_senha": return json(await pessoaSenha(q, b));
       case "pessoa_alterar": return json(await pessoaAlterar(q, b));
+      case "pessoa_remover": return json(await pessoaRemover(q, b));
       case "pessoa_permissoes": return json(await pessoaPermissoes(q, b));
       case "robo_chave": return json(await roboChave(q, b));
       case "admins": return json(await admins(q));
