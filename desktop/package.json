@@ -25,7 +25,9 @@
     "files": [
       "main.js",
       "erro.html",
-      "package.json"
+      "package.json",
+      "recursos/icone.png",
+      "recursos-painel/icone.png"
     ],
     "extraResources": [
       {

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel Auraxis</title>
+<meta name="theme-color" content="#0E1B2E">
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="icons/painel-512.png">
+<style>html,body{background:#F2F5F8;margin:0}</style>
+</head>
+<body>
+<div id="root"></div>
+<!-- Painel Auraxis (18/12/2026, pedido do dono): separado do LicitaPro dos clientes.
+     Abre pelo programa "Painel Auraxis" (pasta desktop, node gerar-instalador.mjs painel), com login próprio.
+     Usa o mesmo app.js do LicitaPro em modo painel; a versão nova chega sozinha. -->
+<script>
+window.PAINEL = true;
+(function () {
+  var v = Math.floor(Date.now() / 300000);
+  document.write('<script src="config.js?v=' + v + '"><\/script>');
+  document.write('<script src="app.js?v=' + v + '"><\/script>');
+})();
+</script>
+</body>
+</html>

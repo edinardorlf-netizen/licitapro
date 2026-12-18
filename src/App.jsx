@@ -6,6 +6,8 @@ import { Computadores, MeusProcessos, Metricas } from "./Arremate.jsx";
 // Arremate Auraxis (03/12/2026, pedido do dono): o robô de lances é um app separado (arremate.html), com o mesmo
 // login e o mesmo banco do LicitaPro. Aqui no LicitaPro a aba Lances só leva até ele.
 const ARREMATE = typeof window !== "undefined" && !!window.ARREMATE;
+// Painel Auraxis: programa separado (painel.html, 18/12/2026, pedido do dono). O LicitaPro dos clientes não mostra nada da Auraxis.
+const PAINEL = typeof window !== "undefined" && !!window.PAINEL;
 const linkArremate = () => "https://arremate.auraxistec.com.br/";
 function LinkArremate() {
   return (
@@ -401,7 +403,6 @@ export default function App() {
   const [session, recovery, setRecovery] = useSession();
   // meu_acesso: { papel, auraxis, trocar_senha, nome, conta: { id, codigo, nome, logo } }
   const [acesso, setAcesso] = useState(undefined);
-  const [verAuraxis, setVerAuraxis] = useState(false);
   const [toast, setToast] = useState("");
   const [hash, setHash] = useState(() => (typeof location !== "undefined" ? location.hash : ""));
   useEffect(() => { const f = () => setHash(location.hash); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); }, []);
@@ -409,7 +410,7 @@ export default function App() {
 
   const conferir = useCallback(() => sb.rpc("meu_acesso").then(({ data, error }) => setAcesso(error ? { papel: null } : data || { papel: null })), []);
   useEffect(() => {
-    if (!session) { setAcesso(undefined); setVerAuraxis(false); return; }
+    if (!session) { setAcesso(undefined); return; }
     conferir();
   }, [session && session.user.id]);
 
@@ -441,14 +442,16 @@ export default function App() {
   else if (vinc === "carregando") body = <div className="auth"><div className="empty">Preparando o acesso da empresa…</div></div>;
   else if (vinc === "nao" && !session) body = <div className="auth" style={{ paddingInline: 16 }}><div className="card form"><b style={{ fontSize: 17 }}>Link desatualizado</b><p style={{ margin: 0 }}>Este link não abre nenhuma empresa. Ele pode ter sido trocado: peça o link novo a quem enviou.</p><button className="btn" onClick={() => { location.replace(location.pathname); }}>Ir para a entrada</button></div></div>;
   else if (session === undefined) body = <div className="auth"><div className="empty">Carregando…</div></div>;
-  else if (!session) body = <Entrar />;
+  else if (!session) body = <Entrar painel={PAINEL} />;
   else if (recovery) body = <NovaSenha onDone={() => setRecovery(false)} notify={setToast} />;
   else if (acesso === undefined) body = <div className="auth"><div className="empty">Conferindo seu acesso…</div></div>;
   else if (acesso.trocar_senha) body = <TrocarSenha nome={acesso.nome} conta={acesso.conta} onFeito={() => { setToast("Senha criada. Bem-vindo(a)!"); conferir(); }} />;
-  else if (acesso.auraxis && !acesso.auraxis_ok && (!acesso.papel || verAuraxis)) body = <DuasEtapas email={session.user.email} onFeito={conferir} onVoltar={acesso.papel ? () => setVerAuraxis(false) : null} />;
-  else if (acesso.auraxis && (!acesso.papel || verAuraxis)) body = <PainelAuraxis notify={setToast} papel={acesso.auraxis_papel} Empresas={Empresas} Telegram={Telegram} onVoltar={acesso.papel ? () => setVerAuraxis(false) : null} />;
+  else if (PAINEL && !acesso.auraxis) body = <Aviso titulo="Este login não é da Auraxis" texto="O Painel Auraxis é só para a equipe da Auraxis. Para usar o sistema da sua empresa, abra o LicitaPro." />;
+  else if (PAINEL && !acesso.auraxis_ok) body = <DuasEtapas email={session.user.email} onFeito={conferir} onVoltar={null} />;
+  else if (PAINEL) body = <PainelAuraxis notify={setToast} papel={acesso.auraxis_papel} Empresas={Empresas} Telegram={Telegram} onVoltar={null} />;
+  else if (acesso.auraxis && !acesso.papel) body = <Aviso titulo="Use o Painel Auraxis" texto="O administrador Auraxis entra pelo programa Painel Auraxis, não pelo LicitaPro." />;
   else if (!acesso.papel) body = <SemAcesso email={session.user.email} />;
-  else body = <Painel session={session} papel={acesso.papel} acesso={acesso} abrirAuraxis={acesso.auraxis ? () => setVerAuraxis(true) : null} notify={setToast} />;
+  else body = <Painel session={session} papel={acesso.papel} acesso={acesso} abrirAuraxis={null} notify={setToast} />;
 
   return (
     <>
@@ -502,6 +505,18 @@ function NovaSenha({ onDone, notify }) {
       {err && <p className="err">{err}</p>}
       <button className="btn block">Salvar</button>
     </form>
+  );
+}
+
+function Aviso({ titulo, texto }) {
+  return (
+    <div className="auth" style={{ paddingInline: 16 }}>
+      <div className="card form">
+        <b style={{ fontSize: 17 }}>{titulo}</b>
+        <p style={{ margin: 0, color: "var(--ink-2)" }}>{texto}</p>
+        <button className="btn ghost" onClick={() => sb.auth.signOut()}><Icon name="logout" size={16} />Sair</button>
+      </div>
+    </div>
   );
 }
 

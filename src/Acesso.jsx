@@ -30,7 +30,7 @@ export function conviteDaUrl() {
 }
 /* O app instalado abre no endereço da empresa (start_url com o convite), também no iPhone */
 export function manifestoDaEmpresa(convite) {
-  if (ARR || !convite || typeof document === "undefined") return;
+  if (ARR || PAINEL_ || !convite || typeof document === "undefined") return;
   const el = document.querySelector('link[rel="manifest"]');
   if (!el || el.dataset.convite === convite) return;
   // iPhone: o app da Tela de Início tem memória separada do Safari e abre no start_url do manifesto.
@@ -72,6 +72,7 @@ export function InstalarApp() {
 // "licitapro.aparelho" é a escolhida agora (abre na tela de entrada).
 // O Arremate é independente do LicitaPro (pedido do dono, 03/12/2026): login e empresas lembradas à parte.
 const ARR = typeof window !== "undefined" && !!window.ARREMATE;
+const PAINEL_ = typeof window !== "undefined" && !!window.PAINEL;
 const CHAVE = ARR ? "arremate.aparelho" : "licitapro.aparelho";
 const LISTA = ARR ? "arremate.empresas" : "licitapro.empresas";
 const avisar = () => window.dispatchEvent(new Event("licitapro-aparelho"));
@@ -172,16 +173,19 @@ export function CampoSenha({ id, value, onChange, autoComplete }) {
 }
 
 const ARREMATE = typeof window !== "undefined" && !!window.ARREMATE;
+const PAINEL = typeof window !== "undefined" && !!window.PAINEL;
 function Marca({ aparelho }) {
   return (
     <div className="auth-hero">
-      {aparelho && aparelho.logo
+      {PAINEL ? <img src="icons/painel-512.png" alt="" style={{ width: 56, height: 56, borderRadius: 14 }} />
+        : aparelho && aparelho.logo
         ? <img src={aparelho.logo} alt="" style={{ maxWidth: 160, maxHeight: 72, objectFit: "contain" }} />
         : <span className="brand-mark" style={{ width: 48, height: 48, borderRadius: 14 }}><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><path d="M12 12l6-6" /></svg></span>}
-      <h1>{aparelho ? aparelho.nome : ARREMATE ? "Arremate" : "LicitaPro"}</h1>
+      <h1>{PAINEL ? "Painel Auraxis" : aparelho ? aparelho.nome : ARREMATE ? "Arremate" : "LicitaPro"}</h1>
       <div className="por-marca">{aparelho ? <>{ARREMATE ? "Arremate" : "LicitaPro"} · um sistema <b>Auraxis</b></> : <>um sistema <b>Auraxis</b></>}</div>
       {ARREMATE && <p>Robô de lances automáticos. Entre com o seu nome e a sua senha.</p>}
-      {!aparelho && !ARREMATE && <p>Editais, processos e disputas da equipe num lugar só.</p>}
+      {PAINEL && <p>Clientes, pessoas, permissões e módulos. Só para a equipe da Auraxis.</p>}
+      {!aparelho && !ARREMATE && !PAINEL && <p>Editais, processos e disputas da equipe num lugar só.</p>}
     </div>
   );
 }
@@ -193,10 +197,11 @@ const ERROS = (e) => {
 };
 
 /* Tela de entrada: link da empresa (só na 1ª vez no aparelho) + nome + senha */
-export function Entrar() {
+export function Entrar({ painel = false } = {}) {
   const aparelho = useAparelho();
   const empresas = useEmpresas();
-  const [modo, setModo] = useState("nome"); // nome | email | esqueci
+  // Painel Auraxis (programa separado, 18/12/2026): só e-mail; o LicitaPro dos clientes só entra pelo nome
+  const [modo, setModo] = useState(painel ? "email" : "nome"); // nome | email | esqueci
   const [f, setF] = useState({ link: "", nome: "", email: "", senha: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -242,14 +247,15 @@ export function Entrar() {
         <Marca />
         <form className="card form" onSubmit={porEmail} noValidate>
           <b>{modo === "esqueci" ? "Criar nova senha" : "Entrar com e-mail"}</b>
-          <p className="hint" style={{ margin: 0 }}>Para o administrador Auraxis e acessos antigos por e-mail. A equipe entra com o nome, na tela anterior.</p>
+          <p className="hint" style={{ margin: 0 }}>Administrador Auraxis: e-mail, senha e depois o código do app autenticador do celular.</p>
           <div className="field"><label htmlFor="a-email">E-mail</label><input id="a-email" className="input" type="email" autoComplete="username" value={f.email} onChange={muda("email")} /></div>
           {modo !== "esqueci" && <div className="field"><label htmlFor="a-senha">Senha</label><CampoSenha id="a-senha" autoComplete="current-password" value={f.senha} onChange={muda("senha")} /></div>}
           {err && <p className="err">{err}</p>}
           {info && <div className="banner info">{info}</div>}
           <button className="btn block" disabled={busy}>{busy ? "Aguarde…" : modo === "esqueci" ? "Enviar link" : "Entrar"}</button>
           {modo === "email" && <button type="button" className="linkbtn" onClick={() => { setModo("esqueci"); setErr(""); }}>Esqueci minha senha</button>}
-          <button type="button" className="linkbtn" onClick={() => { setModo("nome"); setErr(""); setInfo(""); }}>Voltar</button>
+          {modo === "esqueci" ? <button type="button" className="linkbtn" onClick={() => { setModo("email"); setErr(""); setInfo(""); }}>Voltar</button>
+            : !painel && <button type="button" className="linkbtn" onClick={() => { setModo("nome"); setErr(""); setInfo(""); }}>Voltar</button>}
         </form>
       </div>
     );
@@ -295,7 +301,6 @@ export function Entrar() {
         {aparelho && <InstalarApp />}
         {aparelho && <button type="button" className="linkbtn" onClick={() => { soltarAparelho(); setErr(""); }}>{empresas.length > 1 ? "Entrar em outra empresa" : `Não é da ${aparelho.nome}? Entrar em outra empresa`}</button>}
       </form>
-      <button type="button" className="linkbtn" style={{ alignSelf: "center", fontSize: 12, color: "var(--muted)" }} onClick={() => { setModo("email"); setErr(""); }}>Entrar com e-mail (administrador)</button>
     </div>
   );
 }
