@@ -22,7 +22,7 @@ const db = createClient(SB_URL, SERVICE, { auth: { persistSession: false } });
 
 const PNCP = "https://pncp.gov.br";
 const PCP_API = "https://compras.api.portaldecompraspublicas.com.br";
-const APP_URL = "https://edinardorlf-netizen.github.io/licitapro/";
+const APP_URL = "https://licitapro.auraxistec.com.br/";
 const UA = "LicitaPro/1.0 (acompanhamento de processos publicos)";
 
 const CORS = {
