@@ -3,7 +3,7 @@
 //   node gerar-instalador.mjs <convite> "<Nome>"   -> instalador do cliente, já preso à empresa
 //   node gerar-instalador.mjs painel               -> Painel Auraxis (só para os computadores da Auraxis)
 // O convite é secreto: fica só em empresa.json (fora do git) e dentro do instalador.
-// O instalador sai em Documents/Instaladores LicitaPro (fora do repositório, que é público).
+// O instalador sai em Google Drive › Auraxis › Instaladores LicitaPro (fora do repositório, que é público).
 import { writeFileSync, mkdirSync, copyFileSync, readdirSync, rmSync, existsSync } from "fs";
 import { execSync } from "child_process";
 import { join, dirname } from "path";
@@ -25,7 +25,9 @@ const extra = painel
   : `-c.nsis.artifactName="Instalar LicitaPro - ${rotulo}.\${ext}"`;
 execSync(`npx electron-builder --win --publish never ${extra}`, { cwd: aqui, stdio: "inherit" });
 
-const destino = join(homedir(), "Documents", "Instaladores LicitaPro");
+// Tudo do LicitaPro fica na pasta Auraxis do Google Drive (pedido do dono, 18/12/2026); sem o Drive, em Documents
+const drive = "H:\\Meu Drive\\Auraxis";
+const destino = existsSync(drive) ? join(drive, "Instaladores LicitaPro") : join(homedir(), "Documents", "Instaladores LicitaPro");
 mkdirSync(destino, { recursive: true });
 for (const f of readdirSync(saida)) if (f.endsWith(".exe")) { copyFileSync(join(saida, f), join(destino, f)); console.log("Pronto:", join(destino, f)); }
 writeFileSync(join(aqui, "empresa.json"), "{}");
