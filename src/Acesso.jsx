@@ -282,7 +282,7 @@ export function Entrar() {
                 ))}
               </div>
             )}
-            <div className="banner info" style={{ margin: 0 }}><span>{empresas.length ? "Se a sua empresa não está na lista, " : "Este aparelho ainda não está ligado à sua empresa. "}abra o <b>link que a Auraxis enviou</b> (WhatsApp ou e-mail). Depois é só o seu nome e a senha.</span></div>
+            <div className="banner info" style={{ margin: 0 }}><span>{empresas.length ? "Se a sua empresa não está na lista, abra" : "Este aparelho ainda não está ligado à sua empresa. Abra"} o <b>link que a Auraxis enviou</b> (WhatsApp ou e-mail). Depois é só o seu nome e a senha.</span></div>
           </>
         )}
         {aparelho && <>
