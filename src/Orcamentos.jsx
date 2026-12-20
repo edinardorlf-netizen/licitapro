@@ -13,6 +13,7 @@ import Prospeccao from "./Prospeccao.jsx";
 import CadastroCliente, { pendencias, resumoPendencias } from "./CadastroCliente.jsx";
 import { DOCS_PADRAO, lerDocs } from "./escaner.js";
 import { indiceProdutos, calcularLinha, parcelas, somaDias, dataBR, nOrc, arred2 } from "./orcamento.js";
+import { mascaraTelefone } from "./prospeccao.js";
 
 const CAMPOS_PROD = "id,codigo,codigo_planilha,nome,unidade,marca,categoria,saldo,saldo_em,custo_atual,custo_em,chaves,origem,importacao_id,importado_em";
 const carregarProdutosVenda = () => todas(() => sb.from("produtos").select(CAMPOS_PROD).in("origem", ["planilha", "pdv"]).order("nome"));
@@ -785,7 +786,7 @@ function AjustesOrc({ ctx, cfg, onMudou }) {
     vendedores: (cfg.vendedores || []).map((v) => ({ nome: v.nome, comissao: v.comissao == null ? "" : String(Math.round(v.comissao * 10000) / 100).replace(".", ",") })),
     condicoes: (cfg.condicoes || []).join("\n"),
     docs: (cfg.docs_cadastro && cfg.docs_cadastro.length ? cfg.docs_cadastro : DOCS_PADRAO).join("\n"),
-    cab: { nome: "", cnpj: "", telefone: "", email: "", logo: "", ...(cfg.cabecalho || {}) },
+    cab: { nome: "", cnpj: "", telefone: "", whatsapp: "", email: "", logo: "", ...(cfg.cabecalho || {}) },
   }));
   const [busy, setBusy] = useState(false);
   const nb = (s) => Number(String(s).replace(/\./g, "").replace(",", "."));
@@ -857,6 +858,7 @@ function AjustesOrc({ ctx, cfg, onMudou }) {
           {campo("Nome", f.cab.nome, (v) => setF({ ...f, cab: { ...f.cab, nome: v } }), "2 1 240px")}
           {campo("CNPJ", f.cab.cnpj, (v) => setF({ ...f, cab: { ...f.cab, cnpj: v } }))}
           {campo("Telefone", f.cab.telefone, (v) => setF({ ...f, cab: { ...f.cab, telefone: v } }))}
+          {campo("WhatsApp", f.cab.whatsapp, (v) => setF({ ...f, cab: { ...f.cab, whatsapp: mascaraTelefone(v, f.cab.whatsapp) } }))}
           {campo("E-mail", f.cab.email, (v) => setF({ ...f, cab: { ...f.cab, email: v } }), "2 1 240px")}
         </div>
         <div className="row-inline" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
@@ -890,7 +892,7 @@ function ViaCliente({ via, cfg, cliente, onFechar }) {
           {cab.logo && <img src={cab.logo} alt="" style={{ height: 54, borderRadius: 4 }} />}
           <b style={{ fontSize: 24 }}>{cab.nome || "ORÇAMENTO"}</b>
         </div>
-        <div style={{ padding: "6px 0" }}>{[cab.cnpj && `CNPJ: ${cab.cnpj}`, cab.telefone && `Tel: ${cab.telefone}`].filter(Boolean).join(" | ")}</div>
+        <div style={{ padding: "6px 0" }}>{[cab.cnpj && `CNPJ: ${cab.cnpj}`, cab.telefone && `Tel: ${cab.telefone}`, cab.whatsapp && `WhatsApp: ${cab.whatsapp}`].filter(Boolean).join(" | ")}</div>
         {cab.email && <div>{cab.email}</div>}
         <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 8 }}>
           <tbody>
