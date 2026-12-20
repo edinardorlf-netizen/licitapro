@@ -4,7 +4,8 @@
   "private": true,
   "description": "LicitaPro: radar de editais, processos e disputas da equipe.",
   "scripts": {
-    "build": "node scripts/build.mjs"
+    "build": "node scripts/build.mjs",
+    "montar-site": "node scripts/montar-site.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.49.4",

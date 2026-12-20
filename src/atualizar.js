@@ -60,7 +60,7 @@ export function vigiarVersao() {
     if (conferindo || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
     conferindo = true;
     try {
-      const r = await fetch(`${site}index.html?t=${Date.now()}`, { cache: "no-store" });
+      const r = await fetch(`${site}?t=${Date.now()}`, { cache: "no-store" });
       const nova = r.ok ? Number(((await r.text()).match(/app\.js\?v=(\d+)/) || [])[1]) : 0;
       const dec = decidirAtualizacao({ atual: VERSAO, nova, entrando, ocupado: ocupado(), jaTentou: jaTentou(nova) });
       if (dec === "ja") recarregar(nova);
