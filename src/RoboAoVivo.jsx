@@ -9,7 +9,7 @@
 // Sem isso o robô só observa.
 // =====================================================================
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { sb, brl, parseNum, fmtIn } from "./util.js";
+import { sb, brl, parseNum, fmtIn, ROBO_PAUSADO } from "./util.js";
 import { todas } from "./dados.js";
 import { ESTRATEGIAS, CONFIG_PADRAO, margemDoItem, tetoMargem } from "./robo.js";
 import MargemPreferencia from "./MargemPreferencia.jsx";
@@ -96,7 +96,7 @@ export default function RoboAoVivo({ ctx, foco = null }) {
     }
   }, []);
 
-  useEffect(() => { carregar(); const t = setInterval(carregar, 3000); return () => clearInterval(t); }, [carregar]);
+  useEffect(() => { carregar(); const t = ROBO_PAUSADO ? null : setInterval(carregar, 3000); return () => clearInterval(t); }, [carregar]);
   // Janela do processo: garante que ele está no robô (sem ninguém participando ainda) com os itens "Vamos disputar"
   useEffect(() => {
     if (!foco) return;
@@ -112,7 +112,7 @@ export default function RoboAoVivo({ ctx, foco = null }) {
   const [resumo, setResumo] = useState({});
   useEffect(() => {
     const f = () => sb.rpc("resumo_propostas").then(({ data }) => { if (data) setResumo(Object.fromEntries(data.map((r) => [r.processo_id, r]))); });
-    f(); const t = setInterval(f, 30000); return () => clearInterval(t);
+    f(); const t = ROBO_PAUSADO ? null : setInterval(f, 30000); return () => clearInterval(t);
   }, []);
 
   const quem = ctx.email || null;

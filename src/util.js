@@ -198,3 +198,7 @@ export async function chamarRobo(body, funcao = "licita") {
 }
 
 export const iniciais = (s) => (s || "?").trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase();
+
+// Robô de lances em pausa (23/12/2026, decisão do dono): está sendo refeito como projeto separado. Com isto ligado,
+// as telas do Arremate não ficam consultando o banco sozinhas (só ao abrir) e mostram o aviso.
+export const ROBO_PAUSADO = true;

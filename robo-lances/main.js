@@ -20,7 +20,11 @@ import * as portal from "./portal.js";
 import * as licitar from "./licitar.js";
 import { preencherProposta } from "./proposta.js";
 
-export const VERSAO = 17;
+export const VERSAO = 18;
+// v18 (23/12/2026, decisão do dono): robô EM PAUSA para ser refeito como projeto separado. Não lê portal, não abre
+// navegador e não manda sinal a cada 5 s (era isso que estourava a cota do Supabase). Só pergunta à nuvem, de 6 em
+// 6 horas, se saiu versão nova, para a próxima versão chegar sozinha, sem reinstalar.
+const EM_PAUSA = true;
 // v16 (09/12/2026): Licitar — verificação de segurança na janela = não recarrega; espera uma pessoa resolver à mão.
 // v15 (09/12/2026, decisão do dono): Licitar Digital SÓ OBSERVANDO — lê a sala logada (login à mão na janela do robô),
 // mostra no app o que faria; envio de lance no Licitar ainda não existe (licitar.js).
@@ -658,9 +662,28 @@ async function abrirPeloLink(url) {
   } catch (e) { log(`Não consegui iniciar a disputa: ${e.message}`); process.exit(1); }
 }
 
+async function emPausa() {
+  log(`Robô de lances v${VERSAO} EM PAUSA: não lê o portal nem dá lances. Só confere de 6 em 6 horas se há versão nova. Para desligar use PARAR.bat.`);
+  statusTxt = "em pausa";
+  let consultaEm = 0;
+  while (true) {
+    if (fs.existsSync(FLAG)) { log("PARAR.bat acionado. Desligando…"); await sair(2); }
+    if (Date.now() - consultaEm >= 6 * 3600e3) {
+      consultaEm = Date.now();
+      try {
+        const r = await api("pulso", { versao: VERSAO, status: "em pausa", maquina: cfg.MAQUINA || os.hostname(), mensagem: "Robô em pausa (sendo refeito). Nada é lido do portal." });
+        await atualizarSePrecisar(r.versao_publicada);
+      } catch (e) { log(`Sem contato com a nuvem (tento de novo em 6 horas): ${e.message}`); }
+    }
+    try { fs.writeFileSync(PIDARQ, String(process.pid)); } catch { /* */ }
+    await dorme(30000);
+  }
+}
+
 async function ligado() {
   if (jaRodando()) { log("O robô já está rodando neste computador. Nada a fazer."); process.exit(2); }
   fs.writeFileSync(PIDARQ, String(process.pid));
+  if (EM_PAUSA) return emPausa();
   log(`Robô de lances v${VERSAO} ligado (só observa; lance real só onde o dono ligou no app). Para desligar use PARAR.bat.`);
   statusTxt = "observando";
   evento({ tipo: "status", motivo: `Robô ligado (v${VERSAO}; lance real só nos processos e itens liberados pelo dono) em ${cfg.MAQUINA || os.hostname()}.` });

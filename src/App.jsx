@@ -43,6 +43,7 @@ import BuscarReceita from "./BuscarReceita.jsx";
 import {
   sb, appUrl, portal, PORTAIS, ETAPAS, etapa, ATIVAS, A_LANCAR, ACOMPANHANDO, CATEGORIAS, RESULTADOS, resultado, ganhou, PAPEIS, PERMISSOES, contaTem, temPerm, podeAlterar, algumaAlteracao, fmtData, fmtDataCurta, fmtHora, fmtDH, diaChave, hojeChave,
   diaLongo, falta, brl, num, parseNum, fmtIn, errMsg, chamarRobo, iniciais,
+  ROBO_PAUSADO,
 } from "./util.js";
 
 /* ============================================================
@@ -706,7 +707,7 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
           <button className="iconbtn" onClick={() => sb.auth.signOut()} aria-label="Sair" title="Sair"><Icon name="logout" size={16} /></button>
         </div>
       </aside>
-      <main className={(tab === "demandas" || tab === "site") && !procId ? "main larga" : "main"}>{tela}</main>
+      <main className={(tab === "demandas" || tab === "site") && !procId ? "main larga" : "main"}>{ARREMATE && ROBO_PAUSADO && <div className="card" style={{ marginBottom: 12, borderLeft: "4px solid #C2410C" }}><b>Robô em pausa.</b> O robô de lances está sendo refeito e não lê os portais nem dá lances por enquanto. Acompanhe as disputas direto no portal. Esta tela não se atualiza sozinha: para ver de novo, recarregue a página.</div>}{tela}</main>
       <nav className={`bnav${soIcones ? " so-icones" : ""}`} aria-label="Seções">
         {fixas.map((t) => (
           <button key={t.id} className={tab === t.id && !procId ? "on" : ""} onClick={() => { setMais(false); ir(t.id); }} aria-label={t.nome} title={t.nome}>

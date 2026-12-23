@@ -7,7 +7,7 @@
 // =====================================================================
 import React, { useState, useEffect, useCallback } from "react";
 import { zipSync, strToU8 } from "fflate";
-import { sb, chamarRobo } from "./util.js";
+import { sb, chamarRobo, ROBO_PAUSADO } from "./util.js";
 
 const URL_ROBO = "https://ginvqrnyvtpmorgvtcun.supabase.co/functions/v1/licita-robo";
 // Arquivos do programa (pasta robo-lances do site). main.js e portal.js se atualizam sozinhos depois pela nuvem.
@@ -25,7 +25,7 @@ export function useComputadores() {
     const { data, error } = await sb.from("robo_estacoes").select("id,nome,pessoa,principal,versao,sinal_em,status,mensagem,maquina,parado,titular,no_portal,ligado_em,criado_em").order("criado_em");
     if (!error) setLista(data || []);
   }, []);
-  useEffect(() => { carregar(); const t = setInterval(carregar, 5000); return () => clearInterval(t); }, [carregar]);
+  useEffect(() => { carregar(); const t = ROBO_PAUSADO ? null : setInterval(carregar, 5000); return () => clearInterval(t); }, [carregar]);
   return [lista, carregar];
 }
 
@@ -265,7 +265,7 @@ export function Metricas({ ctx }) {
     const { data, error } = await sb.rpc("robo_metricas", { p_desde: d.toISOString() });
     if (error) setErr(error.message); else { setErr(""); setM(data); }
   }, [periodo]);
-  useEffect(() => { carregar(); const t = setInterval(carregar, 30000); return () => clearInterval(t); }, [carregar]);
+  useEffect(() => { carregar(); const t = ROBO_PAUSADO ? null : setInterval(carregar, 30000); return () => clearInterval(t); }, [carregar]);
   const al = m ? alertasDe(m, comps) : [];
   const Num = ({ v, t, cor }) => <div className="card" style={{ padding: 12, minWidth: 130, flex: 1 }}><div style={{ fontSize: 24, fontWeight: 700, color: cor || "inherit" }}>{v}</div><div className="hint">{t}</div></div>;
   const dec = (m && m.decisoes) || {};
