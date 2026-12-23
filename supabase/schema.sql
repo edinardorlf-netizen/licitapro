@@ -3669,3 +3669,5 @@ end $$;
 -- Migração conectores_por_empresa (23/12/2026): contas.conectores text[] not null default '{}' (ouroweb, anual, tce; só a Auraxis liga);
 -- ax_conectores(p_conta) / ax_conectores_salvar(p_conta, p_lista) (Auraxis, com registro); meu_acesso.conta.conectores.
 -- Texto completo em supabase/migracoes/conectores_por_empresa.sql.
+
+-- 23/12/2026: migração relatorios_pdv_e_preenchimento_a_mao (supabase/migracoes/): conector 'pdv' (PDFs do PDV em Estoque e Compras, só na Mirafarma) aceito em ax_conectores_salvar; RPC alterar_produto_venda(p jsonb) altera descrição, unidade, marca, saldo e custo (produto_custos fornecedor 'Manual') de produto de venda da própria conta.

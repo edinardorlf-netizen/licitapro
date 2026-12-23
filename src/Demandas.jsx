@@ -11,7 +11,7 @@
 // Tabelas: compras_relatorios, compras_linhas, compras_cotacoes, compras_precos (área de permissão "demandas").
 // =====================================================================
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { sb, brl, num, parseNum, fmtIn, errMsg } from "./util.js";
+import { sb, brl, num, parseNum, fmtIn, errMsg, conectorTem } from "./util.js";
 import { carregarExcel, baixar } from "./cotacao.js";
 import { paginasPdf, abasExcel, linhasCsv, textoArquivo } from "./estoque.js";
 import { lerPedidosPlanilha, COLUNAS_PEDIDOS } from "./comprasPlanilha.js";
@@ -398,6 +398,8 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
   const [fFaixa, setFFaixa] = useState("");
   const [sel, setSel] = useState(new Set());
   const [addContrato, setAddContrato] = useState(false);
+  const [addManual, setAddManual] = useState(false);
+  const pdv = conectorTem(ctx.conta, "pdv");
   const [lim, setLim] = useState(300);
 
   const cidades = useMemo(() => [...new Set(linhas.map((l) => municipioCurto(l.municipio)).filter(Boolean))].sort(), [linhas]);
@@ -475,8 +477,10 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
           <span style={{ flex: 1 }} />
           <button type="button" className="btn ghost sm" disabled={!vis.length} onClick={baixarLista}>📥 Excel desta lista</button>
           {pode && <button type="button" className="btn ghost sm" onClick={() => setAddContrato((v) => !v)}>{addContrato ? "Fechar" : "➕ Adicionar de contrato"}</button>}
+          {pode && <button type="button" className="btn ghost sm" onClick={() => setAddManual((v) => !v)}>{addManual ? "Fechar" : "✏ Adicionar à mão"}</button>}
         </div>
         {addContrato && pode && <AdicionarContrato ctx={ctx} categorias={categorias} depois={recarregar} />}
+        {addManual && pode && <AdicionarManual ctx={ctx} categorias={categorias} porCodigo={porCodigo} depois={recarregar} />}
         {pode && selL.length > 0 && (
           <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", background: "var(--line-2)", borderRadius: 10, padding: 8 }}>
             <b>{selL.length} marcada(s):</b>
@@ -491,7 +495,7 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
       </div>
 
       {!linhas.length ? (
-        <div className="card empty">Nenhuma linha ainda. Envie o “Relatório de Itens Pendentes de Saldo” do sistema em 📤 Enviar relatório (um PDF por categoria) ou adicione itens de um contrato.</div>
+        <div className="card empty">{pdv ? "Nenhuma linha ainda. Envie o “Relatório de Itens Pendentes de Saldo” do sistema em 📤 Enviar relatório (um PDF por categoria) ou adicione itens de um contrato." : "Nenhuma linha ainda. Use ✏ Adicionar à mão, ➕ Adicionar de contrato ou envie a planilha do seu sistema em 📤 Enviar relatório."}</div>
       ) : (
         <div className="card" style={{ padding: 0, overflowX: "auto" }}>
           <datalist id="lp-fornecedores">{fornecedores.map((f) => <option key={f} value={f} />)}</datalist>
@@ -515,7 +519,7 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
                     <td style={{ minWidth: 95 }} title={l.municipio || ""}>{municipioCurto(l.municipio) || "—"}{l.processo && <div className="hint">{l.processo}</div>}</td>
                     <td style={{ minWidth: 200 }}>
                       <div className="clamp2">{l.codigo && <span className="hint">{l.codigo} · </span>}{l.descritivo}</div>
-                      <div className="hint">{[l.marca, l.origem === "contrato" && "de contrato", !p && l.codigo && "código não achado no estoque", l.saiu_do_relatorio && !l.status && "saiu do último relatório"].filter(Boolean).join(" · ")}</div>
+                      <div className="hint">{[l.marca, l.origem === "contrato" && "de contrato", l.origem === "manual" && "digitado à mão", !p && l.codigo && "código não achado no estoque", l.saiu_do_relatorio && !l.status && "saiu do último relatório"].filter(Boolean).join(" · ")}</div>
                     </td>
                     <td style={{ whiteSpace: "nowrap" }} title={l.unidades_item ? `Unidades do item: ${l.unidades_item}` : ""}>{l.und || "—"}{l.und_aviso && <span title={l.und_aviso} style={{ color: TINTA.amarelo }}> ⚠</span>}{fator && <div className="hint">c/ {num(fator)}</div>}</td>
                     <td className="n">{num(l.qtde)}</td>
@@ -538,7 +542,7 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
           {!vis.length && <div className="empty">Nada com esses filtros.</div>}
         </div>
       )}
-      <p className="hint" style={{ margin: 0 }}>Markup = (venda − custo) ÷ custo. 🟢 30% ou mais · 🟡 25% a 29,99% · 🔴 abaixo de 25% = solicitar reequilíbrio de preço. Custo, fornecedor, OF, categoria e condição gravam ao sair do campo. “Últ. compra” é só referência (não preenche o custo): começa com o custo da última compra do relatório de custos do sistema (sem data e fornecedor) e passa a ser a do último pedido de compra aprovado, com data e fornecedor. A seta compara o custo digitado: 🔴 mais de 10% acima · 🟡 até 10% acima · 🟢 abaixo.</p>
+      <p className="hint" style={{ margin: 0 }}>Markup = (venda − custo) ÷ custo. 🟢 30% ou mais · 🟡 25% a 29,99% · 🔴 abaixo de 25% = solicitar reequilíbrio de preço. Custo, fornecedor, OF, categoria e condição gravam ao sair do campo. “Últ. compra” é só referência (não preenche o custo): é a do último pedido de compra aprovado no sistema, com data e fornecedor. A seta compara o custo digitado: 🔴 mais de 10% acima · 🟡 até 10% acima · 🟢 abaixo.</p>
     </div>
   );
 }
@@ -546,6 +550,59 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
 // ---------------------------------------------------------------------
 // ➕ Item de contrato: órgão → contrato → item
 // ---------------------------------------------------------------------
+function AdicionarManual({ ctx, categorias, porCodigo, depois }) {
+  const { notify } = ctx;
+  const vazio = { numero_of: "", pedido: "", municipio: "", codigo: "", descritivo: "", und: "", qtde: "", venda: "", custo: "", marca: "", fornecedor: "" };
+  const [f, setF] = useState(vazio);
+  const [cat, setCat] = useState(() => categorias[0] || "");
+  const [busy, setBusy] = useState(false);
+  const prod = f.codigo.trim() ? porCodigo.get(f.codigo.trim()) : null;
+  const t = (k) => f[k].trim() || null;
+  const v = (k) => (f[k].trim() === "" ? null : parseNum(f[k]));
+  const adicionar = async () => {
+    if (f.descritivo.trim().length < 3) return notify("Informe a descrição do item.");
+    if (!(n(v("qtde")) > 0)) return notify("Informe a quantidade.");
+    for (const k of ["venda", "custo"]) if (v(k) != null && !(n(v(k)) >= 0)) return notify(k === "venda" ? "Valor de venda inválido." : "Custo inválido.");
+    setBusy(true);
+    const { error } = await sb.from("compras_linhas").insert({
+      origem: "manual", data: hojeISO(), numero_of: t("numero_of"), pedido: t("pedido"), municipio: t("municipio"), codigo: t("codigo"), produto_id: prod ? prod.id : null,
+      descritivo: f.descritivo.trim().toUpperCase(), und: f.und.trim().toUpperCase() || null, qtde: v("qtde"), venda: v("venda"), custo: v("custo"),
+      marca: f.marca.trim().toUpperCase() || null, fornecedor: f.fornecedor.trim().toUpperCase() || null, categoria: cat || null,
+    });
+    setBusy(false);
+    if (error) return notify(errMsg(error));
+    notify("Item adicionado aos pedidos.");
+    setF({ ...vazio, numero_of: f.numero_of, pedido: f.pedido, municipio: f.municipio, fornecedor: f.fornecedor });
+    depois();
+  };
+  const campo = (r, k, w, extra = {}) => <label className="stack" style={{ gap: 2, flex: `1 1 ${w}px`, minWidth: 0 }}><span className="hint">{r}</span><input className="input mini" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...extra} /></label>;
+  return (
+    <div className="card stack" style={{ gap: 8, background: "var(--line-2)" }}>
+      <b>✏ Adicionar item à mão</b>
+      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+        {campo("Nº da OF", "numero_of", 100)}
+        {campo("PED venda", "pedido", 90)}
+        {campo("Cliente / município", "municipio", 220)}
+        <label className="stack" style={{ gap: 2 }}><span className="hint">Categoria</span><select className="input mini" value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Categoria"><option value="">—</option>{categorias.map((c) => <option key={c}>{c}</option>)}</select></label>
+      </div>
+      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+        {campo("Código (se tiver)", "codigo", 100)}
+        {campo("Descrição do item *", "descritivo", 320)}
+        {campo("Unidade", "und", 70)}
+        {campo("Quantidade *", "qtde", 90, { inputMode: "decimal" })}
+      </div>
+      <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+        {campo("Venda unit. (R$)", "venda", 110, { inputMode: "decimal" })}
+        {campo("Custo unit. (R$)", "custo", 110, { inputMode: "decimal" })}
+        {campo("Marca", "marca", 140)}
+        {campo("Fornecedor", "fornecedor", 180, { list: "lp-fornecedores" })}
+      </div>
+      {f.codigo.trim() && <span className="hint">{prod ? "✓ código achado no estoque" : "Código não achado no estoque (o item entra assim mesmo)."}</span>}
+      <div><button type="button" className="btn sm" disabled={busy} onClick={adicionar}>{busy ? <span className="spin" /> : null}Adicionar aos pedidos</button> <span className="hint">OF, pedido, cliente e fornecedor ficam para o próximo item.</span></div>
+    </div>
+  );
+}
+
 function AdicionarContrato({ ctx, categorias, depois }) {
   const { notify } = ctx;
   const [gan, setGan] = useState(null);
@@ -642,6 +699,7 @@ function EnviarRelatorio({ ctx, linhas = [], ultDe = () => null, porCodigo, prod
   const [arq, setArq] = useState("");
   const [busy, setBusy] = useState("");
   const inp = useRef(null);
+  const pdv = conectorTem(ctx.conta, "pdv");
 
   const ler = async (f) => {
     if (!f) return;
@@ -649,13 +707,14 @@ function EnviarRelatorio({ ctx, linhas = [], ultDe = () => null, porCodigo, prod
     try {
       const buf = await f.arrayBuffer();
       let r;
-      if (/\.pdf$/i.test(f.name)) r = lerRelatorioPendentes(await paginasPdf(new Uint8Array(buf)));
+      if (/\.pdf$/i.test(f.name) && !pdv) throw new Error("Envie uma planilha Excel (.xlsx) ou CSV. Se preferir, digite os itens em Pedidos → ✏ Adicionar à mão.");
+      else if (/\.pdf$/i.test(f.name)) r = lerRelatorioPendentes(await paginasPdf(new Uint8Array(buf)));
       else if (/\.(xlsx|xlsm)$/i.test(f.name)) {
         let falha = null;
         for (const a of await abasExcel(buf, carregarExcel)) { try { const x = lerPedidosPlanilha(a.rows, f.name); if (!r || x.linhas.length > r.linhas.length) r = x; } catch (e) { falha = falha || e; } }
         if (!r) throw falha || new Error("Planilha vazia.");
       } else if (/\.(csv|txt)$/i.test(f.name)) r = lerPedidosPlanilha(linhasCsv(textoArquivo(buf)), f.name);
-      else throw new Error("Envie PDF, Excel (.xlsx) ou CSV.");
+      else throw new Error(pdv ? "Envie PDF, Excel (.xlsx) ou CSV." : "Envie Excel (.xlsx) ou CSV.");
       r.linhas = r.linhas.map((l) => { const p = porCodigo.get(String(l.codigo).trim()); return { ...l, produto_id: p ? p.id : null }; });
       // relatório já enviado? (mesmo conteúdo, em qualquer dia) → avisa e não deixa gravar
       r.assinatura = await assinaturaRelatorio(r.linhas);
@@ -704,14 +763,14 @@ function EnviarRelatorio({ ctx, linhas = [], ultDe = () => null, porCodigo, prod
   return (
     <div className="stack">
       <Quadro titulo="📤 Enviar os pedidos a comprar">
-        <p className="hint" style={{ margin: 0 }}><b>Planilha de qualquer sistema (Excel ou CSV):</b> uma linha por pedido, com as colunas Descrição e Quantidade e, se tiver, nº da OF, pedido, cliente, código, unidade, valor de venda, marca, processo e empenho. Baixe o modelo para ver. <b>PDF “Itens Pendentes de Saldo” do PDV:</b> como explicado abaixo.</p>
-        <p className="hint" style={{ margin: 0 }}>No sistema, gere o relatório “Itens Pendentes de Saldo” de <b>uma categoria por vez</b> (Produtos para Saúde, Medicamentos, Saneantes…), salve em PDF e envie aqui. O app lê cada pedido (OF/NAF/OC/AF, pedido de venda, cliente, UN, qtde do pedido de compra e valor de venda) e liga ao produto pelo código. O relatório traz o preço de venda; o custo você digita ou traz da cotação. A coluna “Últ. compra” é a referência do sistema, convertida para a UN pedida pelas “Unidades do Item” (ex.: CX1 - 100 → × 100). Enviar o mesmo relatório de novo não duplica: só atualiza qtde e valores; o que você digitou (custo, fornecedor, status) fica. Os pendentes da categoria que não vierem no relatório novo ficam marcados “saiu do relatório”. Os dados bancários da observação não são guardados.</p>
+        <p className="hint" style={{ margin: 0 }}><b>Planilha de qualquer sistema (Excel ou CSV):</b> uma linha por pedido, com as colunas Descrição e Quantidade e, se tiver, nº da OF, pedido, cliente, código, unidade, valor de venda, marca, processo e empenho. Baixe o modelo para ver. {pdv ? <><b>PDF “Itens Pendentes de Saldo” do PDV:</b> como explicado abaixo.</> : "Enviar a mesma planilha de novo não duplica: só atualiza quantidade e valores; o que você digitou (custo, fornecedor, status) fica. Se preferir não enviar nada, digite os itens em Pedidos → ✏ Adicionar à mão."}</p>
+        {pdv && <p className="hint" style={{ margin: 0 }}>No sistema, gere o relatório “Itens Pendentes de Saldo” de <b>uma categoria por vez</b> (Produtos para Saúde, Medicamentos, Saneantes…), salve em PDF e envie aqui. O app lê cada pedido (OF/NAF/OC/AF, pedido de venda, cliente, UN, qtde do pedido de compra e valor de venda) e liga ao produto pelo código. O relatório traz o preço de venda; o custo você digita ou traz da cotação. A coluna “Últ. compra” é a referência do sistema, convertida para a UN pedida pelas “Unidades do Item” (ex.: CX1 - 100 → × 100). Enviar o mesmo relatório de novo não duplica: só atualiza qtde e valores; o que você digitou (custo, fornecedor, status) fica. Os pendentes da categoria que não vierem no relatório novo ficam marcados “saiu do relatório”. Os dados bancários da observação não são guardados.</p>}
         {pode ? <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
           <select className="input" style={{ width: "auto" }} value={cat} onChange={(e) => escolherCat(e.target.value)} aria-label="Categoria do relatório">
             <option value="">1. Categoria do relatório…</option>{cats.map((c) => <option key={c}>{c}</option>)}<option value="+nova">➕ Nova categoria…</option>
           </select>
-          <input ref={inp} type="file" accept=".pdf,.xlsx,.xlsm,.csv,.txt" style={{ display: "none" }} onChange={(e) => ler(e.target.files[0])} />
-          <button type="button" className="btn sm" disabled={!!busy || !prodsOk} onClick={() => inp.current && inp.current.click()}>{busy === "ler" ? <span className="spin" /> : null}2. Escolher o arquivo (PDF, Excel ou CSV)</button>
+          <input ref={inp} type="file" accept={pdv ? ".pdf,.xlsx,.xlsm,.csv,.txt" : ".xlsx,.xlsm,.csv,.txt"} style={{ display: "none" }} onChange={(e) => ler(e.target.files[0])} />
+          <button type="button" className="btn sm" disabled={!!busy || !prodsOk} onClick={() => inp.current && inp.current.click()}>{busy === "ler" ? <span className="spin" /> : null}2. Escolher o arquivo ({pdv ? "PDF, Excel ou CSV" : "Excel ou CSV"})</button>
           <button type="button" className="btn ghost sm" onClick={modelo}>⬇ Planilha modelo</button>
         </div> : <p className="hint">Seu perfil só consulta.</p>}
         {lido && lido.repetido && <div className="alerta-lance ruim" role="alert"><b>⛔ Este relatório já foi enviado</b>{lido.repetido.em ? ` em ${new Date(lido.repetido.em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" })}` : ""}{lido.repetido.por ? ` por ${lido.repetido.por}` : ""}{lido.repetido.categoria ? ` (${lido.repetido.categoria}${lido.repetido.arquivo ? `, arquivo “${lido.repetido.arquivo}”` : ""})` : ""}. Os pedidos dele já estão no sistema e ele não será gravado de novo. Gere um relatório atualizado no sistema para enviar.</div>}

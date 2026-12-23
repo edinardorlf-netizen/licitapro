@@ -98,6 +98,7 @@ export const CONECTORES = [
   { id: "ouroweb", nome: "Importador do Ouro Web", desc: "Financeiro: lê os relatórios em Excel do ERP Ouro Web" },
   { id: "anual", nome: "Análise por ano", desc: "Financeiro: comparação entre anos a partir das notas importadas do ERP" },
   { id: "tce", nome: "Pagamentos dos órgãos (TCE-MG)", desc: "Conciliação: lê o arquivo de despesas do TCE de Minas Gerais" },
+  { id: "pdv", nome: "Relatórios em PDF do PDV", desc: "Estoque e Compras: lê os PDFs de custo, listagem de produtos e itens pendentes do PDV" },
 ];
 export const conectorTem = (conta, k) => !!(conta && Array.isArray(conta.conectores) && conta.conectores.includes(k));
 export const PACOTE_BASE = "Busca de Editais, Acompanhamento, Proposta, Lances, Contratos, Reequilíbrio, Agenda e Produtos";

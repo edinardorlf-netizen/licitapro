@@ -5,7 +5,7 @@
 // Funciona no celular (itens viram cartões).
 // =====================================================================
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { sb, brl, num, errMsg, fmtDH } from "./util.js";
+import { sb, brl, num, errMsg, fmtDH, conectorTem } from "./util.js";
 import { todas } from "./dados.js";
 import { carregarExcel, baixar } from "./cotacao.js";
 import { paginasPdf, lerPaginasPdf, lerExcel, lerCsv, planejar } from "./estoque.js";
@@ -145,7 +145,7 @@ function LembreteRelatorios({ ult, cfg, curto, onAbrir }) {
 }
 
 /* ---------------- Consultar produto (computador e celular) ---------------- */
-function Consulta({ prods, cfg, celular }) {
+function Consulta({ prods, cfg, celular, onEditar }) {
   const [q, setQ] = useState("");
   const mk = Number(cfg.markup || 0);
   const lista = useMemo(() => {
@@ -181,13 +181,14 @@ function Consulta({ prods, cfg, celular }) {
                 {saldoTag(p)}
                 <b>{venda(p) || <span style={{ color: "var(--red)" }}>sem custo</span>}</b>
               </div>
+              {onEditar && <button type="button" className="btn ghost sm" style={{ alignSelf: "flex-start" }} onClick={() => onEditar(p)}>✏ Alterar</button>}
             </div>
           ))}
         </div>
       ) : lista.length > 0 && (
         <div style={{ overflowX: "auto" }}>
           <table className="itab">
-            <thead><tr><th>Código</th><th>Cód. planilha</th><th>Descrição</th><th>Marca</th><th>Unid.</th><th>Saldo</th><th className="n">Custo</th><th className="n">Venda</th></tr></thead>
+            <thead><tr><th>Código</th><th>Cód. planilha</th><th>Descrição</th><th>Marca</th><th>Unid.</th><th>Saldo</th><th className="n">Custo</th><th className="n">Venda</th>{onEditar && <th></th>}</tr></thead>
             <tbody>{lista.map((p) => (
               <tr key={p.id} style={!(Number(p.custo_atual) > 0) ? { background: "#FEF3C7" } : null}>
                 <td>{p.codigo || "—"}</td><td>{p.codigo_planilha || "—"}</td>
@@ -195,6 +196,7 @@ function Consulta({ prods, cfg, celular }) {
                 <td>{p.marca || "—"}</td><td>{p.unidade || "—"}</td><td>{saldoTag(p)}</td>
                 <td className="n">{Number(p.custo_atual) > 0 ? brl(p.custo_atual) : <b style={{ color: "var(--red)" }}>sem custo</b>}</td>
                 <td className="n">{venda(p) || "—"}</td>
+                {onEditar && <td><button type="button" className="btn ghost sm" onClick={() => onEditar(p)}>✏ Alterar</button></td>}
               </tr>
             ))}</tbody>
           </table>
@@ -204,8 +206,51 @@ function Consulta({ prods, cfg, celular }) {
   );
 }
 
+/* ---------------- Alterar produto à mão: descrição, unidade, marca, custo e saldo (Estoque) ---------------- */
+function EditarProduto({ ctx, p, cfg, onFechar, onMudou }) {
+  const txt = (v) => (v == null ? "" : String(v).replace(".", ","));
+  const [f, setF] = useState({ nome: p.nome || "", unidade: p.unidade || "", marca: p.marca || "", custo: txt(p.custo_atual), saldo: txt(p.saldo) });
+  const [busy, setBusy] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => { if (ref.current) ref.current.scrollIntoView({ behavior: "smooth", block: "center" }); }, []);
+  const nb = (s) => (String(s).trim() === "" ? null : Number(String(s).replace(/\./g, "").replace(",", ".")));
+  const salvar = async () => {
+    const custo = nb(f.custo), saldo = nb(f.saldo);
+    if (f.nome.trim().length < 3) return ctx.notify("Informe a descrição do produto.");
+    if (custo != null && !(isFinite(custo) && custo >= 0)) return ctx.notify("Custo inválido.");
+    if (saldo != null && !(isFinite(saldo) && saldo >= 0)) return ctx.notify("Saldo inválido.");
+    setBusy(true);
+    const { error } = await sb.rpc("alterar_produto_venda", { p: { id: p.id, nome: f.nome, unidade: f.unidade, marca: f.marca, custo, saldo } });
+    setBusy(false);
+    if (error) return ctx.notify(errMsg(error));
+    ctx.notify("Produto alterado"); onMudou(); onFechar();
+  };
+  const campo = (r, k, flex = "1 1 140px", extra = {}) => <label className="stack" style={{ gap: 4, flex, minWidth: 0 }}><span className="hint">{r}</span><input className="input" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...extra} /></label>;
+  return (
+    <div ref={ref} className="card stack" style={{ gap: 10, borderColor: "var(--brand, #1d4ed8)" }}>
+      <b>✏ Alterar produto <span className="hint">{p.codigo || p.codigo_planilha || ""}</span></b>
+      <div className="row-inline" style={{ gap: 10, flexWrap: "wrap" }}>
+        {campo("Descrição do produto *", "nome", "3 1 300px")}
+        {campo("Unidade (UN, CX, PCT…)", "unidade", "1 1 110px")}
+        {campo("Marca", "marca", "1 1 160px")}
+      </div>
+      <div className="row-inline" style={{ gap: 10, flexWrap: "wrap" }}>
+        {campo("Custo unitário (R$)", "custo", "1 1 140px", { inputMode: "decimal" })}
+        {campo("Saldo em estoque (vazio = não informado)", "saldo", "1 1 180px", { inputMode: "decimal" })}
+      </div>
+      {nb(f.custo) > 0 && <span className="hint">Preço de venda: {brl(arred2(nb(f.custo) * (1 + Number(cfg.markup || 0))))} (markup {Math.round(Number(cfg.markup || 0) * 10000) / 100}%)</span>}
+      <span className="hint">O custo novo entra no histórico de custos do produto. Se depois você enviar uma planilha com este produto, vale o que vier nela.</span>
+      <div className="row-inline" style={{ gap: 8 }}>
+        <button type="button" className="btn sm" onClick={salvar} disabled={busy}>{busy ? <span className="spin" /> : null}Salvar</button>
+        <button type="button" className="btn ghost sm" onClick={onFechar} disabled={busy}>Cancelar</button>
+      </div>
+    </div>
+  );
+}
+
 /* ---------------- Cadastrar produto à mão (Estoque) ---------------- */
 function CadastroManual({ ctx, prods, cfg, onMudou }) {
+  const pdv = conectorTem(ctx.conta, "pdv");
   const vazio = { nome: "", unidade: "", marca: "", codigo: "", custo: "", saldo: "" };
   const [f, setF] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -237,7 +282,7 @@ function CadastroManual({ ctx, prods, cfg, onMudou }) {
         <b>Cadastrar produto à mão</b>
         {!f && <button className="btn sm" onClick={() => { setF({ ...vazio }); setFeito(null); }}>+ Novo produto</button>}
       </div>
-      <p className="hint" style={{ margin: 0 }}>Para o produto que ainda não está no PDV. Ele fica gravado com um código planilha (P0000) e pode ir em qualquer orçamento. Quando o produto chegar pelo relatório do PDV com o mesmo código (ou a mesma descrição), o saldo e o custo passam a vir de lá.</p>
+      <p className="hint" style={{ margin: 0 }}>{pdv ? "Para o produto que ainda não está no PDV. Ele fica gravado com um código planilha (P0000) e pode ir em qualquer orçamento. Quando o produto chegar pelo relatório do PDV com o mesmo código (ou a mesma descrição), o saldo e o custo passam a vir de lá." : "Digite o produto aqui se não quiser enviar planilha. Ele fica gravado com um código próprio (P0000) e pode ir em qualquer orçamento. Para mudar custo ou saldo depois, procure o produto abaixo e clique em ✏ Alterar."}</p>
       {feito && <div className="hint" style={{ padding: "6px 10px", borderRadius: 8, background: "var(--green-soft)", color: "var(--green)", fontWeight: 600 }}>✓ {feito.nome} cadastrado com o código <b>{feito.codigo || feito.codigo_planilha}</b>{feito.codigo && feito.codigo_planilha ? ` (planilha ${feito.codigo_planilha})` : ""}{feito.venda ? ` · venda ${brl(feito.venda)}` : " · sem custo"}</div>}
       {f && (
         <div className="stack" style={{ gap: 8, padding: 12, border: "1px solid var(--line-2)", borderRadius: 10 }}>
@@ -247,7 +292,7 @@ function CadastroManual({ ctx, prods, cfg, onMudou }) {
             {campo("Marca", "marca", "1 1 160px")}
           </div>
           <div className="row-inline" style={{ gap: 10, flexWrap: "wrap" }}>
-            {campo("Código no PDV (se tiver)", "codigo", "1 1 140px")}
+            {campo(pdv ? "Código no PDV (se tiver)" : "Código no seu sistema (se tiver)", "codigo", "1 1 140px")}
             {campo("Custo unitário (R$)", "custo", "1 1 140px", { inputMode: "decimal" })}
             {campo("Saldo em estoque", "saldo", "1 1 120px", { inputMode: "decimal" })}
           </div>
@@ -594,6 +639,8 @@ function Estoque({ ctx, pode, prods, cfg, ult, celular, onMudou }) {
   const [resumo, setResumo] = useState(null);
   const [hist, setHist] = useState([]);
   const inp = useRef(null);
+  const pdv = conectorTem(ctx.conta, "pdv");
+  const [edit, setEdit] = useState(null);
 
   const carregarHist = async () => {
     const { data } = await sb.from("estoque_importacoes").select("id,em,por,arquivo,tipo,lidas,alteradas,criadas,ignoradas,zeradas,desfeita_em,desfeita_por").order("em", { ascending: false }).limit(30);
@@ -610,10 +657,11 @@ function Estoque({ ctx, pode, prods, cfg, ult, celular, onMudou }) {
       const buf = await arq.arrayBuffer();
       const nome = arq.name.toLowerCase();
       let r;
-      if (nome.endsWith(".pdf")) r = lerPaginasPdf(await paginasPdf(new Uint8Array(buf)));
+      if (nome.endsWith(".pdf") && !pdv) throw new Error("Envie uma planilha Excel (.xlsx) ou CSV. Se preferir, cadastre os produtos à mão logo abaixo.");
+      else if (nome.endsWith(".pdf")) r = lerPaginasPdf(await paginasPdf(new Uint8Array(buf)));
       else if (/\.(xlsx|xlsm)$/.test(nome)) r = await lerExcel(buf, arq.name, carregarExcel);
       else if (/\.(csv|txt)$/.test(nome)) r = lerCsv(new TextDecoder(/[À-ÿ]/.test(new TextDecoder("utf-8").decode(buf)) ? "utf-8" : "windows-1252").decode(buf), arq.name);
-      else throw new Error("Envie PDF, Excel (.xlsx/.xlsm) ou CSV.");
+      else throw new Error(pdv ? "Envie PDF, Excel (.xlsx/.xlsm) ou CSV." : "Envie Excel (.xlsx) ou CSV.");
       if (!r.linhas.length) throw new Error("Não achei nenhum produto no arquivo. Nada foi gravado.");
       if (r.naoEntendidas.length > Math.max(20, r.linhas.length * 0.05)) throw new Error(`O arquivo tem ${r.naoEntendidas.length} linhas que não entendi (de ${r.linhas.length + r.naoEntendidas.length}). O layout parece diferente do esperado; nada foi gravado. Exemplo: “${r.naoEntendidas[0].texto}”.`);
       setLido({ ...r, arquivo: arq.name, plano: planejar(r, prods) });
@@ -688,15 +736,15 @@ function Estoque({ ctx, pode, prods, cfg, ult, celular, onMudou }) {
       {ult && <LembreteRelatorios ult={ult} cfg={cfg} />}
       <div className="card stack" style={{ gap: 10 }}>
         <div className="row-inline" style={{ gap: 10, flexWrap: "wrap", justifyContent: "space-between" }}><b>Atualizar estoque</b><FaixaEstoque prods={prods} cfg={cfg} /></div>
-        <p className="hint" style={{ margin: 0 }}>Envie uma planilha Excel ou CSV do seu sistema de vendas, com as colunas <b>Código</b> e <b>Descrição</b> (e, se tiver, Unidade, Custo, Saldo, Marca e Grupo). Também aceita os PDFs “Relação de Custo dos Itens” e “Listagem de Produtos” do PDV e a planilha antiga de orçamentos (.xlsm). Produto que não existe é cadastrado na hora com o próximo código planilha.</p>
+        <p className="hint" style={{ margin: 0 }}>Envie uma planilha Excel ou CSV do seu sistema de vendas, com as colunas <b>Código</b> e <b>Descrição</b> (e, se tiver, Unidade, Custo, Saldo, Marca e Grupo). {pdv ? "Também aceita os PDFs “Relação de Custo dos Itens” e “Listagem de Produtos” do PDV e a planilha antiga de orçamentos (.xlsm). " : ""}Produto que não existe é cadastrado na hora com o próximo código planilha.{pdv ? "" : " Se preferir não enviar nada, cadastre e altere os produtos à mão, logo abaixo."}</p>
         {pode ? (
           <div className="row-inline" style={{ gap: 8 }}>
-            <button className="btn" onClick={() => inp.current && inp.current.click()} disabled={!!busy}>{busy === "ler" ? <span className="spin" /> : null}📤 Enviar relatório (PDF, Excel ou CSV)</button>
+            <button className="btn" onClick={() => inp.current && inp.current.click()} disabled={!!busy}>{busy === "ler" ? <span className="spin" /> : null}{pdv ? "📤 Enviar relatório (PDF, Excel ou CSV)" : "📤 Enviar planilha (Excel ou CSV)"}</button>
             <button type="button" className="btn ghost" onClick={modeloEstoque}>⬇ Baixar planilha modelo</button>
-            <input ref={inp} type="file" accept=".pdf,.xlsx,.xlsm,.csv,.txt" style={{ display: "none" }} onChange={ler} />
+            <input ref={inp} type="file" accept={pdv ? ".pdf,.xlsx,.xlsm,.csv,.txt" : ".xlsx,.xlsm,.csv,.txt"} style={{ display: "none" }} onChange={ler} />
           </div>
         ) : <p className="hint">Seu perfil só consulta o estoque.</p>}
-        {busy === "ler" && <p className="hint">Lendo o arquivo… (o PDF do PDV tem mais de 100 páginas; leva alguns segundos)</p>}
+        {busy === "ler" && <p className="hint">Lendo o arquivo…{pdv ? " (o PDF do PDV tem mais de 100 páginas; leva alguns segundos)" : ""}</p>}
         {erro && <div className="alerta-lance ruim" role="alert">{erro}</div>}
         {lido && (
           <div className="stack" style={{ gap: 8, padding: 12, border: "1px solid var(--line-2)", borderRadius: 10 }}>
@@ -724,7 +772,8 @@ function Estoque({ ctx, pode, prods, cfg, ult, celular, onMudou }) {
       {pode && <CadastroManual ctx={ctx} prods={prods} cfg={cfg} onMudou={onMudou} />}
 
       <span className="hint">{prods.length} produtos de venda · {semCusto.length} sem custo (bloqueiam o orçamento)</span>
-      <Consulta prods={prods} cfg={cfg} celular={celular} />
+      {edit && <EditarProduto key={edit.id} ctx={ctx} p={edit} cfg={cfg} onFechar={() => setEdit(null)} onMudou={onMudou} />}
+      <Consulta prods={prods} cfg={cfg} celular={celular} onEditar={pode ? setEdit : null} />
 
       <div className="card stack" style={{ gap: 8 }}>
         <b>Histórico de importações</b>
@@ -770,7 +819,7 @@ function ResumoImportacao({ r, onJuntar }) {
         </div>
       )))}
       {bloco("marcas", "Marcas corrigidas", (r.marcas || []).length, r.marcas.map((m, i) => <div key={i}>{m.codigo} · {m.nome}: {m.de} → <b>{m.para}</b></div>))}
-      {bloco("unidades", "Unidade diferente no PDV (não alterada: confira)", (r.unidades || []).length, r.unidades.map((m, i) => <div key={i}>{m.codigo} · {m.nome}: no sistema <b>{m.de}</b>, no PDV <b>{m.para}</b></div>))}
+      {bloco("unidades", "Unidade diferente no arquivo (não alterada: confira)", (r.unidades || []).length, r.unidades.map((m, i) => <div key={i}>{m.codigo} · {m.nome}: no sistema <b>{m.de}</b>, no arquivo <b>{m.para}</b></div>))}
       {bloco("nao", "Linhas que o leitor não entendeu (não viraram produto)", (r.nao_entendidas || []).length, r.nao_entendidas.map((l, i) => <div key={i}>pág./linha {l.pagina}: {l.texto} <span className="hint">({l.motivo})</span></div>))}
       {bloco("dup", "Linhas repetidas no arquivo (ignoradas)", (r.duplicadas_arquivo || []).length, r.duplicadas_arquivo.map((l, i) => <div key={i}>{l}</div>))}
       {r.ausentes_qtd > 0 && <span className="hint">{r.ausentes_qtd} produto(s) com saldo não vieram no arquivo: {r.ausentes === "zerar" ? "saldo zerado" : "saldo mantido"}.</span>}

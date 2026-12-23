@@ -1,7 +1,7 @@
 // =====================================================================
 // LicitaPro · Contratos → "💲 Custo pelo estoque"
 // Os itens vencidos estão ligados a produtos "de licitação" (sem custo). O custo está
-// nos produtos do estoque (planilha e PDV, aba Orçamentos). Aqui cada produto vencido
+// nos produtos do estoque (aba Orçamentos → Estoque). Aqui cada produto vencido
 // ganha uma sugestão do produto equivalente do estoque, pelas mesmas regras da
 // unificação (princípio ativo + dose; nome + medidas), e a equipe confere e liga.
 // Depois de ligado, o custo do estoque aparece no markup dos itens vencidos.
@@ -146,7 +146,7 @@ export default function CustoEstoque({ ctx, onLigou, processoId }) {
         <h2>💲 Custo pelo estoque</h2>
         <button type="button" className="btn ghost sm" onClick={() => setAberto(!aberto)}>{aberto ? "Fechar" : "Abrir"}</button>
       </div>
-      <p className="hint" style={{ margin: 0 }}>Liga cada produto vencido ao produto equivalente do estoque (planilha e PDV, aba Orçamentos), de onde vem o <b>custo</b> para o markup dos contratos. O app sugere pelo princípio ativo e dose (remédio) ou pelo nome e medidas (material); você confere e liga.</p>
+      <p className="hint" style={{ margin: 0 }}>Liga cada produto vencido ao produto equivalente do estoque (aba Orçamentos → Estoque), de onde vem o <b>custo</b> para o markup dos contratos. O app sugere pelo princípio ativo e dose (remédio) ou pelo nome e medidas (material); você confere e liga.</p>
       {aberto && (dados === null ? (erro ? <div className="alerta-lance ruim">{erro}</div> : <div className="empty">Lendo produtos vencidos e estoque…</div>) : (
         <div className="stack" style={{ gap: 10 }}>
           <div className="row-inline" style={{ gap: 12, flexWrap: "wrap" }}>
