@@ -46,6 +46,14 @@ import {
   ROBO_PAUSADO,
 } from "./util.js";
 
+// Colunas dos processos que a lista usa, e a comparação do aviso do banco com o que a tela já tem.
+const PROC_COLS = "id,orgao,municipio,numero,objeto,portal,etapa,responsavel,data_sessao,prazo_impugnacao,prazo_esclarecimento,situacao_pncp,situacao_portal,link_origem,controle_pncp,erro,ultima_verificacao,created_at,valor_estimado,empresa_id,favorito,etapa_auto,etapa_motivo,etapa_antes,resultado,valor_homologado,validade_dias,validade_fonte,documentos_lidos_em";
+const PROC_IGNORA = /^(ultima_verificacao|proxima_verificacao)$/;
+const ehData = (v) => typeof v === "string" && /^\d{4}-\d\d-\d\d[T ]/.test(v);
+const igual = (a, b) => (a == null && b == null) || (ehData(a) && ehData(b) ? Date.parse(a) === Date.parse(b) : JSON.stringify(a) === JSON.stringify(b));
+// true se o aviso traz algo diferente nas colunas dadas (coluna que o aviso não traz não conta)
+const procMudou = (atual, novo, cols) => (cols || PROC_COLS.split(",")).some((k) => k in novo && !PROC_IGNORA.test(k) && !igual(atual[k], novo[k]));
+
 /* ============================================================
    LicitaPro · um sistema Auraxis · app da equipe
    ============================================================ */
@@ -597,7 +605,7 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
 
   const carregar = useCallback(async () => {
     const [p, nv, eq, cf, em] = await Promise.all([
-      sb.from("processos").select("id,orgao,municipio,numero,objeto,portal,etapa,responsavel,data_sessao,prazo_impugnacao,prazo_esclarecimento,situacao_pncp,situacao_portal,link_origem,controle_pncp,erro,ultima_verificacao,created_at,valor_estimado,empresa_id,favorito,etapa_auto,etapa_motivo,etapa_antes,resultado,valor_homologado,validade_dias,validade_fonte,documentos_lidos_em").order("data_sessao", { ascending: true, nullsFirst: false }),
+      sb.from("processos").select(PROC_COLS).order("data_sessao", { ascending: true, nullsFirst: false }),
       sb.rpc("nao_vistas"),
       sb.from("equipe").select("*").order("nome"),
       sb.from("config").select("*").eq("id", 1).single(),
@@ -610,24 +618,69 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
     if (!em.error) setEmpresas(em.data || []);
   }, []);
 
+  // Só as bolinhas de "não visto" (1 consulta), no lugar da carga inteira.
+  const carregarVistas = useCallback(async () => {
+    const nv = await sb.rpc("nao_vistas");
+    if (!nv.error) setNaoVistas(Object.fromEntries((nv.data || []).map((r) => [r.processo_id, r])));
+  }, []);
+  const procsRef = useRef(null);
+  procsRef.current = procs;
+
+  // Consumo (23/12/2026): antes, qualquer mudança em qualquer processo (até a hora da última conferência, gravada a
+  // cada rodada do acompanhamento) fazia toda tela aberta buscar tudo de novo. Agora o aviso do banco é comparado com
+  // o que a tela já tem: se nada do que aparece mudou, não busca nada; se mudou, busca só aquelas linhas.
   useEffect(() => {
     carregar();
-    let t = null;
-    const depois = () => { clearTimeout(t); t = setTimeout(carregar, 600); };
+    let t = null, tv = null, vistasEm = 0, vistasPend = false, saiuEm = 0;
+    const mudar = new Set();
+    const vistas = () => {
+      if (document.visibilityState !== "visible") { vistasPend = true; return; }
+      const falta = 60000 - (Date.now() - vistasEm);
+      clearTimeout(tv);
+      tv = setTimeout(() => { vistasEm = Date.now(); vistasPend = false; carregarVistas(); }, Math.max(1500, falta));
+    };
+    const buscarMudados = async () => {
+      const ids = [...mudar]; mudar.clear();
+      if (!ids.length) return;
+      const { data, error } = await sb.from("processos").select(PROC_COLS).in("id", ids);
+      if (error) return;
+      setProcs((prev) => {
+        const m = new Map((prev || []).map((x) => [x.id, x]));
+        (data || []).forEach((x) => m.set(x.id, x));
+        ids.forEach((id) => { if (!(data || []).some((x) => x.id === id)) m.delete(id); });
+        return [...m.values()].sort((a, b) => (a.data_sessao ? Date.parse(a.data_sessao) : Infinity) - (b.data_sessao ? Date.parse(b.data_sessao) : Infinity));
+      });
+    };
+    const mudouProc = (payload) => {
+      const ev = payload && payload.eventType, n = (payload && payload.new) || {}, id = n.id || (payload && payload.old && payload.old.id);
+      if (!id) return;
+      if (ev === "UPDATE") {
+        const atual = (procsRef.current || []).find((x) => x.id === id);
+        if (atual && !procMudou(atual, n)) return; // só a hora da conferência: nada a buscar
+      }
+      mudar.add(id);
+      clearTimeout(t); t = setTimeout(buscarMudados, 800);
+    };
     const novaMov = (payload) => {
-      depois();
       const m = payload && payload.new;
-      if (!m || !m.importante || m.historico) return;
+      if (!m || m.historico) return;
+      vistas();
+      if (!m.importante) return;
       if (somLigado()) tocarAlerta();
       notify(`🔔 ${m.titulo || "Nova movimentação importante"}`);
     };
     const ch = sb.channel("painel")
-      .on("postgres_changes", { event: "*", schema: "public", table: "processos" }, depois)
+      .on("postgres_changes", { event: "*", schema: "public", table: "processos" }, mudouProc)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "movimentacoes" }, novaMov)
       .subscribe();
-    const vis = () => { if (document.visibilityState === "visible") depois(); };
+    const vis = () => {
+      if (document.visibilityState !== "visible") { saiuEm = Date.now(); return; }
+      if (saiuEm && Date.now() - saiuEm > 10 * 60000) carregar(); // muito tempo fora: confere tudo uma vez
+      else if (vistasPend) vistas();
+      saiuEm = 0;
+    };
     document.addEventListener("visibilitychange", vis);
-    return () => { clearTimeout(t); sb.removeChannel(ch); document.removeEventListener("visibilitychange", vis); };
+    return () => { clearTimeout(t); clearTimeout(tv); sb.removeChannel(ch); document.removeEventListener("visibilitychange", vis); };
   }, []);
 
   useEffect(() => {
@@ -650,7 +703,7 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   const soIcones = false;
   const fixas = abas.length <= 5 ? abas : noCel ? abas.filter((t) => t.id !== "ajustes").slice(0, 4) : abas.filter((t) => BNAV_FIXAS.includes(t.id)).slice(0, 4);
   const outras = abas.filter((t) => !fixas.includes(t));
-  const ctx = { session, email, papel, admin, perm, alt, modulo, pode, podeEquipe, celular, equipe, config, empresas, procs, naoVistas, carregar, notify, abrir, ir, setConfig, conta, abrirAuraxis };
+  const ctx = { session, email, papel, admin, perm, alt, modulo, pode, podeEquipe, celular, equipe, config, empresas, procs, naoVistas, carregar, carregarVistas, notify, abrir, ir, setConfig, conta, abrirAuraxis };
   // Aba sem permissão (ex.: link antigo): vai para a primeira liberada
   useEffect(() => {
     if (!admin && !eu) return; // ainda carregando a equipe
@@ -763,7 +816,7 @@ function Inicio({ ctx }) {
         const lim = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10);
         setVencendo(Object.values(m).filter((x) => x.fim <= lim).sort((a, b) => (a.fim < b.fim ? -1 : 1)));
       });
-  }, [procs]);
+  }, []);
 
   useEffect(() => {
     sb.from("movimentacoes").select("id,processo_id,titulo,detalhe,fonte,tipo,ocorrido_em,created_at,processos(orgao,numero)")
@@ -1417,7 +1470,8 @@ function Contratos({ ctx }) {
     }
     setGan(todos);
   };
-  useEffect(() => { carregarGanhos(); }, [procs]);
+  const chaveGanhos = (procs || []).map((x) => `${x.id}${x.etapa}${x.resultado || ""}`).join("|");
+  useEffect(() => { carregarGanhos(); }, [chaveGanhos]);
 
   const grupos = useMemo(() => {
     const m = {};
@@ -1814,6 +1868,8 @@ function Processo({ id, ctx, onBack, abaInicial }) {
   const podeGanhos = !ctx.celular && (ctx.alt("processos") || ctx.alt("contratos"));
   const ctxProp = { ...ctx, pode: podeProp };
   const [p, setP] = useState(null);
+  const pRef = useRef(null);
+  pRef.current = p;
   const [movs, setMovs] = useState([]);
   const [itens, setItens] = useState([]);
   const [aba, setAba] = useState(abaInicial || "mov");
@@ -1843,20 +1899,27 @@ function Processo({ id, ctx, onBack, abaInicial }) {
   useEffect(() => {
     // Marca como lido com o relógio do servidor e só depois atualiza os contadores
     // (antes o contador recarregava antes de gravar e a bolinha ficava presa).
-    const marcar = () => sb.rpc("marcar_visto", { p_ids: [id] }).then(() => ctx.carregar());
+    const marcar = () => sb.rpc("marcar_visto", { p_ids: [id] }).then(() => (ctx.carregarVistas || ctx.carregar)());
     (async () => {
       const { data } = await sb.from("vistos").select("visto_em").eq("email", email).eq("processo_id", id).maybeSingle();
       setVistoAntes(data ? data.visto_em : "1970-01-01T00:00:00Z");
       await marcar();
     })();
     carregar();
-    let t = null;
+    let t = null, t2 = null;
+    // Aviso do próprio processo: só busca de novo se mudou algo além da hora da conferência
+    const mudouP = (payload) => {
+      const n = (payload && payload.new) || {};
+      const atual = pRef.current;
+      if (atual && !procMudou(atual, n, Object.keys(n).filter((k) => !/_em$|^updated_at$|^licitar_chat_n$/.test(k)))) return;
+      clearTimeout(t2); t2 = setTimeout(carregar, 1200);
+    };
     const ch = sb.channel(`proc-${id}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "movimentacoes", filter: `processo_id=eq.${id}` }, () => { carregar(); clearTimeout(t); t = setTimeout(marcar, 1500); })
-      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "processos", filter: `id=eq.${id}` }, () => carregar())
+      .on("postgres_changes", { event: "*", schema: "public", table: "movimentacoes", filter: `processo_id=eq.${id}` }, () => { clearTimeout(t2); t2 = setTimeout(carregar, 1200); clearTimeout(t); t = setTimeout(marcar, 1500); })
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "processos", filter: `id=eq.${id}` }, mudouP)
       .subscribe();
     return () => {
-      clearTimeout(t);
+      clearTimeout(t); clearTimeout(t2);
       sb.removeChannel(ch);
       marcar();
     };
