@@ -172,7 +172,7 @@ export function sugerir(linha, { pagar = [], receber = [] }, bancoId, usados = n
       if (!(igual || (perto && nb >= 0.5)) || (dd > 15 && !longe)) continue;
       pontos = (igual ? 60 : 30) + Math.max(0, 25 - dd * 2) + nb * 30;
       motivo.push(igual ? "mesmo valor" : `valor ${Number(t.valor) > v ? "menor" : "maior"} (${(v - Number(t.valor)).toFixed(2).replace(".", ",")})`);
-      motivo.push(erpPago ? `Ouro Web diz ${saida ? "pago" : "recebido"} ${dd === 0 ? "no dia" : `${dd} dia(s) ${ref > linha.data ? "depois" : "antes"}`}`
+      motivo.push(erpPago ? `Sistema de gestão diz ${saida ? "pago" : "recebido"} ${dd === 0 ? "no dia" : `${dd} dia(s) ${ref > linha.data ? "depois" : "antes"}`}`
         : dd === 0 ? "vence no dia" : `vence ${dd} dia(s) ${t.vencimento > linha.data ? "depois" : "antes"}`);
     } else if (t.status === "pago") {
       if (t.banco_id && bancoId && t.banco_id !== bancoId) continue;

@@ -258,7 +258,7 @@ export default function ContratosLancados({ ctx, processoId, processo, vencidos 
                   {(procs || []).slice().sort((a, b) => `${a.orgao}`.localeCompare(`${b.orgao}`)).map((p) => <option key={p.id} value={p.id}>{p.orgao}{p.numero ? ` · ${p.numero}` : ""}{p.municipio ? ` (${p.municipio})` : ""}</option>)}
                 </select></div>
             )}
-            <div className="field"><label htmlFor="ct-org">Órgão</label><input id="ct-org" className="input" value={form.orgao} onChange={(e) => setForm({ ...form, orgao: e.target.value })} placeholder="Ex.: Prefeitura de Januária" list="ct-orgaos" />
+            <div className="field"><label htmlFor="ct-org">Órgão</label><input id="ct-org" className="input" value={form.orgao} onChange={(e) => setForm({ ...form, orgao: e.target.value })} placeholder="Ex.: Prefeitura Municipal" list="ct-orgaos" />
               <datalist id="ct-orgaos">{[...new Set((procs || []).map((p) => p.orgao).filter(Boolean))].map((o) => <option key={o} value={o} />)}</datalist></div>
             <div className="field"><label htmlFor="ct-mun">Município</label><input id="ct-mun" className="input" value={form.municipio} onChange={(e) => setForm({ ...form, municipio: e.target.value })} /></div>
             <div className="field"><label htmlFor="ct-preg">Pregão / processo nº</label><input id="ct-preg" className="input" value={form.pregao} onChange={(e) => setForm({ ...form, pregao: e.target.value })} placeholder="Ex.: PE 039/2026" /></div>

@@ -224,7 +224,7 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
   /* ---- Ficha cadastral (PDF): baixar, imprimir, WhatsApp ---- */
   const [comDocs, setComDocs] = useState(true);
   const [prontos, setProntos] = useState(null); // arquivos prontos quando o celular pede um 2º toque para compartilhar
-  const [empresa, setEmpresa] = useState(null); // quem emite a ficha: dados da proposta (Mirafarma) + logo da conta
+  const [empresa, setEmpresa] = useState(null); // quem emite a ficha: dados da proposta da empresa + logo da conta
   useEffect(() => {
     (async () => {
       let d = {};

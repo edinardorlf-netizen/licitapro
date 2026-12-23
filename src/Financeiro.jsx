@@ -5,7 +5,7 @@
 // sistema de gestão), fin_bancos; área de permissão "financeiro". Regras em financeiro.js; relatórios em FinRelatorios.jsx.
 // =====================================================================
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { sb, brl, errMsg } from "./util.js";
+import { sb, brl, errMsg, conectorTem } from "./util.js";
 import { todas } from "./dados.js";
 import { paginasPdf } from "./estoque.js";
 import { parcelas as parcelasDaCondicao, dataBR, nOrc } from "./orcamento.js";
@@ -94,7 +94,7 @@ export default function Financeiro({ ctx }) {
   const abrirReceber = (f) => { setFiltroR(f); setVerRec("lista"); setSub("receber"); };
   const abrirPagar = (f) => { setFiltroP(f); setSub("pagar"); };
   const soma = (l) => l.reduce((s, c) => s + Number(c.valor || 0), 0);
-  const SUBS = [["metricas", "📊 Métricas"], ["anos", "📅 Por ano"], ["fluxo", "💵 Fluxo de caixa"], ["dre", "📈 DRE"], ["impostos", "🧮 Impostos"], ["dividas", "💳 Dívidas"], ["receber", "📥 A receber", a.qtdVencidas], ["pagar", "📤 A pagar", pagVenc.length], ["conciliacao", "🏦 Conciliação"], ...(pode ? [["lancar", "➕ Lançar"]] : []), ["plano", "⚙ Plano de contas e bancos"]];
+  const SUBS = [["metricas", "📊 Métricas"], ...(conectorTem(ctx.conta, "anual") ? [["anos", "📅 Por ano"]] : []), ["fluxo", "💵 Fluxo de caixa"], ["dre", "📈 DRE"], ["impostos", "🧮 Impostos"], ["dividas", "💳 Dívidas"], ["receber", "📥 A receber", a.qtdVencidas], ["pagar", "📤 A pagar", pagVenc.length], ["conciliacao", "🏦 Conciliação"], ...(pode ? [["lancar", "➕ Lançar"]] : []), ["plano", "⚙ Plano de contas e bancos"]];
   return (
     <div className="stack">
       {cab}
@@ -115,7 +115,7 @@ export default function Financeiro({ ctx }) {
         {SUBS.map(([id, nome, c]) => <button key={id} type="button" role="tab" aria-selected={sub === id} className={sub === id ? "on" : ""} onClick={() => setSub(id)}>{nome}{c ? <span className="cnt">{c}</span> : null}</button>)}
       </div>
       {sub === "metricas" && <Metricas rec={rec} pag={pag} cats={cats} />}
-      {sub === "anos" && <PorAno rec={rec} pag={pag} cats={cats} />}
+      {sub === "anos" && conectorTem(ctx.conta, "anual") && <PorAno rec={rec} pag={pag} cats={cats} />}
       {sub === "fluxo" && <Fluxo rec={rec} pag={pag} bancos={bancos} irPlano={() => setSub("plano")} />}
       {sub === "dre" && <DRE rec={rec} pag={pag} cats={cats} />}
       {sub === "impostos" && <Impostos ctx={ctx} pode={pode} rec={rec} pag={pag} cats={cats} />}
@@ -219,7 +219,7 @@ function Analises({ a, abrirLista, irLancar }) {
 // ---------------------------------------------------------------------
 // 📥 Contas a receber · 📤 Contas a pagar (mesma tela)
 // ---------------------------------------------------------------------
-const FILTROS = [["abertas", "Em aberto"], ["vencidas", "Vencidas"], ["semana", "Vencem em 7 dias"], ["pagas", "Baixadas"], ["conferir", "A confirmar (Ouro Web)"], ["canceladas", "Canceladas"], ["todas", "Todas"]];
+const FILTROS = [["abertas", "Em aberto"], ["vencidas", "Vencidas"], ["semana", "Vencem em 7 dias"], ["pagas", "Baixadas"], ["conferir", "A confirmar"], ["canceladas", "Canceladas"], ["todas", "Todas"]];
 
 function Contas({ ctx, pode, tipo, contas, setContas, filtro, setFiltro, orcs, cats, catsL, bancos, procs, pcs }) {
   const { notify } = ctx;
@@ -280,7 +280,7 @@ function Contas({ ctx, pode, tipo, contas, setContas, filtro, setFiltro, orcs, c
   return (
     <div className="stack">
       {semCat > 0 && <div className="alerta-lance" style={{ background: "var(--amber-soft)", color: "var(--amber)", cursor: "pointer" }} onClick={() => { setCat("sem"); setFiltro("todas"); }}>{semCat} conta(s) sem conta do plano: escolha a conta na coluna “Conta do plano” para entrarem certo no DRE. Clique para ver.</div>}
-      {aConferir > 0 && filtro !== "conferir" && <div className="alerta-lance" style={{ background: "var(--amber-soft)", color: "var(--amber)", cursor: "pointer" }} onClick={() => setFiltro("conferir")}>{aConferir} conta(s) vindas do Ouro Web <b>a confirmar</b>: a situação (em aberto ou {T.feito.toLowerCase()}) é a do ERP, sem comprovante. A 🏦 Conciliação com o extrato confirma sozinha; ou confira e clique ✓ Confirmar. Clique para ver.</div>}
+      {aConferir > 0 && filtro !== "conferir" && <div className="alerta-lance" style={{ background: "var(--amber-soft)", color: "var(--amber)", cursor: "pointer" }} onClick={() => setFiltro("conferir")}>{aConferir} conta(s) importadas do sistema de gestão <b>a confirmar</b>: a situação (em aberto ou {T.feito.toLowerCase()}) é a do ERP, sem comprovante. A 🏦 Conciliação com o extrato confirma sozinha; ou confira e clique ✓ Confirmar. Clique para ver.</div>}
       <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <select className="input" style={{ width: "auto" }} value={filtro} onChange={(e) => setFiltro(e.target.value)} aria-label="Filtro">{FILTROS.map(([k, t]) => <option key={k} value={k}>{k === "pagas" ? `${T.feito}s` : t}</option>)}</select>
         <select className="input" style={{ width: "auto", maxWidth: 280 }} value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Conta do plano">
@@ -321,7 +321,7 @@ function Contas({ ctx, pode, tipo, contas, setContas, filtro, setFiltro, orcs, c
                       {jurosDe.get(c.id) && <div className="hint" style={{ color: "var(--red)", cursor: "pointer" }} title="Juros/multa lançados à parte na conta 4361 (clique para ver)" onClick={() => { setFiltro("todas"); setCat(""); setQ(jurosDe.get(c.id).documento); }}>+ juros {brl(jurosDe.get(c.id).valor)} → 4361</div>}
                       {tituloDeJuros(c) && <div className="hint" style={{ cursor: "pointer" }} title="Clique para ver o título" onClick={() => { const t = tituloDeJuros(c); setFiltro("todas"); setCat(""); setQ(t.documento || t.descricao || ""); }}>juros do título {brl(tituloDeJuros(c).valor)}</div>}</td>
                     <td>{c.forma}{c.linha_digitavel && <div><button type="button" className="linklike hint" style={{ background: "none", border: 0, padding: 0, cursor: "pointer", textDecoration: "underline" }} onClick={() => copiar(c.linha_digitavel)} title={c.linha_digitavel}>copiar linha</button></div>}</td>
-                    <td style={{ whiteSpace: "nowrap" }}><Situacao c={c} tipo={tipo} />{c.conferir && c.status !== "cancelado" && <div className="hint" style={{ color: "var(--amber)" }} title="Situação vinda do Ouro Web, ainda sem comprovante (extrato)">⚠ a confirmar</div>}{c.status === "pago" && c.pago_em && <div className="hint">em {dataBR(c.pago_em)}{c.banco_id && bancos.find((b) => b.id === c.banco_id) ? ` · ${bancos.find((b) => b.id === c.banco_id).nome}` : ""}</div>}</td>
+                    <td style={{ whiteSpace: "nowrap" }}><Situacao c={c} tipo={tipo} />{c.conferir && c.status !== "cancelado" && <div className="hint" style={{ color: "var(--amber)" }} title="Situação vinda do sistema de gestão, ainda sem comprovante (extrato)">⚠ a confirmar</div>}{c.status === "pago" && c.pago_em && <div className="hint">em {dataBR(c.pago_em)}{c.banco_id && bancos.find((b) => b.id === c.banco_id) ? ` · ${bancos.find((b) => b.id === c.banco_id).nome}` : ""}</div>}</td>
                     {pode && <td style={{ whiteSpace: "nowrap" }}>
                       {c.conferir && c.status !== "cancelado" && <button type="button" className="btn ghost sm" title="Conferi: a situação está certa" onClick={() => salvar(c.id, { conferir: false })}>✓ Confirmar</button>}
                       {c.status === "aberto" && <button type="button" className="btn sm" onClick={() => setBaixa({ id: c.id, data: hoje, valor: fmtIn(c.valor), banco: bancosAt.length === 1 ? bancosAt[0].id : "" })}>{T.fazer}</button>}
@@ -361,9 +361,10 @@ function Lancar({ ctx, clientes, orcs, semConta, catsL, procs, pcs, pag, rec, de
   const [tipo, setTipo] = useState("pagar");
   const pcsSemConta = pcs.filter((p) => !pag.some((c) => c.compra_pedido_id === p.id && c.status !== "cancelado"));
   const [modo, setModo] = useState("mao");
+  const ouro = conectorTem(ctx.conta, "ouroweb") ? [["ouro", "📊 Ouro Web (Excel)"]] : [];
   const modos = tipo === "receber"
-    ? [["orcamento", `🧾 De orçamento aprovado${semConta.length ? ` (${semConta.length})` : ""}`], ["boleto", "📄 PDF do boleto"], ["mao", "✍ À mão (privado ou licitação)"], ["ouro", "📊 Ouro Web (Excel)"]]
-    : [["mao", "✍ À mão"], ["boleto", "📄 PDF do boleto"], ["pedido", `🛒 De pedido de compra${pcsSemConta.length ? ` (${pcsSemConta.length})` : ""}`], ["ouro", "📊 Ouro Web (Excel)"]];
+    ? [["orcamento", `🧾 De orçamento aprovado${semConta.length ? ` (${semConta.length})` : ""}`], ["boleto", "📄 PDF do boleto"], ["mao", "✍ À mão (privado ou licitação)"], ...ouro]
+    : [["mao", "✍ À mão"], ["boleto", "📄 PDF do boleto"], ["pedido", `🛒 De pedido de compra${pcsSemConta.length ? ` (${pcsSemConta.length})` : ""}`], ...ouro];
   const fornecedores = useMemo(() => [...new Set(pag.map((c) => c.fornecedor_nome).concat(pcs.map((p) => p.fornecedor)).filter(Boolean))].sort(), [pag, pcs]);
   return (
     <div className="stack">
@@ -373,7 +374,7 @@ function Lancar({ ctx, clientes, orcs, semConta, catsL, procs, pcs, pag, rec, de
       {tipo === "receber" && modo === "mao" && <AMaoReceber ctx={ctx} clientes={clientes} catsL={catsL} procs={procs} depois={depois} />}
       {modo === "boleto" && <DeBoleto ctx={ctx} tipo={tipo} clientes={clientes} fornecedores={fornecedores} orcs={orcs} catsL={catsL} depois={depois} />}
       {tipo === "pagar" && modo === "mao" && <AMaoPagar ctx={ctx} fornecedores={fornecedores} catsL={catsL} depois={depois} />}
-      {modo === "ouro" && <ImportarOuro ctx={ctx} rec={rec} pag={pag} catsL={catsL} catRec={catPorCodigo(catsL, "101")} catCompra={catPorCodigo(catsL, "4628")} depois={depois} />}
+      {modo === "ouro" && ouro.length > 0 && <ImportarOuro ctx={ctx} rec={rec} pag={pag} catsL={catsL} catRec={catPorCodigo(catsL, "101")} catCompra={catPorCodigo(catsL, "4628")} depois={depois} />}
       {tipo === "pagar" && modo === "pedido" && <DePedidoCompra ctx={ctx} pcs={pcsSemConta} catsL={catsL} depois={depois} />}
     </div>
   );

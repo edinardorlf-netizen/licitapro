@@ -6,7 +6,7 @@
 // Tudo passa pela função licita-contas (o banco não deixa uma conta ver a outra).
 // =====================================================================
 import React, { useState, useEffect, useCallback } from "react";
-import { sb, chamarRobo, errMsg, PAPEIS, PERMISSOES, MODULOS, PACOTE_BASE, contaTem, temPerm, podeAlterar, fmtData } from "./util.js";
+import { sb, chamarRobo, errMsg, PAPEIS, PERMISSOES, MODULOS, CONECTORES, PACOTE_BASE, contaTem, temPerm, podeAlterar, fmtData } from "./util.js";
 import { codigoConta, LinkConta, prenderAparelho, useAparelho, lembrarEmpresas } from "./Acesso.jsx";
 import BuscarReceita from "./BuscarReceita.jsx";
 import { dadosProposta } from "./receita.js";
@@ -215,6 +215,33 @@ function ModulosConta({ conta, notify, recarregar }) {
   );
 }
 
+/* Conectores do cliente: funções ligadas a um sistema ou órgão específico (só a Auraxis liga; desligados em empresa nova) */
+function ConectoresConta({ conta, notify }) {
+  const [salvo, setSalvo] = useState(undefined);
+  const [sel, setSel] = useState([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { sb.rpc("ax_conectores", { p_conta: conta.id }).then(({ data, error }) => { if (error) return setSalvo(null); setSalvo(data || []); setSel(data || []); }); }, [conta.id]);
+  if (!salvo) return null;
+  const chave = (l) => [...l].sort().join();
+  const mudou = chave(sel) !== chave(salvo);
+  const salvar = async () => {
+    setBusy(true);
+    const { error } = await sb.rpc("ax_conectores_salvar", { p_conta: conta.id, p_lista: sel });
+    if (error) notify(errMsg(error)); else { setSalvo(sel); notify("Conectores salvos. Valem quando cada pessoa abrir o app de novo."); }
+    setBusy(false);
+  };
+  return (
+    <div className="card form">
+      <div className="card-h" style={{ marginBottom: 0 }}><h2>Conectores</h2><small>leitores de sistemas específicos</small></div>
+      <p className="hint" style={{ margin: 0 }}>Ligue só para a empresa que usa aquele sistema. Desligado, a tela some para ela; os dados já lançados ficam guardados.</p>
+      {CONECTORES.map((c) => (
+        <label key={c.id} className="toggle"><input type="checkbox" disabled={busy} checked={sel.includes(c.id)} onChange={(e) => setSel((s) => (e.target.checked ? [...s, c.id] : s.filter((x) => x !== c.id)))} /><span><b>{c.nome}</b> <span className="hint">{c.desc}</span></span></label>
+      ))}
+      <button type="button" className="btn" style={{ alignSelf: "flex-start" }} disabled={busy || !mudou} onClick={salvar}>{busy ? <span className="spin" /> : null}Salvar conectores</button>
+    </div>
+  );
+}
+
 /* O que a empresa vê no celular (a Auraxis escolhe; a ordem marcada é a ordem da barra; vazio = tudo o que funciona no celular) */
 const NO_CELULAR = [
   { id: "inicio", nome: "Início" }, { id: "radar", nome: "Busca de Editais" }, { id: "processos", nome: "Acompanhamento" }, { id: "robo", nome: "Lances" },
@@ -274,7 +301,7 @@ function NovaConta({ aoCriar, notify }) {
     <form className="card form" onSubmit={enviar} noValidate>
       <div className="card-h" style={{ marginBottom: 0 }}><h2>Nova empresa cliente</h2></div>
       <div className="fgrid">
-        <div className="field"><label htmlFor="nc-nome">Nome do cliente</label><input id="nc-nome" className="input" maxLength={120} value={f.nome} onChange={muda("nome")} placeholder="Ex.: Mirafarma" /></div>
+        <div className="field"><label htmlFor="nc-nome">Nome do cliente</label><input id="nc-nome" className="input" maxLength={120} value={f.nome} onChange={muda("nome")} placeholder="Ex.: Distribuidora Modelo" /></div>
         <div className="field"><label htmlFor="nc-cod">Código (para os aparelhos)</label><input id="nc-cod" className="input" maxLength={30} value={f.codigo} onChange={muda("codigo")} placeholder={codigoConta(f.nome) || "ex.: mirafarma"} /></div>
         <div className="field"><label htmlFor="nc-cnpj">CNPJ da empresa (opcional)</label><input id="nc-cnpj" className="input" inputMode="numeric" value={f.cnpj} onChange={muda("cnpj")} placeholder="00.000.000/0000-00" /></div>
         <div className="field"><label htmlFor="nc-razao">Razão social (opcional)</label><input id="nc-razao" className="input" maxLength={120} value={f.empresa_nome} onChange={muda("empresa_nome")} /></div>
@@ -347,6 +374,7 @@ function ContaAdmin({ conta, dono, notify, euEmail, onVoltar, recarregar, Empres
         </div>
       </div>
       {dono && <ModulosConta conta={conta} notify={notify} recarregar={recarregar} />}
+      {dono && <ConectoresConta conta={conta} notify={notify} />}
       <CelularConta conta={conta} notify={notify} />
       {dono && (
       <div className="card form">

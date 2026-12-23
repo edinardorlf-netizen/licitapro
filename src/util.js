@@ -92,6 +92,14 @@ export const MODULOS = [
   { id: "financeiro", nome: "Financeiro", desc: "Contas, fluxo de caixa, DRE e impostos" },
   { id: "site", nome: "Site (loja no Wix)", desc: "Preço e estoque da loja; precisa da chave do Wix da empresa", precisa: "orcamentos" },
 ];
+// Conectores por cliente (contas.conectores, só a Auraxis liga): funções ligadas a um sistema ou órgão específico.
+// Ficam desligados em toda empresa nova; ligar só para quem usa aquele sistema.
+export const CONECTORES = [
+  { id: "ouroweb", nome: "Importador do Ouro Web", desc: "Financeiro: lê os relatórios em Excel do ERP Ouro Web" },
+  { id: "anual", nome: "Análise por ano", desc: "Financeiro: comparação entre anos a partir das notas importadas do ERP" },
+  { id: "tce", nome: "Pagamentos dos órgãos (TCE-MG)", desc: "Conciliação: lê o arquivo de despesas do TCE de Minas Gerais" },
+];
+export const conectorTem = (conta, k) => !!(conta && Array.isArray(conta.conectores) && conta.conectores.includes(k));
 export const PACOTE_BASE = "Busca de Editais, Acompanhamento, Proposta, Lances, Contratos, Reequilíbrio, Agenda e Produtos";
 export function contaTem(modulos, k) {
   const m = MODULOS.find((x) => x.id === k);

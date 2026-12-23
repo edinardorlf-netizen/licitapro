@@ -2645,7 +2645,7 @@ function Acessos({ empresa, acessos, ax, notify, recarregar, equipe = [] }) {
             <div className="field"><label htmlFor={`ac-s-${empresa.id}`}>{f.existente ? "Nova senha (deixe em branco para manter)" : "Senha do portal"}</label>
               <input id={`ac-s-${empresa.id}`} name={`licitapro-senha-${empresa.id}`} className="input" type="password" autoComplete="new-password" value={f.senha} onChange={(e) => setF({ ...f, senha: e.target.value })} /></div>
             <div className="field"><label htmlFor={`ac-o-${empresa.id}`}>Observação <span style={{ fontWeight: 400, color: "var(--muted)" }}>(opcional)</span></label>
-              <input id={`ac-o-${empresa.id}`} className="input" value={f.observacao} onChange={(e) => setF({ ...f, observacao: e.target.value })} placeholder="Ex.: certificado digital do Marcio" /></div>
+              <input id={`ac-o-${empresa.id}`} className="input" value={f.observacao} onChange={(e) => setF({ ...f, observacao: e.target.value })} placeholder="Ex.: login do setor de licitações" /></div>
           </div>
           {err && <p className="err">{err}</p>}
           <div className="row-inline">

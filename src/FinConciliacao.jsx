@@ -7,7 +7,7 @@
 // Regras puras em conciliacao.js.
 // =====================================================================
 import React, { useState, useEffect, useMemo } from "react";
-import { sb, brl, errMsg } from "./util.js";
+import { sb, brl, errMsg, conectorTem } from "./util.js";
 import { todas } from "./dados.js";
 import PagamentosOrgaos from "./FinOrgaosTCE.jsx";
 import { dataBR } from "./orcamento.js";
@@ -320,8 +320,8 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, procs = [], c
           )}
         </>
       )}
-      {/* TCE-MG: só na conta da Mirafarma (decisão do dono, 14/12/2026) */}
-      {ctx.conta?.codigo === "mirafarma" && <PagamentosOrgaos ctx={ctx} pode={pode} rec={rec} bancos={bancos} recarregar={() => { recarregar(); carregar(); }} />}
+      {/* TCE-MG: conector que a Auraxis liga por empresa (contas.conectores) */}
+      {conectorTem(ctx.conta, "tce") && <PagamentosOrgaos ctx={ctx} pode={pode} rec={rec} bancos={bancos} recarregar={() => { recarregar(); carregar(); }} />}
       <OrigensConhecidas ctx={ctx} pode={pode} origensL={origensL} recarregar={carregarOrigens} rec={rec} procs={procs} />
     </div>
   );
@@ -397,7 +397,7 @@ function PreCadastro({ ctx, rec, procs, depois }) {
         ...procs.filter((p) => p.orgao).map((p) => ({ nome: p.orgao, municipio: p.municipio })),
       ];
       const { grupos, semCidade } = clientesPorCidade(clientes, cidades);
-      if (!grupos.length) throw new Error(`Nenhum cliente público de ${uf} encontrado. Importe os títulos do Ouro Web ou cadastre os processos antes.`);
+      if (!grupos.length) throw new Error(`Nenhum cliente público de ${uf} encontrado. Lance os títulos a receber ou cadastre os processos antes.`);
       const achados = new Map(), falhas = [];
       setProg({ feito: 0, total: grupos.length });
       for (let i = 0; i < grupos.length; i++) {
@@ -457,7 +457,7 @@ function PreCadastro({ ctx, rec, procs, depois }) {
       <p className="hint" style={{ margin: "6px 0 0" }}>
         Para cada cidade dos clientes públicos (títulos do Financeiro) e dos processos, busca na Receita todos os CNPJs públicos
         da cidade (município, câmara, fundos de saúde, assistência e educação, SAAE, fundações, hospitais, órgãos do estado…)
-        e liga cada um ao cliente daquela cidade. Importe antes os títulos do Ouro Web, para usar os nomes de cliente dele.
+        e liga cada um ao cliente daquela cidade. Lance antes os títulos a receber, para usar os nomes dos clientes.
       </p>
       {res && <div className="stack" style={{ gap: 6, marginTop: 6 }}>
         <div><b>{res.grupos.length} cidade(s)</b> · <b>{nCnpj} CNPJ(s)</b> públicos achados{res.falhas.length > 0 && <> · <span style={{ color: "var(--red)" }}>sem resposta: {res.falhas.join(", ")}</span></>}</div>

@@ -3665,3 +3665,7 @@ begin
   end if;
   return new;
 end $$;
+
+-- Migração conectores_por_empresa (23/12/2026): contas.conectores text[] not null default '{}' (ouroweb, anual, tce; só a Auraxis liga);
+-- ax_conectores(p_conta) / ax_conectores_salvar(p_conta, p_lista) (Auraxis, com registro); meu_acesso.conta.conectores.
+-- Texto completo em supabase/migracoes/conectores_por_empresa.sql.
