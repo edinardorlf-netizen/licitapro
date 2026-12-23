@@ -3671,3 +3671,5 @@ end $$;
 -- Texto completo em supabase/migracoes/conectores_por_empresa.sql.
 
 -- 23/12/2026: migração relatorios_pdv_e_preenchimento_a_mao (supabase/migracoes/): conector 'pdv' (PDFs do PDV em Estoque e Compras, só na Mirafarma) aceito em ax_conectores_salvar; RPC alterar_produto_venda(p jsonb) altera descrição, unidade, marca, saldo e custo (produto_custos fornecedor 'Manual') de produto de venda da própria conta.
+
+-- 23/12/2026: migração uso_cota (supabase/migracoes/): tabela uso_mensal (mes, conta, chamadas, bytes; sem regra, só funções), uso_registrar(p_chamadas, p_bytes) (app manda o que mediu; teto por chamada) e ax_uso() (Auraxis: chamadas agendadas do cron + app, saída de dados do app, tamanho do banco e dos arquivos, limites do plano).

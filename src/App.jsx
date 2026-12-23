@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from "react"
 import Simulador from "./Simulador.jsx";
 import RoboAoVivo from "./RoboAoVivo.jsx";
 import { Computadores, MeusProcessos, Metricas } from "./Arremate.jsx";
+import { estadoServico, ouvirServico, FORA_DO_AR } from "./servico.js";
 
 // Arremate Auraxis (03/12/2026, pedido do dono): o robô de lances é um app separado (arremate.html), com o mesmo
 // login e o mesmo banco do LicitaPro. Aqui no LicitaPro a aba Lances só leva até ele.
@@ -408,16 +409,41 @@ function useSession() {
   return [session, recovery, setRecovery];
 }
 
+/** Estado do servidor (servico.js): "ok" | "offline" | "fora" | "bloqueado" */
+function useServico() {
+  const [e, setE] = useState(estadoServico());
+  useEffect(() => ouvirServico(setE), []);
+  return e;
+}
+/** Faixa no alto quando o aparelho está sem internet ou o servidor está fora do ar (em vez de erro técnico) */
+function FaixaServico({ estado }) {
+  if (estado === "ok") return null;
+  const off = estado === "offline";
+  const txt = off ? "📡 Sem internet neste aparelho. O que você fizer agora pode não ser gravado."
+    : PAINEL && estado === "bloqueado" ? "⚠ O provedor do banco bloqueou o sistema por cota de uso (erro 402). Os clientes veem o aviso de “fora do ar”."
+    : `⚠ ${FORA_DO_AR}`;
+  return (
+    <div role="alert" style={{ position: "sticky", top: 0, zIndex: 9999, background: off ? "#FEF3C7" : "#FEE2E2", color: off ? "#92400E" : "#991B1B", borderBottom: `1px solid ${off ? "#F59E0B" : "#F87171"}`, padding: "10px 14px", fontWeight: 600, fontSize: 14, display: "flex", gap: 10, alignItems: "center", justifyContent: "center", flexWrap: "wrap", textAlign: "center" }}>
+      <span>{txt}</span>
+      {!off && <button type="button" className="btn ghost sm" onClick={() => location.reload()}>Tentar de novo</button>}
+    </div>
+  );
+}
+
 export default function App() {
   const [session, recovery, setRecovery] = useSession();
   // meu_acesso: { papel, auraxis, trocar_senha, nome, conta: { id, codigo, nome, logo } }
   const [acesso, setAcesso] = useState(undefined);
   const [toast, setToast] = useState("");
+  const avisar = useCallback((m) => setToast(errMsg(m)), []); // todo aviso passa pela tradução dos erros
+  const servico = useServico();
   const [hash, setHash] = useState(() => (typeof location !== "undefined" ? location.hash : ""));
   useEffect(() => { const f = () => setHash(location.hash); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); }, []);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(""), 3200); return () => clearTimeout(t); }, [toast]);
 
-  const conferir = useCallback(() => sb.rpc("meu_acesso").then(({ data, error }) => setAcesso(error ? { papel: null } : data || { papel: null })), []);
+  const conferir = useCallback(() => sb.rpc("meu_acesso").then(({ data, error }) => setAcesso(error ? (estadoServico() !== "ok" ? { fora: true } : { papel: null }) : data || { papel: null })), []);
+  // o servidor voltou: confere o acesso de novo sozinho
+  useEffect(() => { if (servico === "ok" && session && acesso && acesso.fora) conferir(); }, [servico]);
   useEffect(() => {
     if (!session) { setAcesso(undefined); return; }
     conferir();
@@ -449,22 +475,25 @@ export default function App() {
   let body;
   if (!sb) body = <div className="auth card empty"><b>Configuração ausente</b>Preencha o arquivo config.js.</div>;
   else if (vinc === "carregando") body = <div className="auth"><div className="empty">Preparando o acesso da empresa…</div></div>;
+  else if (vinc === "nao" && !session && servico !== "ok") body = <Aviso titulo={servico === "offline" ? "Sem internet" : "Sistema temporariamente fora do ar"} texto={servico === "offline" ? "Este aparelho está sem internet. Confira a conexão e abra o link de novo." : FORA_DO_AR} />;
   else if (vinc === "nao" && !session) body = <div className="auth" style={{ paddingInline: 16 }}><div className="card form"><b style={{ fontSize: 17 }}>Link desatualizado</b><p style={{ margin: 0 }}>Este link não abre nenhuma empresa. Ele pode ter sido trocado: peça o link novo a quem enviou.</p><button className="btn" onClick={() => { location.replace(location.pathname); }}>Ir para a entrada</button></div></div>;
   else if (session === undefined) body = <div className="auth"><div className="empty">Carregando…</div></div>;
   else if (!session) body = <Entrar painel={PAINEL} />;
-  else if (recovery) body = <NovaSenha onDone={() => setRecovery(false)} notify={setToast} />;
+  else if (recovery) body = <NovaSenha onDone={() => setRecovery(false)} notify={avisar} />;
   else if (acesso === undefined) body = <div className="auth"><div className="empty">Conferindo seu acesso…</div></div>;
+  else if (acesso.fora) body = <Aviso titulo={servico === "offline" ? "Sem internet" : "Sistema temporariamente fora do ar"} texto={servico === "offline" ? "Este aparelho está sem internet. Confira a conexão; o LicitaPro volta sozinho." : FORA_DO_AR} />;
   else if (acesso.trocar_senha) body = <TrocarSenha nome={acesso.nome} conta={acesso.conta} onFeito={() => { setToast("Senha criada. Bem-vindo(a)!"); conferir(); }} />;
   else if (PAINEL && !acesso.auraxis) body = <Aviso titulo="Este login não é da Auraxis" texto="O Painel Auraxis é só para a equipe da Auraxis. Para usar o sistema da sua empresa, abra o LicitaPro." />;
   else if (PAINEL && !acesso.auraxis_ok) body = <DuasEtapas email={session.user.email} onFeito={conferir} onVoltar={null} />;
-  else if (PAINEL) body = <PainelAuraxis notify={setToast} papel={acesso.auraxis_papel} Empresas={Empresas} Telegram={Telegram} onVoltar={null} />;
+  else if (PAINEL) body = <PainelAuraxis notify={avisar} papel={acesso.auraxis_papel} Empresas={Empresas} Telegram={Telegram} onVoltar={null} />;
   else if (acesso.auraxis && !acesso.papel) body = <Aviso titulo="Use o Painel Auraxis" texto="O administrador Auraxis entra pelo programa Painel Auraxis, não pelo LicitaPro." />;
   else if (!acesso.papel) body = <SemAcesso email={session.user.email} />;
-  else body = <Painel session={session} papel={acesso.papel} acesso={acesso} abrirAuraxis={null} notify={setToast} />;
+  else body = <Painel session={session} papel={acesso.papel} acesso={acesso} abrirAuraxis={null} notify={avisar} />;
 
   return (
     <>
       <style>{css}</style>
+      <FaixaServico estado={servico} />
       {body}
       {toast && <div className="toast" role="status">{toast}</div>}
     </>

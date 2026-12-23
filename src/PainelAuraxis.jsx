@@ -402,6 +402,58 @@ function ContaAdmin({ conta, dono, notify, euEmail, onVoltar, recarregar, Empres
   );
 }
 
+/* ---------------- Uso do mês contra a cota do provedor (aviso aos 50% e 80%) ---------------- */
+const tam = (b) => (b >= 1073741824 ? `${(b / 1073741824).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} GB` : `${Math.round(b / 1048576).toLocaleString("pt-BR")} MB`);
+const milhar = (n) => Math.round(n).toLocaleString("pt-BR");
+/** Linhas do quadro: uso atual, limite e, no que zera todo mês, a previsão para o fim do mês. Função pura. */
+export function linhasDeUso(u) {
+  const L = u.limites || {}, fr = Math.min(1, Math.max(0.03, Number(u.fracao) || 1));
+  const cham = Number(u.agendadas || 0) + Number(u.app_chamadas || 0);
+  const linhas = [
+    { k: "chamadas", nome: "Chamadas às funções", uso: cham, lim: L.chamadas, fmt: milhar, mensal: true, obs: `${milhar(u.agendadas || 0)} agendadas + ${milhar(u.app_chamadas || 0)} do app` },
+    { k: "saida", nome: "Saída de dados", uso: Number(u.app_bytes || 0), lim: L.saida, fmt: tam, mensal: true, obs: "medida pelo app aberto nos aparelhos" },
+    { k: "banco", nome: "Tamanho do banco", uso: Number(u.banco || 0), lim: L.banco, fmt: tam },
+    { k: "arquivos", nome: "Arquivos guardados", uso: Number(u.arquivos || 0), lim: L.arquivos, fmt: tam },
+  ];
+  return linhas.map((l) => {
+    const pct = l.lim ? (l.uso / l.lim) * 100 : 0;
+    const prev = l.mensal ? pct / fr : pct;
+    const pior = Math.max(pct, prev);
+    return { ...l, pct, prev, nivel: pior >= 80 ? "vermelho" : pior >= 50 ? "amarelo" : "verde" };
+  });
+}
+function UsoCota({ notify }) {
+  const [u, setU] = useState(null);
+  const [aberto, setAberto] = useState(false);
+  useEffect(() => { sb.rpc("ax_uso").then(({ data, error }) => { if (error) notify(errMsg(error)); else setU(data); }); }, []);
+  if (!u) return null;
+  const linhas = linhasDeUso(u);
+  const COR = { verde: "#15803D", amarelo: "#B45309", vermelho: "#B91C1C" };
+  const pior = linhas.some((l) => l.nivel === "vermelho") ? "vermelho" : linhas.some((l) => l.nivel === "amarelo") ? "amarelo" : "verde";
+  const alerta = linhas.filter((l) => l.nivel !== "verde");
+  const mostrar = aberto || pior !== "verde";
+  return (
+    <div className="card stack" style={{ gap: 8, marginBottom: 12, borderColor: COR[pior], background: pior === "vermelho" ? "#FEF2F2" : pior === "amarelo" ? "#FFFBEB" : undefined }}>
+      <div className="row-inline" style={{ gap: 10, justifyContent: "space-between", flexWrap: "wrap" }}>
+        <b style={{ color: COR[pior] }}>{pior === "vermelho" ? "🔴 Uso do mês: perto do limite (80% ou mais)" : pior === "amarelo" ? "🟡 Uso do mês: passou da metade do limite" : "🟢 Uso do mês dentro do limite"}</b>
+        {pior === "verde" && <button type="button" className="btn ghost sm" onClick={() => setAberto((v) => !v)}>{aberto ? "Fechar" : "Ver detalhes"}</button>}
+      </div>
+      {alerta.length > 0 && <span className="hint">Atenção em: {alerta.map((l) => l.nome.toLowerCase()).join(", ")}. Passando de 100% em chamadas ou saída de dados, o provedor bloqueia o sistema para todos os clientes até o mês virar.</span>}
+      {mostrar && linhas.map((l) => (
+        <div key={l.k} className="stack" style={{ gap: 3 }}>
+          <div className="row-inline" style={{ gap: 8, justifyContent: "space-between", flexWrap: "wrap", fontSize: 14 }}>
+            <span><b>{l.nome}</b> <span className="hint">{l.fmt(l.uso)} de {l.fmt(l.lim)}{l.obs ? ` · ${l.obs}` : ""}</span></span>
+            <span style={{ color: COR[l.nivel], fontWeight: 700 }}>{Math.round(l.pct)}%{l.mensal ? <span className="hint" style={{ fontWeight: 400 }}> · previsão no fim do mês {Math.round(l.prev)}%</span> : null}</span>
+          </div>
+          <div style={{ height: 8, borderRadius: 6, background: "var(--line-2)", overflow: "hidden" }}><div style={{ width: `${Math.min(100, l.pct)}%`, height: "100%", background: COR[l.nivel] }} /></div>
+        </div>
+      ))}
+      {mostrar && <span className="hint">Estimativa do LicitaPro (mês que começa em {String(u.mes).split("-").reverse().join("/")}); não conta os robôs nem uma função chamando outra. O número oficial fica no painel do provedor.{u.medido_desde ? "" : " A saída de dados e as chamadas do app começam a ser medidas quando os aparelhos abrirem esta versão."}</span>}
+      {mostrar && (u.por_conta || []).length > 0 && <span className="hint">Por empresa (app): {u.por_conta.map((c) => `${c.conta} ${tam(Number(c.bytes))} · ${milhar(c.chamadas)} chamadas`).join(" | ")}</span>}
+    </div>
+  );
+}
+
 export default function PainelAuraxis({ notify, onVoltar, papel, Empresas, Telegram }) {
   const dono = papel === "dono";
   const [aba, setAba] = useState("clientes");
@@ -420,6 +472,7 @@ export default function PainelAuraxis({ notify, onVoltar, papel, Empresas, Teleg
           <button className="btn ghost" onClick={() => sb.auth.signOut()}>Sair</button>
         </div>
       </div>
+      {!conta && <UsoCota notify={notify} />}
       {!conta && (
         <div className="seg" role="tablist" style={{ marginBottom: 12 }}>
           {[["clientes", "Clientes"], ["admins", "Administradores Auraxis"], ["registro", "Registro de atividades"]].map(([k, n]) => (

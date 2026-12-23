@@ -1,9 +1,11 @@
 import { createClient } from "@supabase/supabase-js";
+import { buscar, ligarServico, FORA_DO_AR } from "./servico.js";
 
 const cfg = (typeof window !== "undefined" && window.LICITAPRO_CONFIG) || {};
 export const sb = cfg.url && cfg.key
-  ? createClient(cfg.url, cfg.key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: typeof window !== "undefined" && window.ARREMATE ? "arremate-auth" : typeof window !== "undefined" && window.PAINEL ? "painel-auth" : "licitapro-auth" } })
+  ? createClient(cfg.url, cfg.key, { global: { fetch: buscar }, auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: typeof window !== "undefined" && window.ARREMATE ? "arremate-auth" : typeof window !== "undefined" && window.PAINEL ? "painel-auth" : "licitapro-auth" } })
   : null;
+if (sb) ligarServico(sb);
 export const appUrl = () => (typeof location !== "undefined" ? `${location.origin}${location.pathname}` : "");
 
 export const PORTAIS = {
@@ -183,15 +185,45 @@ export function valorMinimo({ custo, frete, impostos_pct, margem_pct }) {
   return Math.round((c / (1 - p)) * 10000) / 10000;
 }
 
+const ERROS_PT = [
+  [/JWT expired|token is expired|Auth session missing|session_not_found|refresh_token_not_found|Invalid Refresh Token|Invalid JWT/i, "Sua sessão venceu. Saia e entre de novo."],
+  [/violates foreign key/i, "Este registro está em uso em outro lugar e não pode ser apagado ou alterado assim."],
+  [/violates not-null|null value in column/i, "Falta preencher um campo obrigatório."],
+  [/violates check constraint/i, "Um dos valores informados não é aceito."],
+  [/violates unique constraint/i, "Já existe um registro igual a este."],
+  [/invalid input (syntax|value)/i, "Um dos valores foi digitado num formato inválido."],
+  [/value too long/i, "Um dos textos é grande demais para o campo."],
+  [/out of range/i, "Um dos números é grande demais."],
+  [/statement timeout|canceling statement|timed out|\btimeout\b/i, "A operação demorou demais. Tente de novo em instantes."],
+  [/non-2xx status code|FunctionsHttpError|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time/i, "O servidor não conseguiu concluir o pedido. Tente de novo em instantes."],
+  [/Could not find the (function|table|column|relation)|schema cache|does not exist/i, "Esta parte ainda não está disponível no servidor. Avise a Auraxis."],
+  [/multiple \(or no\) rows|PGRST116|\bno rows\b/i, "Registro não encontrado."],
+  [/should be different from the old/i, "A senha nova precisa ser diferente da atual."],
+  [/weak password|Password is known|pwned/i, "Senha fraca demais. Escolha outra."],
+  [/Invalid TOTP|\bmfa\b|challenge (has )?expired|factor/i, "Código de verificação inválido ou vencido."],
+  [/User not found|user_not_found/i, "Usuário não encontrado."],
+  [/not authorized|not allowed|unauthorized|forbidden/i, "Sem autorização para isso. Saia e entre de novo."],
+  [/payload too large|exceeded the maximum|too large|maximum allowed size/i, "O arquivo é grande demais."],
+  [/aborted|AbortError/i, "A operação foi interrompida. Tente de novo."],
+  [/bucket not found|object not found|\bnot found\b/i, "Não encontrado."],
+];
 export function errMsg(e) {
   const m = (e && (e.message || e.error_description || e.erro)) || String(e || "");
+  if (/Service for this project is restricted|exceed_\w+_quota|Payment Required/i.test(m)) return FORA_DO_AR;
   if (/Invalid login/i.test(m)) return "E-mail ou senha incorretos.";
   if (/Email not confirmed/i.test(m)) return "Confirme seu e-mail pelo link que enviamos antes de entrar.";
+  if (/duplicate key value/i.test(m)) return "Já existe um registro igual a este.";
   if (/already registered|already exists/i.test(m)) return "Este e-mail já tem conta. Use “Entrar”.";
   if (/Password should be|at least 6/i.test(m)) return "A senha precisa ter pelo menos 6 caracteres.";
-  if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return "Sem conexão com o servidor. Confira a internet e tente de novo.";
+  if (/Failed to fetch|NetworkError|Load failed|Failed to send a request to the Edge Function|FunctionsFetchError|FunctionsRelayError/i.test(m)) return "Sem conexão com o servidor. Confira a internet e tente de novo.";
   if (/rate limit|too many/i.test(m)) return "Muitas tentativas seguidas. Aguarde alguns minutos.";
   if (/row-level security|permission denied/i.test(m)) return "Seu perfil não tem permissão para isso.";
+  for (const [re, pt] of ERROS_PT) if (re.test(m)) return pt;
+  // sobrou mensagem técnica em inglês: o detalhe vai para o console (suporte), a pessoa lê em português
+  if (m && !/[áàâãéêíóôõúç]/i.test(m) && /\b(the|is not|error|failed|invalid|unexpected|cannot|could not|undefined|null|not found|missing|unable|denied|exceeded|required)\b/i.test(m)) {
+    try { console.warn("[LicitaPro] erro técnico:", m); } catch (x) { /* ignora */ }
+    return "Algo deu errado. Tente de novo; se continuar, avise a Auraxis.";
+  }
   return m || "Algo deu errado. Tente de novo.";
 }
 
