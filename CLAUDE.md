@@ -1,5 +1,7 @@
 # LicitaPro · um sistema Auraxis — guia para o Claude Code
 
+**Divisão dos projetos (23/12/2026, decisão do dono):** este projeto é o **produto LicitaPro**, para todas as empresas. O trabalho da Mirafarma como cliente (dados, conciliação, relatórios, site da Mednorte, modelos dela) fica no projeto `Documents\mirafarma-cliente`, que não mexe no código. Tudo continua num sistema e num banco só. Regra do produto: as funções são de todos; modelos, planilhas, documentos e padrões são de cada empresa (os da Mirafarma ficam só na conta dela). O robô de lances vai virar projeto próprio. Ao terminar uma etapa, mostrar ao dono a próxima e esperar o sim.
+
 Leia isto primeiro. É a passagem de bastão da conversa no claude.ai para o Claude Code no computador do dono do projeto.
 
 ## Quem usa e para quê
