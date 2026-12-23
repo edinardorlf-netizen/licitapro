@@ -207,7 +207,7 @@ function ModulosConta({ conta, notify, recarregar }) {
     <div className="card form">
       <div className="card-h" style={{ marginBottom: 0 }}><h2>Módulos</h2><small>o que esta empresa tem</small></div>
       <p className="hint" style={{ margin: 0 }}><b>Todas as empresas têm:</b> {PACOTE_BASE}.</p>
-      {MODULOS.map((m) => (
+      {MODULOS.filter((m) => !m.exclusivo || conta.modulos.includes(m.id)).map((m) => (
         <label key={m.id} className="toggle"><input type="checkbox" disabled={busy} checked={sel.includes(m.id)} onChange={(e) => marcar(m, e.target.checked)} /><span><b>{m.nome}</b> <span className="hint">{m.desc}</span></span></label>
       ))}
       <button type="button" className="btn" style={{ alignSelf: "flex-start" }} disabled={busy || !mudou} onClick={salvar}>{busy ? <span className="spin" /> : null}Salvar módulos</button>

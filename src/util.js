@@ -92,7 +92,7 @@ export const MODULOS = [
   { id: "orcamentos", nome: "Orçamentos", desc: "Venda para clientes particulares e estoque" },
   { id: "prospeccao", nome: "Prospecção", desc: "Busca de novos clientes", precisa: "orcamentos" },
   { id: "financeiro", nome: "Financeiro", desc: "Contas, fluxo de caixa, DRE e impostos" },
-  { id: "site", nome: "Site (loja no Wix)", desc: "Preço e estoque da loja; precisa da chave do Wix da empresa", precisa: "orcamentos" },
+  { id: "site", nome: "Site (loja no Wix)", desc: "Preço e estoque da loja; precisa da chave do Wix da empresa", precisa: "orcamentos", exclusivo: true }, // não é oferecido: só aparece na empresa que já tem (o banco recusa nas outras)
 ];
 // Conectores por cliente (contas.conectores, só a Auraxis liga): funções ligadas a um sistema ou órgão específico.
 // Ficam desligados em toda empresa nova; ligar só para quem usa aquele sistema.
