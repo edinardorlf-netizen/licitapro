@@ -3,7 +3,7 @@
 // Substitui a planilha "Planilha de OFs para pedido":
 //  • 📤 Relatório: o PDF "Relatório de Itens Pendentes de Saldo" do PDV (um por categoria) vira linhas
 //    de compra (OF, pedido de venda, município, descritivo, UN, qtde, venda), ligadas ao produto pelo código.
-//  • 📋 Pedidos: a tabela da aba "Mirafarma" (custo digitado → markup colorido → reequilíbrio), mais itens
+//  • 📋 Pedidos: a tabela de pedidos da planilha antiga (custo digitado → markup colorido → reequilíbrio), mais itens
 //    adicionados de um contrato (órgão → contrato → item).
 //  • 💬 Cotação: planilha para os fornecedores, leitura das planilhas devolvidas e comparativo de preços.
 //  • 🧾 Pedido de compra: fornecedor vencedor → itens → rascunho/aprovado → PDF/Excel (compras_pedidos).
@@ -145,7 +145,7 @@ async function lerPlanilhaFornecedor(buf) {
   throw new Error("Não achei o cabeçalho da cotação (Item · Valor unit.) nesta planilha.");
 }
 
-/** Planilha igual à aba "Mirafarma" da planilha antiga, com as cores do markup */
+/** Planilha igual à de pedidos da planilha antiga, com as cores do markup */
 async function planilhaCompras(linhas) {
   const ExcelJS = await carregarExcel();
   const wb = new ExcelJS.Workbook();
@@ -389,7 +389,7 @@ export default function Demandas({ ctx }) {
 }
 
 // ---------------------------------------------------------------------
-// 📋 Pedidos (aba "Mirafarma" da planilha)
+// 📋 Pedidos
 // ---------------------------------------------------------------------
 function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCotacao, recarregar, setLinhas, pedidosC = [], hist = new Map(), ultDe = () => null, abrirPc }) {
   const pcPorId = useMemo(() => new Map(pedidosC.map((p) => [p.id, p])), [pedidosC]);

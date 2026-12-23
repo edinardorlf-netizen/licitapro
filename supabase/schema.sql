@@ -3679,3 +3679,5 @@ end $$;
 -- 23/12/2026: migração limpeza_do_que_e_antigo: função limpar_antigos() + cron 'licita-limpar-antigos' (30 7 * * * UTC = 04:30 de Brasília). Apaga o chat comum de processos encerrados com sessão há mais de 90 dias e os editais 'novo' sem processo encerrados há mais de 7 dias (fora das categorias) ou 30 dias (dentro). Arquivo em supabase/migracoes/.
 
 -- 23/12/2026: migração site_so_para_quem_ja_tem: trigger contas_site_exclusivo (o módulo 'site' não entra em conta que ainda não o tem).
+
+-- 23/12/2026: migração gatilhos_sem_chamada_direta (revoke execute das funções de gatilho para public/anon/authenticated). Função de gatilho nova: fazer o mesmo revoke.

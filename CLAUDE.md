@@ -266,6 +266,7 @@ Menu na ordem do trabalho. **Feito (fase 1):** Busca (= Radar, sem mudança) →
 - Teste de isolamento (cada login de cada empresa contra todas as tabelas, numa transação desfeita): nenhuma linha de outra empresa. Repetir depois de mudanças grandes no banco.
 - Migração `protecao_dados`: o programa do robô (`robo_arquivos`) só a Auraxis publica; a tabela `equipe` pelo app só bloqueia/libera (o resto pela `licita-contas`, que só troca senha de login interno da própria empresa); sem login nenhuma tabela/função (só `conta_publica`); funções novas não ficam abertas a todos por padrão.
 - `licita-contas` v12 publicada com o código inteiro (não pelo import do GitHub).
+- **Repetido em 23/12/2026** (12 logins, 5 empresas, 624 consultas + arquivos + sem login): nenhuma linha de outra empresa; sem login, nada. Revisão dos avisos de segurança do Supabase: nenhum erro; funções de gatilho perderam a chamada direta (migração `gatilhos_sem_chamada_direta`; função de gatilho nova: mesmo `revoke`). Ficam para o dono decidir: proteção contra senha vazada (Supabase → Authentication, plano pago) e apagar as tabelas de rascunho do Site (`_bkp_site_produtos_0712/0912`, `_cand_site`, `_lab`, `_map_site`, `_par_site`, fechadas por RLS).
 - Funções novas: sempre `security definer` + `set search_path` + checagem de `minha_conta()`/permissão; nunca aceitar id de conta vindo do app.
 
 ## Fase 1 da profissionalização (14/12/2026, pedido do dono)

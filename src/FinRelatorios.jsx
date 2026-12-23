@@ -1,7 +1,7 @@
 // =====================================================================
 // LicitaPro · Financeiro completo (04/12/2026, pedido do dono): 📊 Métricas · 💵 Fluxo de caixa · 📈 DRE ·
 // ⚙ Plano de contas e bancos. Regras em financeiro.js (montarDRE, fluxoCaixa, metricas, saldosBancos).
-// DRE pensado a partir do LojaPro (analises.js), com o plano de contas do sistema de gestão da Mirafarma.
+// DRE pensado a partir do LojaPro (analises.js), com o plano de contas escolhido pela empresa.
 // =====================================================================
 import React, { useState, useMemo, useRef } from "react";
 import { sb, brl, errMsg } from "./util.js";

@@ -302,7 +302,7 @@ function NovaConta({ aoCriar, notify }) {
       <div className="card-h" style={{ marginBottom: 0 }}><h2>Nova empresa cliente</h2></div>
       <div className="fgrid">
         <div className="field"><label htmlFor="nc-nome">Nome do cliente</label><input id="nc-nome" className="input" maxLength={120} value={f.nome} onChange={muda("nome")} placeholder="Ex.: Distribuidora Modelo" /></div>
-        <div className="field"><label htmlFor="nc-cod">Código (para os aparelhos)</label><input id="nc-cod" className="input" maxLength={30} value={f.codigo} onChange={muda("codigo")} placeholder={codigoConta(f.nome) || "ex.: mirafarma"} /></div>
+        <div className="field"><label htmlFor="nc-cod">Código (para os aparelhos)</label><input id="nc-cod" className="input" maxLength={30} value={f.codigo} onChange={muda("codigo")} placeholder={codigoConta(f.nome) || "ex.: nomedaempresa"} /></div>
         <div className="field"><label htmlFor="nc-cnpj">CNPJ da empresa (opcional)</label><input id="nc-cnpj" className="input" inputMode="numeric" value={f.cnpj} onChange={muda("cnpj")} placeholder="00.000.000/0000-00" /></div>
         <div className="field"><label htmlFor="nc-razao">Razão social (opcional)</label><input id="nc-razao" className="input" maxLength={120} value={f.empresa_nome} onChange={muda("empresa_nome")} /></div>
         <div className="field"><label htmlFor="nc-cid">Cidade</label><input id="nc-cid" className="input" maxLength={80} value={f.cidade} onChange={muda("cidade")} /></div>
