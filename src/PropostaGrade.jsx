@@ -12,7 +12,7 @@ import { lerVencedores, ehNossa, marcaProvavel } from "./vencedores.js";
 
 const c2 = (v) => Math.round(v * 100) / 100;
 
-export default function PropostaGrade({ p, itens, pode, notify, onSaved, ganhos = [], podeGanhos, onGanho, onMudouGanhos, empresas = [] }) {
+export default function PropostaGrade({ p, itens, pode, notify, onSaved, ganhos = [], podeGanhos, onGanho, onMudouGanhos, empresas = [], uf = "" }) {
   const [baixando, setBaixando] = useState(false);
   // Relatório "Vencedores" do PCP (PDF): lê, mostra o que é nosso e marca em "🏆 Vencemos" depois da revisão
   const [venc, setVenc] = useState(null); // { arquivo, linhas: [...], outros, avisos }
@@ -122,7 +122,7 @@ export default function PropostaGrade({ p, itens, pode, notify, onSaved, ganhos 
     if (lista.some((i) => !(Number(i.vu) > 0))) return notify("Há item vencido sem valor final: preencha antes de baixar.");
     setBaixando(true);
     try {
-      const r = await gerarEBaixar({ p, tipo: "ajustada", lista });
+      const r = await gerarEBaixar({ p, tipo: "ajustada", lista, uf });
       notify(`Proposta ajustada gerada: ${r.qtd} ${r.qtd === 1 ? "item" : "itens"}, total ${brl(r.total)}. Confira no Word antes de enviar.`);
     } catch (e) { notify(errMsg(e)); }
     setBaixando(false);

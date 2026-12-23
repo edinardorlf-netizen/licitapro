@@ -3681,3 +3681,5 @@ end $$;
 -- 23/12/2026: migração site_so_para_quem_ja_tem: trigger contas_site_exclusivo (o módulo 'site' não entra em conta que ainda não o tem).
 
 -- 23/12/2026: migração gatilhos_sem_chamada_direta (revoke execute das funções de gatilho para public/anon/authenticated). Função de gatilho nova: fazer o mesmo revoke.
+
+-- 23/12/2026: migração modelos_da_empresa: tabela empresa_modelos (conta_id pk, dados jsonb; equipe lê, administrador altera). Arquivo em supabase/migracoes/.

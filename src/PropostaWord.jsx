@@ -10,7 +10,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { sb, brl, errMsg, fmtData } from "./util.js";
 import {
   COLUNAS_OPCIONAIS, MARCADORES_OBRIGATORIOS, carregarModelo, carregarDadosEmpresa, conferirModelo, bytesParaB64,
-  camposPadrao, itensDaProposta, itensDaAjustada, montarProposta, nomeArquivoProposta, baixarDocx,
+  camposPadrao, itensDaProposta, itensDaAjustada, montarProposta, nomeArquivoProposta, baixarDocx, ufDaConta,
 } from "./propostaWord.js";
 
 const CAMPOS_EMPRESA = [
@@ -40,6 +40,7 @@ export default function PropostaWord({ p, itens, ganhos, ctx, salvar }) {
   const [rascEmp, setRascEmp] = useState(null);
   const inp = useRef(null);
   const opcoes = (p.proposta_opcoes && p.proposta_opcoes.colunas) || {};
+  const uf = ufDaConta(ctx.config);
 
   const recarregar = async () => {
     if (!p.empresa_id) { setModeloInfo(null); setEmp({}); return; }
@@ -69,7 +70,7 @@ export default function PropostaWord({ p, itens, ganhos, ctx, salvar }) {
     setBusy(tipo);
     try {
       const modelo = await carregarModelo(p.empresa_id);
-      const campos = { ...camposPadrao({ ...p, numero_processo: proc }, emp || {}) };
+      const campos = { ...camposPadrao({ ...p, numero_processo: proc }, emp || {}, uf) };
       const r = montarProposta({ modelo, emp: emp || {}, tipo, campos, itens: lista, opcoes });
       baixarDocx(r.bytes, nomeArquivoProposta(p, tipo));
       notify(`${tipo === "ajustada" ? "Proposta ajustada" : "Proposta"} gerada: ${r.qtd} ${r.qtd === 1 ? "item" : "itens"}, total ${brl(r.total)}. Confira no Word antes de enviar.`);
@@ -118,15 +119,15 @@ export default function PropostaWord({ p, itens, ganhos, ctx, salvar }) {
         <h2>📄 Proposta em Word</h2>
         {modeloInfo && <span className="hint">Modelo: {modeloInfo.nome || "proposta"} · {fmtData(modeloInfo.atualizado_em)}</span>}
       </div>
-      {modeloInfo === null && <div className="alerta-lance ruim" role="alert">O modelo Word da proposta ainda não foi enviado para esta empresa.{admin ? " Envie em “Modelo e dados da empresa”, abaixo." : " Peça ao administrador."}</div>}
-      {emp && faltaEmp.length > 0 && modeloInfo && <div className="alerta-lance ruim" role="alert">Faltam dados da empresa na proposta ({faltaEmp.join(", ")}).{admin ? " Preencha em “Modelo e dados da empresa”." : " Peça ao administrador."}</div>}
+      {modeloInfo === null && p.empresa_id && <div className="hint">Modelo: <b>inicial da Auraxis</b>.{admin ? " Para usar o Word da empresa, envie em “Modelo e dados da empresa”, abaixo." : ""}</div>}
+      {emp && p.empresa_id && faltaEmp.length > 0 && modeloInfo !== undefined && <div className="alerta-lance ruim" role="alert">Faltam dados da empresa na proposta ({faltaEmp.join(", ")}).{admin ? " Preencha em “Modelo e dados da empresa”." : " Peça ao administrador."}</div>}
 
       <div className="row-inline" style={{ gap: 14, flexWrap: "wrap", alignItems: "flex-end" }}>
         <div className="field" style={{ margin: 0 }}>
           <label htmlFor="pw-proc">Nº do processo licitatório</label>
           <input id="pw-proc" className="input" style={{ width: 170 }} value={proc} onChange={(e) => setProc(e.target.value)} onBlur={gravarProc} placeholder="Ex.: 177/2026" />
         </div>
-        <div className="hint" style={{ paddingBottom: 8 }}>{camposPadrao(p, emp || {}).modalidade}{camposPadrao(p, emp || {}).srp ? " · Registro de Preços" : ""} · nº <b>{camposPadrao(p, emp || {}).pregao || "—"}</b> · Validade: <b>{camposPadrao(p, emp || {}).validade}</b>{p.validade_dias ? " (do edital)" : ""}</div>
+        <div className="hint" style={{ paddingBottom: 8 }}>{camposPadrao(p, emp || {}, uf).modalidade}{camposPadrao(p, emp || {}, uf).srp ? " · Registro de Preços" : ""} · nº <b>{camposPadrao(p, emp || {}, uf).pregao || "—"}</b> · Validade: <b>{camposPadrao(p, emp || {}, uf).validade}</b>{p.validade_dias ? " (do edital)" : ""}</div>
       </div>
 
       <div className="row-inline" style={{ gap: 14, flexWrap: "wrap" }}>
@@ -137,7 +138,7 @@ export default function PropostaWord({ p, itens, ganhos, ctx, salvar }) {
       </div>
 
       <div className="row-inline" style={{ gap: 10, flexWrap: "wrap" }}>
-        <button type="button" className="btn" onClick={() => gerar("inicial")} disabled={!!busy || !modeloInfo || !cotados.length}>
+        <button type="button" className="btn" onClick={() => gerar("inicial")} disabled={!!busy || modeloInfo === undefined || !cotados.length}>
           {busy === "inicial" ? <span className="spin" /> : null}📄 Gerar PROPOSTA ({cotados.length} {cotados.length === 1 ? "item" : "itens"} · {brl(totCot)})
         </button>
       </div>
@@ -159,11 +160,11 @@ export default function PropostaWord({ p, itens, ganhos, ctx, salvar }) {
           <summary style={{ cursor: "pointer" }}><b>⚙ Modelo e dados da empresa</b> <span className="hint">(só o administrador)</span></summary>
           <div className="stack" style={{ gap: 10, marginTop: 10 }}>
             <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
-              {modeloInfo && <button type="button" className="btn ghost sm" onClick={baixarModelo}>📥 Baixar modelo atual</button>}
-              <button type="button" className="btn ghost sm" onClick={() => inp.current && inp.current.click()} disabled={!!busy}>{busy === "modelo" ? <span className="spin" /> : null}📤 {modeloInfo ? "Trocar modelo" : "Enviar modelo"} (.docx)</button>
+              <button type="button" className="btn ghost sm" onClick={baixarModelo}>📥 Baixar modelo atual</button>
+              <button type="button" className="btn ghost sm" onClick={() => inp.current && inp.current.click()} disabled={!!busy}>{busy === "modelo" ? <span className="spin" /> : null}📤 {modeloInfo ? "Trocar modelo" : "Enviar o modelo da empresa"} (.docx)</button>
               <input ref={inp} type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style={{ display: "none" }} onChange={enviarModelo} />
             </div>
-            <p className="hint" style={{ margin: 0 }}>O modelo é o Word da empresa com marcadores no lugar do que muda ({MARCADORES_OBRIGATORIOS.slice(0, 4).join(", ")}…). Para mudar o texto fixo, baixe o modelo atual, edite no Word sem apagar os marcadores e envie de volta. O modelo e os dados abaixo ficam só no banco do LicitaPro.</p>
+            <p className="hint" style={{ margin: 0 }}>Sem modelo próprio, a proposta sai no modelo inicial da Auraxis. O modelo é um Word com marcadores no lugar do que muda ({MARCADORES_OBRIGATORIOS.slice(0, 4).join(", ")}…). Para mudar o texto fixo, baixe o modelo atual, edite no Word sem apagar os marcadores e envie de volta. O modelo e os dados abaixo ficam só no banco do LicitaPro.</p>
             <div className="grid2" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 10 }}>
               {CAMPOS_EMPRESA.map(([k, t]) => (
                 <div key={k} className="field" style={{ margin: 0 }}>

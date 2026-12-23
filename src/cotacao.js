@@ -1,7 +1,7 @@
 // =====================================================================
 // LicitaPro · planilha de cotação (Excel)
 //
-// Gera e lê a planilha padrão da empresa (modelo PE 039/2026), com 3 abas:
+// Gera e lê a planilha de cotação, com 3 abas (as opções de cada empresa vêm de empresa_modelos.dados.cotacao):
 //   Planilha de Lançamento · Proposta Ajustada · Documentos
 // Nenhum dado pessoal sai daqui: o layout está no código, os dados vêm do banco.
 // A biblioteca de Excel (ExcelJS) só é baixada quando alguém usa a planilha,
@@ -37,8 +37,6 @@ const AZUL = "FF1F4E78";
 const AZUL2 = "FF17365D";
 const CINZA = "FFEDEDED";
 const MOEDA = '"R$" #,##0.00';
-const MARKUP = 1; // markup padrão do modelo (100%)
-const MARKUP_MIN = 0.25; // markup mínimo do modelo (25%)
 const fill = (argb) => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
 const borda = { top: { style: "thin", color: { argb: "FFBFBFBF" } }, left: { style: "thin", color: { argb: "FFBFBFBF" } }, bottom: { style: "thin", color: { argb: "FFBFBFBF" } }, right: { style: "thin", color: { argb: "FFBFBFBF" } } };
 
@@ -82,12 +80,16 @@ function cabecalho(ws, linha, titulos, cor) {
 }
 
 /** Gera o .xlsx do processo. `itens` = os que a empresa vai disputar (ou todos). Devolve um Blob. */
-export async function gerarPlanilha(p, itens, docs = []) {
-  // Markups do processo (os que vieram na última planilha enviada); sem eles, os do modelo (100% / 25%)
+export async function gerarPlanilha(p, itens, docs = [], modelos = {}) {
+  // Markups: os do processo (vieram na última planilha enviada); sem eles, os da empresa (Ajustes → Modelos da empresa).
+  // Sem nenhum, a planilha sai sem fórmula: valor unitário e lance mínimo são digitados.
   const opc = (p && p.proposta_opcoes) || {};
-  const mk = opc.markup || {};
-  const MK = Number.isFinite(Number(mk.padrao)) && mk.padrao !== null ? Number(mk.padrao) : MARKUP;
-  const MK_MIN = Number.isFinite(Number(mk.minimo)) && mk.minimo !== null ? Number(mk.minimo) : MARKUP_MIN;
+  const cot = (modelos && modelos.cotacao) || {};
+  const mk = opc.markup || {}, mkEmp = cot.markup || {};
+  const numOuNulo = (...vs) => { for (const v of vs) if (v !== null && v !== undefined && v !== "" && Number.isFinite(Number(v))) return Number(v); return null; };
+  const MK = numOuNulo(mk.padrao, mkEmp.padrao);
+  const MK_MIN = numOuNulo(mk.minimo, mkEmp.minimo);
+  const comAnvisa = !!cot.anvisa || !!(opc.colunas && opc.colunas.anvisa) || itens.some((i) => i.anvisa);
   const ExcelJS = await carregarExcel();
   const wb = new ExcelJS.Workbook();
   wb.creator = "LicitaPro";
@@ -101,7 +103,7 @@ export async function gerarPlanilha(p, itens, docs = []) {
   ws.columns = COLS.map((c) => ({ width: c.w }));
   ws.getCell("A1").value = tituloProc(p);
   ws.getCell("A1").font = { bold: true, size: 13 };
-  ws.getCell("A2").value = "AMARELO = preencher. Proposta: custo + markup (H2); mínimo: custo + markup mínimo (H3). Pode digitar por cima. Após vencer, marque S em “Vencido?” e informe o valor unitário final em “Valor vencido”. O lance mínimo aqui é sugestão: o valor mínimo do robô é confirmado no LicitaPro.";
+  ws.getCell("A2").value = "AMARELO = preencher. " + (MK != null || MK_MIN != null ? "Proposta: custo + markup (H2); mínimo: custo + markup mínimo (H3). Pode digitar por cima. " : "Digite o valor unitário de cada item. ") + "Após vencer, marque S em “Vencido?” e informe o valor unitário final em “Valor vencido”. O lance mínimo aqui é sugestão: o valor mínimo do robô é confirmado no LicitaPro.";
   ws.getCell("A2").font = { italic: true, color: { argb: "FF595959" } };
   ws.getCell("A3").value = "Não altere as colunas Item e Qtd. Depois de preencher, envie esta planilha no LicitaPro (aba Itens → Enviar planilha preenchida).";
   ws.getCell("A3").font = { italic: true, color: { argb: "FF595959" } };
@@ -114,11 +116,9 @@ export async function gerarPlanilha(p, itens, docs = []) {
   ws.getCell("M2").value = { formula: `SUM(${faixa("preco_total")})` };
   ws.getCell("M2").numFmt = MOEDA;
   // Markups do modelo da empresa: valor unitário = custo × (1 + H2); lance mínimo = custo × (1 + H3)
-  ws.getCell("G2").value = "Markup padrão:";
-  ws.getCell("H2").value = MK;
-  ws.getCell("G3").value = "Markup mínimo:";
-  ws.getCell("H3").value = MK_MIN;
-  ["H2", "H3"].forEach((a) => { ws.getCell(a).numFmt = "0%"; ws.getCell(a).fill = fill(AMARELO); ws.getCell(a).border = borda; });
+  if (MK != null) { ws.getCell("G2").value = "Markup padrão:"; ws.getCell("H2").value = MK; }
+  if (MK_MIN != null) { ws.getCell("G3").value = "Markup mínimo:"; ws.getCell("H3").value = MK_MIN; }
+  [MK != null && "H2", MK_MIN != null && "H3"].filter(Boolean).forEach((a) => { ws.getCell(a).numFmt = "0%"; ws.getCell(a).fill = fill(AMARELO); ws.getCell(a).border = borda; });
   ["G2", "G3", "I2", "I3", "L2"].forEach((a) => (ws.getCell(a).font = { bold: true }));
   // linha de exemplo (igual ao modelo)
   const ex = ["EX.", "(linha de exemplo – não é item do edital)", 10, "UN", 15, 150, "MarcaX", 12.5, 13.8, "", "", "80000000000", "", "cotação fornecedor Z"];
@@ -134,7 +134,7 @@ export async function gerarPlanilha(p, itens, docs = []) {
     const custo = it.custo != null ? Number(it.custo) : null;
     const pu = it.preco_unit != null ? Number(it.preco_unit) : null;
     const vm = it.valor_minimo != null ? Number(it.valor_minimo) : (it.piso_sugerido != null ? Number(it.piso_sugerido) : null);
-    const pelaFormula = (salvo, mk) => salvo == null || (custo != null && Math.abs(salvo - Math.round(custo * (1 + mk) * 100) / 100) < 0.005);
+    const pelaFormula = (salvo, mk) => mk != null && (salvo == null || (custo != null && Math.abs(salvo - Math.round(custo * (1 + mk) * 100) / 100) < 0.005));
     const fCusto = (h) => ({ formula: `IF(${letra("custo")}${n}="","",ROUND(${letra("custo")}${n}*(1+$H$${h}),2))` });
     const v = {
       numero: it.numero, descricao: it.descricao || "", quantidade: it.quantidade != null ? Number(it.quantidade) : null,
@@ -161,6 +161,8 @@ export async function gerarPlanilha(p, itens, docs = []) {
   });
   ws.autoFilter = { from: { row: LIN_CAB, column: 1 }, to: { row: LIN_CAB, column: COLS.length } };
   ws.getColumn(COLS.length + 1).hidden = true;
+  // Coluna do registro na ANVISA: só para a empresa que usa (ou quando o processo/os itens já têm); escondida, continua sendo lida
+  if (!comAnvisa) ws.getColumn(COLS.findIndex((c) => c.k === "anvisa") + 1).hidden = true;
   // Formatação condicional do modelo: linha verde quando Vencido = S; valor vencido em vermelho se faltar
   const lv = letra("vencido"), lvv = letra("valor_vencido");
   ws.addConditionalFormatting({ ref: `${lv}${LIN_1}:${letra("obs_exigencia")}${ult}`, rules: [{ type: "expression", priority: 5, formulae: [`$${lv}${LIN_1}="S"`], style: { fill: { type: "pattern", pattern: "solid", bgColor: { argb: "FFE2EFDA" } } } }] });

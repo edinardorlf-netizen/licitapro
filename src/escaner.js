@@ -96,16 +96,14 @@ export async function montarPdf(paginas) {
 }
 
 /** Lista de documentos do cadastro a partir do texto dos Ajustes ("*" = obrigatório, "[validade]" = pede validade) */
+// Lista inicial, neutra: cada empresa ajusta a sua em Orçamentos → Ajustes (licenças do seu ramo etc.)
 export const DOCS_PADRAO = [
   "* Cartão CNPJ",
   "* Inscrição Estadual (ou declaração de isento)",
-  "* Alvará / Licença Sanitária (Vigilância Sanitária) [validade]",
-  "Alvará de funcionamento (Prefeitura) [validade]",
-  "* Registro do responsável técnico (CRO / CRM / CRF / CRMV) [validade]",
   "Contrato social ou requerimento de empresário",
   "* Documento do responsável legal (RG/CNH e CPF)",
   "Comprovante de endereço",
-  "AFE / AE (Anvisa), se tiver",
+  "Alvará de funcionamento (Prefeitura) [validade]",
   "Ficha cadastral assinada",
 ];
 export function lerDocs(linhas) {

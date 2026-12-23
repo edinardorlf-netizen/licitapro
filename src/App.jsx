@@ -23,6 +23,8 @@ function LinkArremate() {
 }
 
 import CotacaoPainel from "./CotacaoPainel.jsx";
+import ModelosEmpresa from "./ModelosEmpresa.jsx";
+import { ufDaConta } from "./propostaWord.js";
 import PropostaGrade from "./PropostaGrade.jsx";
 import PropostaWord from "./PropostaWord.jsx";
 import Catalogo, { MarkupMinimo } from "./Catalogo.jsx";
@@ -619,6 +621,7 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   const [equipe, setEquipe] = useState([]);
   const [config, setConfig] = useState(null);
   const [empresas, setEmpresas] = useState([]);
+  const [modelos, setModelos] = useState({}); // modelos e padrões da empresa (empresa_modelos.dados)
   const celular = useCelular();
   const email = session.user.email.toLowerCase();
   const eu = equipe.find((p) => p.email === email);
@@ -633,18 +636,20 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   const pode = podeEquipe && !celular; // edição completa só no computador
 
   const carregar = useCallback(async () => {
-    const [p, nv, eq, cf, em] = await Promise.all([
+    const [p, nv, eq, cf, em, mo] = await Promise.all([
       sb.from("processos").select(PROC_COLS).order("data_sessao", { ascending: true, nullsFirst: false }),
       sb.rpc("nao_vistas"),
       sb.from("equipe").select("*").order("nome"),
       sb.from("config").select("*").eq("id", 1).single(),
       sb.from("empresas").select("*").order("nome"),
+      sb.from("empresa_modelos").select("dados").maybeSingle(),
     ]);
     if (!p.error) setProcs(p.data);
     if (!nv.error) setNaoVistas(Object.fromEntries((nv.data || []).map((r) => [r.processo_id, r])));
     if (!eq.error) setEquipe(eq.data);
     if (!cf.error) setConfig(cf.data);
     if (!em.error) setEmpresas(em.data || []);
+    if (!mo.error) setModelos((mo.data && mo.data.dados) || {});
   }, []);
 
   // Só as bolinhas de "não visto" (1 consulta), no lugar da carga inteira.
@@ -732,7 +737,7 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   const soIcones = false;
   const fixas = abas.length <= 5 ? abas : noCel ? abas.filter((t) => t.id !== "ajustes").slice(0, 4) : abas.filter((t) => BNAV_FIXAS.includes(t.id)).slice(0, 4);
   const outras = abas.filter((t) => !fixas.includes(t));
-  const ctx = { session, email, papel, admin, perm, alt, modulo, pode, podeEquipe, celular, equipe, config, empresas, procs, naoVistas, carregar, carregarVistas, notify, abrir, ir, setConfig, conta, abrirAuraxis };
+  const ctx = { session, email, papel, admin, perm, alt, modulo, pode, podeEquipe, celular, equipe, config, empresas, procs, naoVistas, carregar, carregarVistas, notify, abrir, ir, setConfig, conta, abrirAuraxis, modelos, setModelos };
   // Aba sem permissão (ex.: link antigo): vai para a primeira liberada
   useEffect(() => {
     if (!admin && !eu) return; // ainda carregando a equipe
@@ -2179,7 +2184,7 @@ function Processo({ id, ctx, onBack, abaInicial }) {
             <label className="toggle"><input type="checkbox" checked={soMeus} onChange={(e) => setSoMeus(e.target.checked)} />Só os que vamos disputar</label>
           </div>
           <p className="hint" style={{ marginBottom: 12 }}>Marque os itens que a empresa vai disputar e baixe a planilha de cotação com eles. A planilha preenchida, preço, marca, Anvisa e itens vencidos ficam na aba{!ctx.celular && itens.length > 0 ? <> <button type="button" className="linkbtn" onClick={() => setAba("proposta")}>📝 Proposta</button></> : " Proposta"}; o valor mínimo (piso) é digitado em Lances, quando o processo entra em disputa.</p>
-          {!ctx.celular && itens.length > 0 && <CotacaoPainel p={p} itens={itens} pode={podeProp} notify={notify} onMudou={carregar} modo="baixar" />}
+          {!ctx.celular && itens.length > 0 && <CotacaoPainel p={p} itens={itens} pode={podeProp} notify={notify} onMudou={carregar} modo="baixar" modelos={ctx.modelos} />}
           {!itens.length ? <div className="empty">Os itens aparecem aqui depois da primeira verificação.</div> : (
             <div className="stack" style={{ gap: 10 }}>
               {(soMeus ? meus : itens).map((it) => <Item key={it.id} it={it} pode={podeProp} notify={notify} ganho={ganhos.find((g) => g.numero === it.numero)} onSaved={(n) => setItens((l) => l.map((x) => (x.id === n.id ? n : x)))} />)}
@@ -2190,8 +2195,8 @@ function Processo({ id, ctx, onBack, abaInicial }) {
       )}
 
       {aba === "edital" && <LeituraEdital p={p} pode={podeProp} notify={notify} salvar={salvar} />}
-      {aba === "proposta" && !ctx.celular && itens.length > 0 && <CotacaoPainel p={p} itens={itens} pode={podeProp} notify={notify} onMudou={carregar} modo="enviar" onProposta={() => { const el = document.getElementById("proposta-word"); if (el) el.scrollIntoView({ behavior: "smooth" }); }} />}
-      {aba === "proposta" && !ctx.celular && itens.length > 0 && <PropostaGrade p={p} empresas={ctx.empresas} itens={itens} pode={podeProp} podeGanhos={podeGanhos} ganhos={ganhos} onGanho={marcarGanho} notify={notify} onSaved={(n) => setItens((l) => l.map((x) => (x.id === n.id ? n : x)))} onMudouGanhos={carregar} />}
+      {aba === "proposta" && !ctx.celular && itens.length > 0 && <CotacaoPainel p={p} itens={itens} pode={podeProp} notify={notify} onMudou={carregar} modo="enviar" modelos={ctx.modelos} onProposta={() => { const el = document.getElementById("proposta-word"); if (el) el.scrollIntoView({ behavior: "smooth" }); }} />}
+      {aba === "proposta" && !ctx.celular && itens.length > 0 && <PropostaGrade p={p} empresas={ctx.empresas} uf={ufDaConta(ctx.config)} itens={itens} pode={podeProp} podeGanhos={podeGanhos} ganhos={ganhos} onGanho={marcarGanho} notify={notify} onSaved={(n) => setItens((l) => l.map((x) => (x.id === n.id ? n : x)))} onMudouGanhos={carregar} />}
       {aba === "proposta" && !ctx.celular && <div id="proposta-word"><PropostaWord p={p} itens={itens} ganhos={ganhos} ctx={ctxProp} salvar={salvar} /></div>}
 
       {aba === "ganhos" && podeProp && ganhos.length > 0 && (
@@ -2467,6 +2472,7 @@ function Ajustes({ ctx }) {
     <div className="stack">
       <div className="top"><div><h1>Ajustes</h1><p>Empresas, acessos, categorias do radar, equipe e avisos</p></div></div>
       <Empresas ctx={ctx} />
+      <ModelosEmpresa ctx={ctx} />
       <CategoriasAjustes pode={ctx.alt("radar") && !ctx.celular} notify={notify} />
       <div className="grid2">
         <div className="stack">

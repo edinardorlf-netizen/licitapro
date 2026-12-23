@@ -85,9 +85,19 @@ export const bytesParaB64 = (u8) => { let s = ""; const passo = 0x8000; for (let
 export async function carregarModelo(empresaId) {
   const { data, error } = await sb.from("modelos_documentos").select("arquivo,nome,atualizado_em").eq("empresa_id", empresaId).eq("tipo", "proposta").maybeSingle();
   if (error) throw error;
-  if (!data) throw new Error("O modelo Word da proposta ainda não foi enviado. Peça ao administrador para enviar em “Modelo da proposta”.");
+  if (!data) return modeloInicial(); // empresa sem modelo próprio usa o modelo inicial da Auraxis
   return b64ParaBytes(data.arquivo);
 }
+// Modelo inicial (neutro, sem dado de empresa): vem do site, gerado por scripts/gerar-modelo-proposta.mjs
+export async function modeloInicial() {
+  const url = new URL((window.SITE_BASE || "") + "modelos-padrao/proposta.docx", location.href).href;
+  let r;
+  try { r = await fetch(url, { cache: "no-cache" }); } catch { throw new Error("Não foi possível baixar o modelo inicial da proposta. Confira a internet e tente de novo."); }
+  if (!r.ok) throw new Error("Não foi possível baixar o modelo inicial da proposta. Tente de novo; se continuar, avise a Auraxis.");
+  return new Uint8Array(await r.arrayBuffer());
+}
+// Estado da empresa para o órgão da proposta: só quando a empresa trabalha num estado só
+export const ufDaConta = (config) => { const l = config && config.ufs && config.ufs.length ? config.ufs : config && config.uf ? [config.uf] : []; return l.length === 1 ? l[0] : ""; };
 export async function carregarDadosEmpresa(empresaId) {
   const { data, error } = await sb.from("empresa_proposta").select("dados").eq("empresa_id", empresaId).maybeSingle();
   if (error) throw error;
@@ -119,11 +129,11 @@ export function modalidadeProposta(m) {
   return "PREGÃO ELETRÔNICO";
 }
 
-export function camposPadrao(p, emp) {
+export function camposPadrao(p, emp, uf = "") {
   let orgao = String(p.orgao || "").toUpperCase().trim();
   const mun = String(p.municipio || "").toUpperCase().trim();
   if (mun && !orgao.includes(mun)) orgao = `${orgao} – ${mun}`;
-  if (!/\bMG\s*$/.test(orgao)) orgao += " - MG";
+  if (uf && !new RegExp("\\b" + uf + "\\s*$").test(orgao)) orgao += " - " + uf;
   const dias = Number(p.validade_dias) || Number(emp.validade_dias) || 60;
   return {
     orgao,
@@ -288,12 +298,12 @@ export function baixarDocx(bytes, nome) {
 }
 
 // Gera e baixa a proposta de um processo (usado na aba Proposta: botão da PROPOSTA e coluna "🏆 Vencemos").
-export async function gerarEBaixar({ p, tipo, lista }) {
+export async function gerarEBaixar({ p, tipo, lista, uf = "" }) {
   if (!p.empresa_id) throw new Error("Escolha a empresa do processo antes de gerar a proposta.");
   if (!lista.length) throw new Error(tipo === "ajustada" ? "Marque em “🏆 Vencemos” os itens que a empresa ganhou." : "Nenhum item com valor unitário: lance os preços ou envie a planilha de cotação.");
   const [modelo, emp] = await Promise.all([carregarModelo(p.empresa_id), carregarDadosEmpresa(p.empresa_id).catch(() => ({}))]);
   const opcoes = (p.proposta_opcoes && p.proposta_opcoes.colunas) || {};
-  const r = montarProposta({ modelo, emp: emp || {}, tipo, campos: camposPadrao(p, emp || {}), itens: lista, opcoes });
+  const r = montarProposta({ modelo, emp: emp || {}, tipo, campos: camposPadrao(p, emp || {}, uf), itens: lista, opcoes });
   baixarDocx(r.bytes, nomeArquivoProposta(p, tipo));
   return r;
 }

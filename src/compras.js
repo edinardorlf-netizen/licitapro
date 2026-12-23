@@ -11,7 +11,9 @@ export function categoriasDaConta(usadas) {
   const saude = u.some((c) => c !== "Outros" && CATEGORIAS_COMPRA.includes(c));
   return [...new Set([...(saude ? CATEGORIAS_COMPRA : ["Geral", "Outros"]), ...u])];
 }
-export const CONDICOES = ["", "A VISTA", "FATURA", "GU"];
+// Condições de pagamento sugeridas no pedido de compra: as da empresa (Ajustes → Modelos da empresa) ou estas
+export const CONDICOES_PADRAO = ["A VISTA", "A PRAZO"];
+export const condicoesDaConta = (modelos) => { const l = modelos && modelos.compras && modelos.compras.condicoes; return Array.isArray(l) && l.length ? l : CONDICOES_PADRAO; };
 
 const n = (v) => (v == null || v === "" ? null : Number(v));
 

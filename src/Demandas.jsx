@@ -18,7 +18,7 @@ import { paginasPdf, abasExcel, linhasCsv, textoArquivo } from "./estoque.js";
 import { lerPedidosPlanilha, COLUNAS_PEDIDOS } from "./comprasPlanilha.js";
 import { lerRelatorioPendentes, unidadesDoItem } from "./comprasRelatorio.js";
 import {
-  categoriasDaConta, CONDICOES, markup, faixa, COR, TINTA, ARGB, reequilibrio, observacaoReeq, municipioCurto,
+  categoriasDaConta, condicoesDaConta, markup, faixa, COR, TINTA, ARGB, reequilibrio, observacaoReeq, municipioCurto,
   semAcento, pendente, totalVenda, totalCusto, agruparParaCotar, resumo, gastos, chaveItem, historicoCompras, comprasDoItem, ultimaCompraDe, fatorDaUnidade,
 } from "./compras.js";
 
@@ -1272,7 +1272,7 @@ function NovoPedidoCompra({ ctx, hist = new Map(), ultDe = () => null, registrar
                   <input className="input" value={dados[k]} list={k === "condicao" ? "lp-condicoes" : undefined} onChange={(e) => setDados((d) => ({ ...d, [k]: e.target.value }))} /></label>
               ))}
             </div>
-            <datalist id="lp-condicoes">{CONDICOES.filter(Boolean).map((c) => <option key={c} value={c} />)}</datalist>
+            <datalist id="lp-condicoes">{condicoesDaConta(ctx.modelos).map((c) => <option key={c} value={c} />)}</datalist>
             <label className="stack" style={{ gap: 4 }}><span className="hint">Observações</span>
               <textarea className="input" rows={2} value={dados.obs} onChange={(e) => setDados((d) => ({ ...d, obs: e.target.value }))} /></label>
             <div className="row-inline" style={{ gap: 10, flexWrap: "wrap" }}>
