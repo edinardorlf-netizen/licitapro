@@ -3675,3 +3675,5 @@ end $$;
 -- 23/12/2026: migração uso_cota (supabase/migracoes/): tabela uso_mensal (mes, conta, chamadas, bytes; sem regra, só funções), uso_registrar(p_chamadas, p_bytes) (app manda o que mediu; teto por chamada) e ax_uso() (Auraxis: chamadas agendadas do cron + app, saída de dados do app, tamanho do banco e dos arquivos, limites do plano).
 
 -- 23/12/2026: migrações acompanhar_sem_chamada_a_toa (tabela fontes_pausa; o cron licita-acompanhar só chama a função se há processo na hora e o PNCP não está em pausa) e recarga_so_do_que_mudou (coluna mexido_em + trigger marcar_mexido em fin_receber, fin_pagar, fin_extrato_linhas, compras_linhas e produtos). Arquivos em supabase/migracoes/.
+
+-- 23/12/2026: migração limpeza_do_que_e_antigo: função limpar_antigos() + cron 'licita-limpar-antigos' (30 7 * * * UTC = 04:30 de Brasília). Apaga o chat comum de processos encerrados com sessão há mais de 90 dias e os editais 'novo' sem processo encerrados há mais de 7 dias (fora das categorias) ou 30 dias (dentro). Arquivo em supabase/migracoes/.
