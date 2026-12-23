@@ -6,7 +6,7 @@
 // =====================================================================
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { sb, brl, errMsg, conectorTem } from "./util.js";
-import { todas } from "./dados.js";
+import { todas, leitorIncremental, porCampos } from "./dados.js";
 import { paginasPdf } from "./estoque.js";
 import { parcelas as parcelasDaCondicao, dataBR, nOrc } from "./orcamento.js";
 import { FORMAS, hojeISO, somaDiasISO, difDias, situacao, SITUACAO, analisar, lerBoleto, soDigitos, nomeCategoria, jurosPorTitulo } from "./financeiro.js";
@@ -65,12 +65,21 @@ export default function Financeiro({ ctx }) {
   const [verRec, setVerRec] = useState("lista");
   const [erro, setErro] = useState("");
 
-  const carregar = async () => {
+  // Títulos: a 1ª leitura traz tudo; depois de cada ação só vem o que mudou (antes eram ~3 MB a cada baixa).
+  // O resto (plano de contas, bancos, clientes…) só é lido de novo quando pedido com carregar(true).
+  const lerRec = useRef(null), lerPag = useRef(null), leuResto = useRef(false);
+  if (!lerRec.current) { lerRec.current = leitorIncremental("fin_receber", { ordenar: porCampos("vencimento", "id") }); lerPag.current = leitorIncremental("fin_pagar", { ordenar: porCampos("vencimento", "id") }); }
+  const carregar = async (tudo) => {
     try {
       const opc = async (f) => { try { return await f(); } catch { return []; } };
+      if (tudo !== true && leuResto.current) {
+        const [r, p] = await Promise.all([lerRec.current(), lerPag.current()]);
+        setRec(r); setPag(p); setErro("");
+        return;
+      }
       const [r, p, c, b, o, cl, pc, pr] = await Promise.all([
-        todas(() => sb.from("fin_receber").select("*").order("vencimento")),
-        todas(() => sb.from("fin_pagar").select("*").order("vencimento")),
+        lerRec.current(),
+        lerPag.current(),
         todas(() => sb.from("fin_categorias").select("*").order("ordem")),
         todas(() => sb.from("fin_bancos").select("*").order("nome")),
         opc(() => todas(() => sb.from("orcamentos").select("id,numero,data,data_resposta,cliente_id,cliente_nome,cliente_doc,condicao,status,total").order("numero", { ascending: false }))),
@@ -78,7 +87,7 @@ export default function Financeiro({ ctx }) {
         opc(() => todas(() => sb.from("compras_pedidos").select("id,numero,fornecedor,status,total,condicao,aprovado_em").eq("status", "aprovado").order("numero", { ascending: false }))),
         opc(() => todas(() => sb.from("processos").select("id,orgao,numero,etapa,municipio,cnpj").order("data_sessao", { ascending: false }), 3000)),
       ]);
-      setRec(r); setPag(p); setCats(c); setBancos(b); setOrcs(o); setClientes(cl); setPcs(pc); setProcs(pr); setErro("");
+      setRec(r); setPag(p); setCats(c); setBancos(b); setOrcs(o); setClientes(cl); setPcs(pc); setProcs(pr); setErro(""); leuResto.current = true;
     } catch (e) { setErro(errMsg(e)); setRec((x) => x || []); }
   };
   useEffect(() => { carregar(); }, []);
@@ -128,7 +137,7 @@ export default function Financeiro({ ctx }) {
       {sub === "pagar" && <Contas ctx={ctx} pode={pode} tipo="pagar" contas={pag} setContas={setPag} filtro={filtroP} setFiltro={setFiltroP} orcs={orcs} cats={cats} catsL={catsL} bancos={bancos} procs={procs} pcs={pcs} />}
       {sub === "conciliacao" && <Conciliacao ctx={ctx} pode={pode} bancos={bancos} rec={rec} pag={pag} procs={procs} catsL={catsL} recarregar={carregar} irPlano={() => setSub("plano")} />}
       {sub === "lancar" && pode && <Lancar ctx={ctx} clientes={clientes} orcs={orcs} semConta={a.semConta} catsL={catsL} procs={procs} pcs={pcs} pag={pag} rec={rec} depois={carregar} />}
-      {sub === "plano" && <PlanoBancos ctx={ctx} pode={pode} cats={catsL} setCats={setCats} bancos={bancos} recarregar={carregar} />}
+      {sub === "plano" && <PlanoBancos ctx={ctx} pode={pode} cats={catsL} setCats={setCats} bancos={bancos} recarregar={() => carregar(true)} />}
       {!pode && <p className="hint">Seu perfil (ou este aparelho) só consulta o financeiro. Lançar e dar baixa é no computador, por quem tem “Altera” em Financeiro.</p>}
     </div>
   );

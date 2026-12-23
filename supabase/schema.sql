@@ -3673,3 +3673,5 @@ end $$;
 -- 23/12/2026: migração relatorios_pdv_e_preenchimento_a_mao (supabase/migracoes/): conector 'pdv' (PDFs do PDV em Estoque e Compras, só na Mirafarma) aceito em ax_conectores_salvar; RPC alterar_produto_venda(p jsonb) altera descrição, unidade, marca, saldo e custo (produto_custos fornecedor 'Manual') de produto de venda da própria conta.
 
 -- 23/12/2026: migração uso_cota (supabase/migracoes/): tabela uso_mensal (mes, conta, chamadas, bytes; sem regra, só funções), uso_registrar(p_chamadas, p_bytes) (app manda o que mediu; teto por chamada) e ax_uso() (Auraxis: chamadas agendadas do cron + app, saída de dados do app, tamanho do banco e dos arquivos, limites do plano).
+
+-- 23/12/2026: migrações acompanhar_sem_chamada_a_toa (tabela fontes_pausa; o cron licita-acompanhar só chama a função se há processo na hora e o PNCP não está em pausa) e recarga_so_do_que_mudou (coluna mexido_em + trigger marcar_mexido em fin_receber, fin_pagar, fin_extrato_linhas, compras_linhas e produtos). Arquivos em supabase/migracoes/.

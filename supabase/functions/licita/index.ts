@@ -43,6 +43,32 @@ const NOVOS_DESDE = "2026-11-24T00:00:00-03:00";
 let lastPncp = 0;
 let pncpBloqueado = false;
 let lastPcp = 0;
+let pcpBloqueado = false;
+
+// Toda consulta a uma fonte de fora tem prazo: portal que não responde não segura a execução inteira (23/12/2026).
+const PRAZO_FONTE = 25_000;
+async function buscarFonte(nome: string, url: string, init: RequestInit = {}): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(PRAZO_FONTE) });
+  } catch (e) {
+    const n = (e as Error)?.name || "";
+    if (n === "TimeoutError" || n === "AbortError") throw new Error(`${nome} demorou para responder; tentaremos de novo mais tarde.`);
+    throw new Error(`${nome} está fora do ar; tentaremos de novo mais tarde.`);
+  }
+}
+// Pausa pedida por uma fonte (resposta 429): fica gravada em fontes_pausa, para as próximas execuções (e o
+// agendador) não baterem de novo antes da hora. O tempo vem do cabeçalho Retry-After; sem ele, 10 minutos.
+async function pausarFonte(fonte: string, r: Response) {
+  const ra = Number(r.headers.get("retry-after"));
+  const min = Math.min(60, Math.max(5, isFinite(ra) && ra > 0 ? Math.ceil(ra / 60) : 10));
+  try { await db.from("fontes_pausa").upsert({ fonte, ate: new Date(Date.now() + min * 60e3).toISOString(), motivo: "429" }); } catch (_) { /* segue */ }
+}
+async function fontePausada(fonte: string): Promise<boolean> {
+  try {
+    const { data } = await db.from("fontes_pausa").select("ate").eq("fonte", fonte).maybeSingle();
+    return !!(data && new Date(data.ate).getTime() > Date.now());
+  } catch (_) { return false; }
+}
 
 async function pncpGet(path: string): Promise<any> {
   if (pncpBloqueado) throw new Limite("PNCP pediu para esperar");
@@ -50,8 +76,8 @@ async function pncpGet(path: string): Promise<any> {
   const wait = lastPncp + 4500 - Date.now();
   if (wait > 0) await sleep(wait);
   lastPncp = Date.now();
-  const r = await fetch(PNCP + path, { headers: { Accept: "application/json", "User-Agent": UA } });
-  if (r.status === 429) { pncpBloqueado = true; throw new Limite("PNCP pediu para esperar"); }
+  const r = await buscarFonte("O PNCP", PNCP + path, { headers: { Accept: "application/json", "User-Agent": UA } });
+  if (r.status === 429) { pncpBloqueado = true; await pausarFonte("pncp", r); throw new Limite("PNCP pediu para esperar"); }
   if (r.status === 204 || r.status === 404) return null;
   if (!r.ok) throw new Error(`PNCP respondeu ${r.status}`);
   const t = await r.text();
@@ -59,10 +85,12 @@ async function pncpGet(path: string): Promise<any> {
 }
 
 async function pcpGet(path: string): Promise<any> {
+  if (pcpBloqueado) throw new Error("O Portal de Compras Públicas pediu uma pausa; tentaremos de novo mais tarde.");
   const wait = lastPcp + 700 - Date.now();
   if (wait > 0) await sleep(wait);
   lastPcp = Date.now();
-  const r = await fetch(PCP_API + path, { headers: { Accept: "application/json", "User-Agent": UA } });
+  const r = await buscarFonte("O Portal de Compras Públicas", PCP_API + path, { headers: { Accept: "application/json", "User-Agent": UA } });
+  if (r.status === 429) { pcpBloqueado = true; throw new Error("O Portal de Compras Públicas pediu uma pausa; tentaremos de novo mais tarde."); }
   if (r.status === 204 || r.status === 404) return null;
   if (!r.ok) throw new Error(`Portal de Compras Públicas respondeu ${r.status}`);
   const t = await r.text();
@@ -107,7 +135,7 @@ async function licitarGet(path: string): Promise<any> {
   const wait = lastLic + 2200 - Date.now();
   if (wait > 0) await sleep(wait);
   lastLic = Date.now();
-  const r = await fetch(`${LIC_BASE}/${path.replace(/^\/+/, "")}`, {
+  const r = await buscarFonte("O Licitar Digital", `${LIC_BASE}/${path.replace(/^\/+/, "")}`, {
     headers: { Accept: "application/json", "User-Agent": UA, Authorization: `Basic ${btoa(`${LIC_ID}:${LIC_SECRET}`)}` },
   });
   if (r.status === 429) { licBloqueado = true; return null; }
@@ -919,6 +947,8 @@ async function avisar(p: any, movs: Mov[]) {
 
 // ---------- ACOMPANHAR (fila) ----------
 async function acompanhar(deadline: number) {
+  // O PNCP pediu pausa numa execução anterior: não insiste antes da hora.
+  if (await fontePausada("pncp")) return { verificados: 0, erros: 0, fila: 0, pausado: "pncp" };
   const { data: fila } = await db.from("processos").select("*").eq("ativo", true).lte("proxima_verificacao", new Date().toISOString()).order("proxima_verificacao").limit(25);
   let ok = 0, erros = 0;
   for (const p of fila || []) {
@@ -930,7 +960,7 @@ async function acompanhar(deadline: number) {
     } catch (e) {
       erros++;
       const msg = e instanceof Limite ? "O PNCP pediu uma pausa; tentaremos de novo em alguns minutos." : String((e as Error).message || e);
-      await db.from("processos").update({ erro: msg, ultima_verificacao: new Date().toISOString(), proxima_verificacao: new Date(Date.now() + (e instanceof Limite ? 15 : 30) * 60e3).toISOString() }).eq("id", p.id);
+      await db.from("processos").update({ erro: msg, ultima_verificacao: new Date().toISOString(), proxima_verificacao: new Date(Date.now() + (e instanceof Limite ? 15 : p.erro ? 120 : 30) * 60e3).toISOString() }).eq("id", p.id); // erro repetido no mesmo processo: espera 2 h
       if (e instanceof Limite) break;
     }
   }

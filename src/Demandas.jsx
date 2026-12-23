@@ -13,6 +13,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { sb, brl, num, parseNum, fmtIn, errMsg, conectorTem } from "./util.js";
 import { carregarExcel, baixar } from "./cotacao.js";
+import { leitorIncremental, porCampos } from "./dados.js";
 import { paginasPdf, abasExcel, linhasCsv, textoArquivo } from "./estoque.js";
 import { lerPedidosPlanilha, COLUNAS_PEDIDOS } from "./comprasPlanilha.js";
 import { lerRelatorioPendentes, unidadesDoItem } from "./comprasRelatorio.js";
@@ -280,10 +281,12 @@ export default function Demandas({ ctx }) {
   const [pedidosC, setPedidosC] = useState([]);
   const [pcAberto, setPcAberto] = useState(null);
 
+  const lerLinhas = useRef(null); // 1ª vez tudo; depois só as linhas que mudaram
+  if (!lerLinhas.current) lerLinhas.current = leitorIncremental("compras_linhas", { ordenar: porCampos("-data", "descritivo", "id") });
   const carregar = async () => {
     try {
       const [ls, cs, rs, ps] = await Promise.all([
-        todas(() => sb.from("compras_linhas").select("*").order("data", { ascending: false, nullsFirst: false }).order("descritivo").order("id")),
+        lerLinhas.current(),
         sb.from("compras_cotacoes").select("*").order("criado_em", { ascending: false }).limit(60),
         sb.from("compras_relatorios").select("*").order("em", { ascending: false }).limit(30),
         todas(() => sb.from("compras_pedidos").select("*").order("criado_em", { ascending: false }).order("id")).then((data) => ({ data })),

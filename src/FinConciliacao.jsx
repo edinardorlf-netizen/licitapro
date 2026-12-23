@@ -6,9 +6,9 @@
 // (fin_conciliar_novo) ou "Ignorar" (transferência entre contas da empresa etc.). Desfazer: fin_desconciliar.
 // Regras puras em conciliacao.js.
 // =====================================================================
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { sb, brl, errMsg, conectorTem } from "./util.js";
-import { todas } from "./dados.js";
+import { todas, leitorIncremental, porCampos } from "./dados.js";
 import PagamentosOrgaos from "./FinOrgaosTCE.jsx";
 import { dataBR } from "./orcamento.js";
 import { saldosBancos } from "./financeiro.js";
@@ -26,7 +26,10 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, procs = [], c
   const { notify } = ctx;
   const ativos = bancos.filter((b) => b.ativo !== false);
   const [bancoId, setBancoId] = useState(ativos[0]?.id || "");
-  const [linhas, setLinhas] = useState(null);
+  // Extrato de todos os bancos num leitor só: a 1ª vez traz tudo, depois só o que mudou (antes ~2 MB a cada conciliação)
+  const [todasL, setTodasL] = useState(null);
+  const lerExtrato = useRef(null);
+  if (!lerExtrato.current) lerExtrato.current = leitorIncremental("fin_extrato_linhas", { ordenar: porCampos("-data", "valor") });
   const [filtro, setFiltro] = useState("pendente");
   const [lido, setLido] = useState(null); // { arquivo, formato, linhas, chaves, conta, existentes:Set }
   const [ocupado, setOcupado] = useState(false);
@@ -37,16 +40,16 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, procs = [], c
   const banco = bancos.find((b) => b.id === bancoId);
 
   useEffect(() => { if (!bancoId && ativos[0]) setBancoId(ativos[0].id); }, [bancos]);
+  const linhas = useMemo(() => (todasL === null ? null : bancoId ? todasL.filter((l) => l.banco_id === bancoId) : []), [todasL, bancoId]);
   const carregar = async () => {
-    if (!bancoId) return setLinhas([]);
-    try { setLinhas(await todas(() => sb.from("fin_extrato_linhas").select("*").eq("banco_id", bancoId).order("data", { ascending: false }).order("valor"))); }
-    catch (e) { notify(errMsg(e)); setLinhas([]); }
+    try { setTodasL(await lerExtrato.current()); }
+    catch (e) { notify(errMsg(e)); setTodasL((x) => x || []); }
   };
-  useEffect(() => { setLinhas(null); setLido(null); carregar(); }, [bancoId]);
+  useEffect(() => { carregar(); }, []);
+  useEffect(() => { setLido(null); }, [bancoId]);
 
   // títulos já ligados (em qualquer banco) não são sugeridos de novo
-  const [usadosTodos, setUsadosTodos] = useState(new Set());
-  useEffect(() => { (async () => { try { const l = await todas(() => sb.from("fin_extrato_linhas").select("vinculo_id,extras").eq("status", "conciliado")); setUsadosTodos(new Set(l.flatMap((x) => [x.vinculo_id, ...(x.extras || []).map((e) => e.id)]))); } catch { /* sem tabela ainda */ } })(); }, [linhas]);
+  const usadosTodos = useMemo(() => new Set((todasL || []).filter((x) => x.status === "conciliado").flatMap((x) => [x.vinculo_id, ...(x.extras || []).map((e) => e.id)])), [todasL]);
 
   const titulos = useMemo(() => ({ pagar: pag, receber: rec }), [pag, rec]);
   // CNPJ no texto do banco (fundo municipal etc.) → razão social e cidade pela Receita; guardado neste aparelho

@@ -6,7 +6,7 @@
 // =====================================================================
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { sb, brl, num, errMsg, fmtDH, conectorTem } from "./util.js";
-import { todas } from "./dados.js";
+import { todas, leitorIncremental, porCampos } from "./dados.js";
 import { carregarExcel, baixar } from "./cotacao.js";
 import { paginasPdf, lerPaginasPdf, lerExcel, lerCsv, planejar } from "./estoque.js";
 import Prospeccao from "./Prospeccao.jsx";
@@ -42,10 +42,13 @@ export default function Orcamentos({ ctx }) {
   const abrirCadastro = (x = {}) => { setCadastro((c) => ({ ...x, n: c.n + 1 })); setSub("cadastro"); };
   const [erro, setErro] = useState("");
 
+  // Produtos de venda: 1ª vez tudo (~3 MB na conta maior); depois de cadastrar/alterar/importar só vem o que mudou
+  const lerProds = useRef(null);
+  if (!lerProds.current) lerProds.current = leitorIncremental("produtos", { colunas: CAMPOS_PROD, filtrar: (q) => q.in("origem", ["planilha", "pdv"]), ordenar: porCampos("nome", "id") });
   const carregar = async (so) => {
     try {
       const tarefas = [];
-      if (!so || so.includes("prods")) tarefas.push(carregarProdutosVenda().then(setProds));
+      if (!so || so.includes("prods")) tarefas.push(lerProds.current().then(setProds));
       if (!so || so.includes("clientes")) tarefas.push(todas(() => sb.from("clientes").select("*").order("nome")).then(setClientes));
       if (!so || so.includes("orcs")) tarefas.push(todas(() => sb.from("orcamentos").select("*").order("numero", { ascending: false })).then(setOrcs));
       if (!so || so.includes("cfg")) tarefas.push(sb.from("orcamentos_config").select("*").maybeSingle().then(({ data, error }) => { if (error) throw error; setCfg({ ...PADRAO, ...((data && data.dados) || {}) }); }));
