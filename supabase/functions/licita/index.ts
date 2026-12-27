@@ -639,7 +639,11 @@ async function verificarProcesso(p: any, opts: { inicial?: boolean } = {}) {
         const antiga = inicial || (!!ult && quando < ult);
         if (quando > novoUlt) novoUlt = quando;
         const imp = !antiga && importanteChat(texto, empresa);
-        add({ fonte: "portal", tipo: "chat", titulo: autor === "Sistema" ? "Mensagem do sistema" : `Mensagem de ${autor}`, detalhe: texto, autor, ocorrido_em: quando || new Date().toISOString(), importante: imp, historico: antiga, chave: `pcp-c-${quando}-${hash(texto)}` });
+        // Mensagem anterior à última já lida não é gravada de novo: ela já entrou antes e, em processo encerrado,
+        // a limpeza diária apaga o chat comum (sem isto, o chat apagado voltava a cada conferência).
+        // Só continua gravando o que é antigo enquanto o histórico de um processo em andamento ainda está sendo lido.
+        const jaLida = !inicial && !!ult && quando < ult && (!lerHistorico || ["homologacao", "ata", "concluido"].includes(p.etapa));
+        if (!jaLida) add({ fonte: "portal", tipo: "chat", titulo: autor === "Sistema" ? "Mensagem do sistema" : `Mensagem de ${autor}`, detalhe: texto, autor, ocorrido_em: quando || new Date().toISOString(), importante: imp, historico: antiga, chave: `pcp-c-${quando}-${hash(texto)}` });
 
         // "O item 0005 tem como novo arrematante EMPRESA com lance de R$ 6,00."
         const mA = texto.match(/item\s+0*(\d+)\s+tem como novo arrematante\s+(.+?)\s+com lance de\s+R\$\s*([\d.,]+)/i);
