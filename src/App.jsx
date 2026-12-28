@@ -940,7 +940,10 @@ function Radar({ ctx }) {
   const { notify, abrir } = ctx;
   const pode = ctx.podeEquipe; // buscar e marcar editais vale também no celular
   const ufsRadar = (ctx.config && ctx.config.ufs && ctx.config.ufs.length ? ctx.config.ufs : [ctx.config ? ctx.config.uf || "MG" : "MG"]);
-  const [modo, setModo] = useState("relevantes");
+  const [modo, setModo] = useState("boletins");
+  // Boletins: um por dia de entrada do edital. bolDia: undefined = lista dos boletins; "ant" = anteriores; "AAAA-MM-DD" = o dia aberto
+  const [bols, setBols] = useState(null);
+  const [bolDia, setBolDia] = useState(undefined);
   const [port, setPort] = useState("todos");
   const [uf, setUf] = useState(() => lerPref("lp-radar-uf", "todos"));
   const [regiao, setRegiao] = useState(() => lerPref("lp-radar-regiao", "todas"));
@@ -1011,11 +1014,12 @@ function Radar({ ctx }) {
 
   const carregar = useCallback(async () => {
     let query = sb.from("editais").select("*", { count: "exact" });
-    // Cidade escolhida e nenhuma categoria: mostra tudo o que está aberto na cidade (mesmo fora das categorias)
-    const tudoDaCidade = !!(cidadesAchadas && cidadesAchadas.length && !selCats.length);
-    if (modo === "relevantes" && tudoDaCidade) query = query.eq("status", "novo").gte("encerramento_propostas", new Date().toISOString());
-    else if (modo === "relevantes") query = query.eq("relevante", true).eq("status", "novo").gte("encerramento_propostas", new Date().toISOString());
-    else if (modo === "abertos") query = query.not("status", "in", "(descartado,acompanhando)").gte("encerramento_propostas", new Date().toISOString());
+    if (modo === "boletins") {
+      if (bolDia === undefined) { setLista(null); setTotal(0); return; }
+      // Publicações do boletim que ainda estão abertas e sem decisão (lidas ou não)
+      query = query.eq("relevante", true).eq("status", "novo").gte("encerramento_propostas", new Date().toISOString());
+      query = bolDia === "ant" ? query.is("boletim", null) : query.eq("boletim", bolDia);
+    } else if (modo === "abertos") query = query.not("status", "in", "(descartado,acompanhando)").gte("encerramento_propostas", new Date().toISOString());
     else if (modo === "descartados") query = query.eq("status", "descartado");
     if (port !== "todos") query = port === "outros" ? query.not("portal", "in", "(pcp,licitar,comprasgov,bll,licitacoes-e)") : query.eq("portal", port);
     if (uf !== "todos") query = query.eq("uf", uf);
@@ -1038,8 +1042,14 @@ function Radar({ ctx }) {
     const { data, count, error } = await query.limit(limite);
     if (error) { notify(errMsg(error)); setLista([]); return; }
     setLista(data); setTotal(count || 0);
-  }, [modo, port, busca, limite, uf, regiao, ddds.join(","), selCats.join("|"), cidadesAchadas && cidadesAchadas.join("|")]);
+  }, [modo, bolDia, port, busca, limite, uf, regiao, ddds.join(","), selCats.join("|"), cidadesAchadas && cidadesAchadas.join("|")]);
   useEffect(() => { carregar(); }, [carregar]);
+  const carregarBols = useCallback(async () => {
+    const { data, error } = await sb.rpc("boletins_resumo");
+    if (error) { notify(errMsg(error)); setBols([]); return; }
+    setBols(data || []);
+  }, []);
+  useEffect(() => { if (modo === "boletins") carregarBols(); }, [modo, carregarBols]);
 
   const atualizar = (e) => { setLista((l) => (l || []).map((x) => (x.id === e.id ? { ...x, ...e } : x))); setAberto((a) => (a && a.id === e.id ? { ...a, ...e } : a)); };
   const acompanhar = async (e) => {
@@ -1093,6 +1103,57 @@ function Radar({ ctx }) {
   const acoes = { pode, ocupado, favoritar, acompanhar, marcar };
   const filtrosAtivos = (uf !== "todos" ? 1 : 0) + (regiao !== "todas" ? 1 : 0) + ddds.length + (cidade.trim() ? 1 : 0);
 
+  // ----- Boletins -----
+  const emList = modo === "boletins" && bolDia === undefined;
+  const chaveBol = (b) => b.dia || "ant";
+  const nomeBol = (k) => {
+    if (k === "ant") return "Publicações anteriores aos boletins";
+    const d = new Date(`${k}T12:00:00`);
+    return `Boletim de ${d.toLocaleDateString("pt-BR")} · ${d.toLocaleDateString("pt-BR", { weekday: "long" })}`;
+  };
+  const quemLeu = (e) => ((ctx.equipe || []).find((p) => p.email === e) || {}).nome || String(e || "").split("@")[0].split(".")[0];
+  const bolAtual = (bols || []).find((b) => chaveBol(b) === bolDia);
+  const bolsPend = (bols || []).filter((b) => b.por_ler > 0).sort((a, b) => (a.dia || "").localeCompare(b.dia || ""));
+  const bolsLidos = (bols || []).filter((b) => b.por_ler === 0).sort((a, b) => (b.dia || "").localeCompare(a.dia || ""));
+  const concluirBol = async () => {
+    const escondendo = filtrosAtivos > 0 || selCats.length > 0 || port !== "todos" || !!busca;
+    if (escondendo && bolAtual && !window.confirm(`Os filtros estão escondendo parte deste boletim. Concluir marca como lidas todas as ${bolAtual.por_ler} publicações por ler, inclusive as que não estão na tela. Continuar?`)) return;
+    const { data, error } = await sb.rpc("boletim_concluir", { p_dia: bolDia === "ant" ? null : bolDia });
+    if (error) return notify(errMsg(error));
+    notify(`Boletim concluído: ${data} ${data === 1 ? "publicação marcada como lida" : "publicações marcadas como lidas"}.`);
+    setBolDia(undefined);
+    carregarBols();
+  };
+  const reabrirBol = async (k) => {
+    const { error } = await sb.rpc("boletim_reabrir", { p_dia: k === "ant" ? null : k });
+    if (error) return notify(errMsg(error));
+    notify("Boletim de volta aos pendentes.");
+    carregarBols();
+  };
+  const linhaBol = (b) => {
+    const k = chaveBol(b);
+    return (
+      <div className="ed" key={k}>
+        <div className="row-inline" style={{ justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+          <div>
+            <b>{nomeBol(k)}</b>
+            <div className="ed-meta">
+              <span>{b.total} {b.total === 1 ? "publicação" : "publicações"}</span>
+              {b.por_ler > 0
+                ? <span><b>{b.por_ler} por ler</b></span>
+                : <span>lido{b.lido_por ? ` por ${quemLeu(b.lido_por)}` : ""}{b.lido_em ? ` em ${fmtDH(b.lido_em)}` : ""}</span>}
+              {b.urgentes > 0 && <span className="tag" style={{ background: "#fee2e2", color: "var(--red)" }}>⚠ {b.urgentes} {b.urgentes === 1 ? "encerra" : "encerram"} em até 2 dias</span>}
+            </div>
+          </div>
+          <div className="row-inline" style={{ gap: 8 }}>
+            {pode && b.por_ler === 0 && <button className="btn ghost sm" onClick={() => reabrirBol(k)}>Reabrir</button>}
+            <button className={`btn sm${b.por_ler > 0 ? "" : " ghost"}`} onClick={() => { setBolDia(k); setLimite(50); }}>Abrir</button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="stack">
       <div className="top">
@@ -1102,16 +1163,16 @@ function Radar({ ctx }) {
       <div className="card form">
         <div className="row-inline" style={{ justifyContent: "space-between" }}>
           <div className="seg">
-            {[["relevantes", "Novos relevantes"], ["abertos", "Todos abertos"], ["descartados", "Descartados"]].map(([k, l]) => (
-              <button key={k} className={modo === k ? "on" : ""} onClick={() => { setModo(k); setLimite(50); }}>{l}</button>
+            {[["boletins", "Boletins"], ["abertos", "Todos abertos"], ["descartados", "Descartados"]].map(([k, l]) => (
+              <button key={k} className={modo === k ? "on" : ""} onClick={() => { setModo(k); setBolDia(undefined); setLimite(50); }}>{l}</button>
             ))}
           </div>
-          <div style={{ position: "relative", flex: "1 1 220px", maxWidth: 360 }}>
+          {!emList && <div style={{ position: "relative", flex: "1 1 220px", maxWidth: 360 }}>
             <input id="radar-busca" className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar objeto, órgão ou cidade" style={{ paddingLeft: 34 }} aria-label="Buscar" />
             <span style={{ position: "absolute", left: 10, top: 10, color: "var(--muted)" }}><Icon name="search" size={18} /></span>
-          </div>
+          </div>}
         </div>
-        <div className="fsel">
+        {!emList && <div className="fsel">
           <select className="input" value={uf} onChange={(e) => { setUf(e.target.value); setRegiao("todas"); setDdds([]); setLimite(50); }} aria-label="Estado">
             <option value="todos">{multiUf ? "Todos os estados" : `Estado: ${ufsRadar[0]}`}</option>
             {multiUf && ufsRadar.map((u) => <option key={u} value={u}>{u}</option>)}
@@ -1135,11 +1196,11 @@ function Radar({ ctx }) {
             })}
           </div>
           {filtrosAtivos > 0 && <button className="linkbtn" style={{ fontSize: 12.5 }} onClick={() => { setUf("todos"); setRegiao("todas"); setDdds([]); setCidade(""); }}>Limpar local</button>}
-        </div>
+        </div>}
         <div className="fsel">
-          <div style={{ position: "relative", flex: "1 1 260px", maxWidth: 420 }}>
+          {!emList && <div style={{ position: "relative", flex: "1 1 260px", maxWidth: 420 }}>
             <button type="button" className="input" style={{ textAlign: "left", cursor: "pointer", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} onClick={() => setAbrirCats(!abrirCats)} aria-expanded={abrirCats} aria-label="Categorias">
-              {selCats.length === 0 ? (cidade.trim() ? "Sem categoria: tudo o que está aberto na cidade" : `Todas as categorias marcadas (${catsOn.length})`) : selCats.length === 1 ? nomeSel(selCats[0]) : `${selCats.length} escolhidas: ${selCats.map(nomeSel).join(", ")}`} ▾
+              {selCats.length === 0 ? (cidade.trim() && modo !== "boletins" ? "Sem categoria: tudo o que está aberto na cidade" : `Todas as categorias marcadas (${catsOn.length})`) : selCats.length === 1 ? nomeSel(selCats[0]) : `${selCats.length} escolhidas: ${selCats.map(nomeSel).join(", ")}`} ▾
             </button>
             {abrirCats && (
               <div className="card" style={{ position: "absolute", zIndex: 30, top: "calc(100% + 4px)", left: 0, width: "min(440px, 92vw)", maxHeight: 380, overflowY: "auto", padding: 12, boxShadow: "0 8px 24px rgba(0,0,0,.18)" }}>
@@ -1173,20 +1234,39 @@ function Radar({ ctx }) {
                 {!catsOn.length && !(palavrasInc && palavrasInc.length) && <div className="hint">Nenhuma categoria marcada. Use “☑ Escolher categorias”.</div>}
               </div>
             )}
-          </div>
+          </div>}
           <button className={`btn ${verCats ? "" : "ghost"} sm`} onClick={() => setVerCats(!verCats)} aria-expanded={verCats}>{verCats ? "Fechar categorias" : "☑ Escolher categorias"}</button>
         </div>
-        <div className="chips">
+        {!emList && <div className="chips">
           {[["todos", "Todos os portais"], ["pcp", PORTAIS.pcp.nome], ["licitar", PORTAIS.licitar.nome], ["comprasgov", PORTAIS.comprasgov.nome], ["bll", PORTAIS.bll.nome], ["licitacoes-e", PORTAIS["licitacoes-e"].nome], ["outros", "Outros"]].map(([k, l]) => (
             <button key={k} className={`chip${port === k ? " on" : ""}`} onClick={() => { setPort(k); setLimite(50); }}>{l}</button>
           ))}
-        </div>
+        </div>}
       </div>
-      {verCats && <CategoriasRadar pode={pode} notify={notify} lista={cats} recarregar={recarregarCats} onSalvo={() => { setVerCats(false); carregar(); }} />}
+      {verCats && <CategoriasRadar pode={pode} notify={notify} lista={cats} recarregar={recarregarCats} onSalvo={() => { setVerCats(false); carregar(); carregarBols(); }} />}
       {verCats && <Palavras pode={ctx.alt("radar")} notify={notify} onMudou={() => { carregarPalavras(); carregar(); }} />}
-      <div className="card">
+      {emList && (
+        <div className="card">
+          <div className="card-h"><h2>Boletins</h2><small>As publicações novas de cada dia, dentro das categorias da empresa · abra, confira e conclua</small></div>
+          {bols === null && <div className="hint">Carregando…</div>}
+          {bols && !bolsPend.length && <div className="empty"><b>Tudo conferido</b>Nenhum boletim por ler. A busca roda sozinha e o próximo boletim aparece aqui.</div>}
+          {bolsPend.map(linhaBol)}
+          {bolsLidos.length > 0 && <div className="flabel" style={{ marginTop: 14 }}>Boletins lidos</div>}
+          {bolsLidos.map(linhaBol)}
+        </div>
+      )}
+      {!emList && <div className="card">
+        {modo === "boletins" && (
+          <div className="row-inline" style={{ justifyContent: "space-between", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+            <button className="btn ghost sm" onClick={() => { setBolDia(undefined); carregarBols(); }}>← Boletins</button>
+            <b>{nomeBol(bolDia)}</b>
+            {pode && bolAtual && bolAtual.por_ler > 0
+              ? <button className="btn sm" onClick={concluirBol}>✓ Concluir boletim</button>
+              : <span className="hint">{bolAtual && bolAtual.por_ler === 0 ? "Boletim lido" : ""}</span>}
+          </div>
+        )}
         <div className="card-h"><h2>{lista === null ? "Carregando…" : `${total} ${total === 1 ? "edital" : "editais"}`}</h2><small>{modo === "descartados" ? "Somem sozinhos depois da data da sessão" : "Ordenados pela data da sessão · toque para ver detalhes e documentos"}</small></div>
-        {lista && !lista.length && <div className="empty"><b>Nada por aqui</b>{modo === "relevantes" ? "O radar roda a cada hora. Marque mais categorias ou ajuste os filtros de local se estiver deixando algo de fora." : "Tente outro filtro ou busca."}</div>}
+        {lista && !lista.length && <div className="empty"><b>Nada por aqui</b>{modo === "boletins" ? "Nada por decidir neste boletim com estes filtros." : "Tente outro filtro ou busca."}</div>}
         {lista && lista.length > 0 && (
           <div>
             {lista.map((e) => (
@@ -1194,6 +1274,7 @@ function Radar({ ctx }) {
                 <div className="ed-top click" role="button" tabIndex={0} onClick={() => setAberto(e)} onKeyDown={(k) => k.key === "Enter" && setAberto(e)}>
                   <div className="ed-obj clamp3">{e.objeto || "Sem descrição"}</div>
                   {e.status === "acompanhando" && <span className="tag" style={{ background: "var(--accent-soft)", color: "var(--accent-ink)" }}>Acompanhando</span>}
+                  {e.lido_em && e.status === "novo" && <span className="tag">lido</span>}
                 </div>
                 <div className="ed-meta">
                   <span><b>{e.orgao}</b>{e.municipio ? ` · ${e.municipio}${multiUf || uf === "todos" ? `/${e.uf}` : ""}` : ""}</span>
@@ -1219,7 +1300,7 @@ function Radar({ ctx }) {
             {lista.length < total && <button className="btn ghost block" style={{ marginTop: 10 }} onClick={() => setLimite(limite + 50)}>Mostrar mais</button>}
           </div>
         )}
-      </div>
+      </div>}
       {aberto && <EditalDetalhe e={aberto} onClose={() => setAberto(null)} onAtualizado={atualizar} notify={notify} acoes={acoes} />}
     </div>
   );

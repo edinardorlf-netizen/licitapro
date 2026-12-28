@@ -3683,3 +3683,5 @@ end $$;
 -- 23/12/2026: migração gatilhos_sem_chamada_direta (revoke execute das funções de gatilho para public/anon/authenticated). Função de gatilho nova: fazer o mesmo revoke.
 
 -- 23/12/2026: migração modelos_da_empresa: tabela empresa_modelos (conta_id pk, dados jsonb; equipe lê, administrador altera). Arquivo em supabase/migracoes/.
+
+-- 27/12/2026: migração boletins_editais: editais.boletim (dia de entrada, horário de Brasília; nulo = anteriores), lido_em, lido_por; funções boletins_resumo(), boletim_concluir(dia), boletim_reabrir(dia). Arquivo em supabase/migracoes/.
