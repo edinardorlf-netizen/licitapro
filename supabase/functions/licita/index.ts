@@ -611,7 +611,11 @@ async function verificarProcesso(p: any, opts: { inicial?: boolean } = {}) {
       // O portal entrega 50 mensagens por página, das mais novas para as mais antigas.
       // Na primeira vez lê o histórico inteiro (para saber arrematantes e vencedores de cada item).
       const ult = p.pcp_chat_ult || "";
-      const lerHistorico = !p.chat_historico_ok;
+      // Processo encerrado e já com item ganho: não relê o histórico (chat com mais de 3.000 mensagens nunca
+      // chegava ao fim e gastava 60 páginas por conferência). Só as mensagens novas. O "perdemos" não depende disto,
+      // porque só vale para quem não tem item ganho; chat_historico_ok continua como está.
+      const encerradoComGanho = ["homologacao", "ata", "concluido"].includes(p.etapa) && ["ganhamos", "ganhamos_parte"].includes(p.resultado);
+      const lerHistorico = !p.chat_historico_ok && !encerradoComGanho;
       const frases: any[] = [];
       let chegouAoFim = false;
       for (let pg = 1; pg <= (lerHistorico ? 60 : 12); pg++) {
