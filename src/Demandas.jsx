@@ -578,7 +578,7 @@ function AdicionarManual({ ctx, categorias, porCodigo, depois }) {
     setF({ ...vazio, numero_of: f.numero_of, pedido: f.pedido, municipio: f.municipio, fornecedor: f.fornecedor });
     depois();
   };
-  const campo = (r, k, w, extra = {}) => <label className="stack" style={{ gap: 2, flex: `1 1 ${w}px`, minWidth: 0 }}><span className="hint">{r}</span><input className="input mini" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...extra} /></label>;
+  const campo = (r, k, w, extra = {}) => <label className="stack" style={{ gap: 2, flex: `1 1 ${w}px`, minWidth: 0 }}><span className="hint">{r}</span><input className="input mini" style={{ width: "100%" }} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...extra} /></label>;
   return (
     <div className="card stack" style={{ gap: 8, background: "var(--line-2)" }}>
       <b>✏ Adicionar item à mão</b>
