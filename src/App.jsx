@@ -1867,7 +1867,7 @@ function NovoProcesso({ ctx, onClose }) {
    ============================================================ */
 /* Compras.gov.br: o LicitaPro lê só os dados públicos (a sala tem captcha). Estes dois passos são feitos pela equipe. */
 const GOV_PASSOS = [
-  { k: "minimo", nome: "Valor final mínimo cadastrado na proposta", dica: "Ao cadastrar a proposta no Compras.gov.br, procure o campo de valor final mínimo: com ele, o próprio portal envia os lances até o seu limite. Se o campo não aparecer, os lances são dados à mão." },
+  { k: "minimo", nome: "Valor final mínimo cadastrado na proposta", dica: "Ao cadastrar a proposta no Compras.gov.br, procure o campo de valor final mínimo: com ele, o próprio portal envia os lances até o seu limite. Se o campo não aparecer, os lances são dados pela equipe." },
   { k: "app", nome: "Notificações do processo ligadas no aplicativo", dica: "No aplicativo Compras.gov.br (Android ou iPhone), favorite o processo e ligue as notificações. As mensagens do pregoeiro chegam por lá, não pelo LicitaPro." },
 ];
 function ComprasGovLembretes({ p, pode, salvar }) {
@@ -2308,7 +2308,7 @@ function ItensGanhos({ lista, pode, notify, onMudou, unico, abrir, ctx }) {
           {abaixoN > 0 && <span style={{ color: "var(--red)", fontWeight: 600 }}>⚠ {abaixoN} item(ns) abaixo do markup mínimo</span>}
         </div>
       )}
-      <p className="hint" style={{ margin: 0 }}>Itens declarados vencedores para a empresa (pelo chat do portal ou pelo resultado no PNCP), mais os marcados à mão em “Itens”. Esta lista é a base para o controle das atas e contratos: quantidade, preço, marca, vigência, empenhos e entregas.</p>
+      <p className="hint" style={{ margin: 0 }}>Itens declarados vencedores para a empresa (pelo chat do portal ou pelo resultado no PNCP), mais os marcados em “Itens”. Esta lista é a base para o controle das atas e contratos: quantidade, preço, marca, vigência, empenhos e entregas.</p>
       {unico && pode && lista.length > 0 && (
         <form className="fgrid" onSubmit={aplicarAta} noValidate>
           <div className="field"><label htmlFor="ig-ata">Nº da ata</label><input id="ig-ata" className="input" value={f.ata_numero} onChange={(e) => setF({ ...f, ata_numero: e.target.value })} placeholder="Ex.: 045/2026" /></div>

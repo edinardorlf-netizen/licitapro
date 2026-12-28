@@ -358,7 +358,7 @@ function Ficha({ ctx, pode, p, lista, clientes, salvar, onFechar, onClientes, on
       </div>
 
       <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
-        {campo("contato_nome", "Responsável (com quem falar)")}{campo("contato_cargo", "Cargo", "1 1 150px")}{campo("email_manual", "E-mail (à mão)", "1 1 200px")}
+        {campo("contato_nome", "Responsável (com quem falar)")}{campo("contato_cargo", "Cargo", "1 1 150px")}{campo("email_manual", "E-mail de contato", "1 1 200px")}
         {campo("visita_em", "Visita em", "0 1 160px", "date")}
       </div>
       <label className="stack" style={{ gap: 2 }}><span className="hint">Observações (o que compram, de quem compram hoje, volume…)</span>

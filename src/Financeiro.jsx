@@ -372,8 +372,8 @@ function Lancar({ ctx, clientes, orcs, semConta, catsL, procs, pcs, pag, rec, de
   const [modo, setModo] = useState("mao");
   const ouro = conectorTem(ctx.conta, "ouroweb") ? [["ouro", "📊 Ouro Web (Excel)"]] : [];
   const modos = tipo === "receber"
-    ? [["orcamento", `🧾 De orçamento aprovado${semConta.length ? ` (${semConta.length})` : ""}`], ["boleto", "📄 PDF do boleto"], ["mao", "✍ À mão (privado ou licitação)"], ...ouro]
-    : [["mao", "✍ À mão"], ["boleto", "📄 PDF do boleto"], ["pedido", `🛒 De pedido de compra${pcsSemConta.length ? ` (${pcsSemConta.length})` : ""}`], ...ouro];
+    ? [["orcamento", `🧾 De orçamento aprovado${semConta.length ? ` (${semConta.length})` : ""}`], ["boleto", "📄 PDF do boleto"], ["mao", "✍ Novo lançamento (privado ou licitação)"], ...ouro]
+    : [["mao", "✍ Novo lançamento"], ["boleto", "📄 PDF do boleto"], ["pedido", `🛒 De pedido de compra${pcsSemConta.length ? ` (${pcsSemConta.length})` : ""}`], ...ouro];
   const fornecedores = useMemo(() => [...new Set(pag.map((c) => c.fornecedor_nome).concat(pcs.map((p) => p.fornecedor)).filter(Boolean))].sort(), [pag, pcs]);
   return (
     <div className="stack">
@@ -517,7 +517,7 @@ function AMaoReceber({ ctx, clientes, catsL, procs, depois }) {
   const p = procs.find((x) => x.id === proc);
   const achados = qProc.trim().length >= 2 ? procs.filter((x) => normal(`${x.orgao} ${x.numero}`).includes(normal(qProc))).slice(0, 30) : [];
   return (
-    <Quadro titulo="✍ Lançar conta a receber à mão">
+    <Quadro titulo="✍ Lançar conta a receber">
       <div className="seg">{[["licitacao", "🏛 Venda em licitação (órgão público)"], ["privado", "🏪 Venda privada"]].map(([k, t]) => <button key={k} type="button" className={origem === k ? "on" : ""} onClick={() => setOrigem(k)}>{t}</button>)}</div>
       {origem === "licitacao" && <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
         <label className="stack" style={{ gap: 2, flex: "1 1 260px" }}><span className="hint">Processo (busque pelo órgão ou nº)</span>
@@ -553,7 +553,7 @@ function AMaoPagar({ ctx, fornecedores, catsL, depois }) {
   const [comp, setComp] = useState("");
   const P = useParcelamento();
   return (
-    <Quadro titulo="✍ Lançar conta a pagar à mão">
+    <Quadro titulo="✍ Lançar conta a pagar">
       <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
         <CampoNome lista={fornecedores} rotulo="Fornecedor (a quem pagar)" nome={nome} setNome={setNome} id="fin-pag-forn" />
         <label className="stack" style={{ gap: 2 }}><span className="hint">CNPJ/CPF</span><input className="input mini" style={{ width: 160 }} value={doc} onChange={(e) => setDoc(e.target.value)} /></label>

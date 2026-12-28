@@ -80,7 +80,7 @@ export function lerBoleto(paginas, hoje) {
   const re = /(\d{5})[.\s]?(\d{5})\s*(\d{5})[.\s]?(\d{6})\s*(\d{5})[.\s]?(\d{6})\s*(\d)\s*(\d{14})/g;
   let ld = null, m;
   while ((m = re.exec(plano))) { const x = lerLinhaDigitavel(m.slice(1).join(""), hoje); if (x && x.ok) { ld = x; break; } if (x && !ld) ld = x; }
-  if (!ld) avisos.push("Não achei a linha digitável: confira valor e vencimento à mão.");
+  if (!ld) avisos.push("Não achei a linha digitável: confira valor e vencimento.");
   else if (!ld.ok) avisos.push("A linha digitável não fechou na conferência dos dígitos: confira.");
   // vencimento e valor impressos (conferência)
   const vImp = dataBRtoISO((plano.match(/VENCIMENTO\s*:?\s*(\d{2}\/\d{2}\/\d{4})/i) || [])[1]);

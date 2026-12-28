@@ -244,7 +244,7 @@ export default function Catalogo({ ctx }) {
             {!filtradas.length && <div className="empty">Nenhum produto neste filtro.</div>}
             {filtradas.length > limite && <div style={{ padding: 12 }}><button className="btn ghost sm" onClick={() => setLimite((l) => l + 200)}>Mostrar mais ({filtradas.length - limite} restantes)</button></div>}
           </div>
-          <p className="hint">Como os itens são juntados: pelo nome do produto (as primeiras palavras da descrição, sem tamanho P/M/G) e pelas medidas e dosagens (10 ml, 500 mg, 25x7…). Se dois produtos forem a mesma coisa, marque e clique em “Juntar”; se um item caiu no produto errado, abra o produto e use “Separar”. O que for ajustado à mão não é desfeito. O preço médio usa só as licitações vencidas.</p>
+          <p className="hint">Como os itens são juntados: pelo nome do produto (as primeiras palavras da descrição, sem tamanho P/M/G) e pelas medidas e dosagens (10 ml, 500 mg, 25x7…). Se dois produtos forem a mesma coisa, marque e clique em “Juntar”; se um item caiu no produto errado, abra o produto e use “Separar”. O que for ajustado pela equipe não é desfeito. O preço médio usa só as licitações vencidas.</p>
         </>
       )}
     </div>

@@ -195,7 +195,7 @@ function Consulta({ prods, cfg, celular, onEditar }) {
             <tbody>{lista.map((p) => (
               <tr key={p.id} style={!(Number(p.custo_atual) > 0) ? { background: "#FEF3C7" } : null}>
                 <td>{p.codigo || "—"}</td><td>{p.codigo_planilha || "—"}</td>
-                <td>{p.nome}{(p.chaves || []).includes("MANUAL") ? <span className="hint"> · cadastrado à mão</span> : p.origem === "pdv" && p.importado_em ? <span className="hint"> · cadastrado pela importação {dataBR(String(p.importado_em).slice(0, 10))}</span> : null}</td>
+                <td>{p.nome}{(p.chaves || []).includes("MANUAL") ? <span className="hint"> · cadastro manual</span> : p.origem === "pdv" && p.importado_em ? <span className="hint"> · cadastrado pela importação {dataBR(String(p.importado_em).slice(0, 10))}</span> : null}</td>
                 <td>{p.marca || "—"}</td><td>{p.unidade || "—"}</td><td>{saldoTag(p)}</td>
                 <td className="n">{Number(p.custo_atual) > 0 ? brl(p.custo_atual) : <b style={{ color: "var(--red)" }}>sem custo</b>}</td>
                 <td className="n">{venda(p) || "—"}</td>
@@ -282,7 +282,7 @@ function CadastroManual({ ctx, prods, cfg, onMudou }) {
   return (
     <div className="card stack" style={{ gap: 10 }}>
       <div className="row-inline" style={{ gap: 10, flexWrap: "wrap", justifyContent: "space-between" }}>
-        <b>Cadastrar produto à mão</b>
+        <b>Cadastrar produto</b>
         {!f && <button className="btn sm" onClick={() => { setF({ ...vazio }); setFeito(null); }}>+ Novo produto</button>}
       </div>
       <p className="hint" style={{ margin: 0 }}>{pdv ? "Para o produto que ainda não está no PDV. Ele fica gravado com um código planilha (P0000) e pode ir em qualquer orçamento. Quando o produto chegar pelo relatório do PDV com o mesmo código (ou a mesma descrição), o saldo e o custo passam a vir de lá." : "Digite o produto aqui se não quiser enviar planilha. Ele fica gravado com um código próprio (P0000) e pode ir em qualquer orçamento. Para mudar custo ou saldo depois, procure o produto abaixo e clique em ✏ Alterar."}</p>
@@ -660,7 +660,7 @@ function Estoque({ ctx, pode, prods, cfg, ult, celular, onMudou }) {
       const buf = await arq.arrayBuffer();
       const nome = arq.name.toLowerCase();
       let r;
-      if (nome.endsWith(".pdf") && !pdv) throw new Error("Envie uma planilha Excel (.xlsx) ou CSV. Se preferir, cadastre os produtos à mão logo abaixo.");
+      if (nome.endsWith(".pdf") && !pdv) throw new Error("Envie uma planilha Excel (.xlsx) ou CSV. Se preferir, cadastre os produtos logo abaixo.");
       else if (nome.endsWith(".pdf")) r = lerPaginasPdf(await paginasPdf(new Uint8Array(buf)));
       else if (/\.(xlsx|xlsm)$/.test(nome)) r = await lerExcel(buf, arq.name, carregarExcel);
       else if (/\.(csv|txt)$/.test(nome)) r = lerCsv(new TextDecoder(/[À-ÿ]/.test(new TextDecoder("utf-8").decode(buf)) ? "utf-8" : "windows-1252").decode(buf), arq.name);
@@ -739,7 +739,7 @@ function Estoque({ ctx, pode, prods, cfg, ult, celular, onMudou }) {
       {ult && <LembreteRelatorios ult={ult} cfg={cfg} />}
       <div className="card stack" style={{ gap: 10 }}>
         <div className="row-inline" style={{ gap: 10, flexWrap: "wrap", justifyContent: "space-between" }}><b>Atualizar estoque</b><FaixaEstoque prods={prods} cfg={cfg} /></div>
-        <p className="hint" style={{ margin: 0 }}>Envie uma planilha Excel ou CSV do seu sistema de vendas, com as colunas <b>Código</b> e <b>Descrição</b> (e, se tiver, Unidade, Custo, Saldo, Marca e Grupo). {pdv ? "Também aceita os PDFs “Relação de Custo dos Itens” e “Listagem de Produtos” do PDV e a planilha antiga de orçamentos (.xlsm). " : ""}Produto que não existe é cadastrado na hora com o próximo código planilha.{pdv ? "" : " Se preferir não enviar nada, cadastre e altere os produtos à mão, logo abaixo."}</p>
+        <p className="hint" style={{ margin: 0 }}>Envie uma planilha Excel ou CSV do seu sistema de vendas, com as colunas <b>Código</b> e <b>Descrição</b> (e, se tiver, Unidade, Custo, Saldo, Marca e Grupo). {pdv ? "Também aceita os PDFs “Relação de Custo dos Itens” e “Listagem de Produtos” do PDV e a planilha antiga de orçamentos (.xlsm). " : ""}Produto que não existe é cadastrado na hora com o próximo código planilha.{pdv ? "" : " Se preferir não enviar nada, cadastre e altere os produtos logo abaixo."}</p>
         {pode ? (
           <div className="row-inline" style={{ gap: 8 }}>
             <button className="btn" onClick={() => inp.current && inp.current.click()} disabled={!!busy}>{busy === "ler" ? <span className="spin" /> : null}{pdv ? "📤 Enviar relatório (PDF, Excel ou CSV)" : "📤 Enviar planilha (Excel ou CSV)"}</button>
@@ -785,7 +785,7 @@ function Estoque({ ctx, pode, prods, cfg, ult, celular, onMudou }) {
           <div key={h.id} className="row-inline" style={{ gap: 10, flexWrap: "wrap", padding: "6px 0", borderBottom: "1px solid var(--line)", opacity: h.desfeita_em ? 0.55 : 1 }}>
             <div style={{ flex: "1 1 260px", minWidth: 0 }}>
               <b>{fmtDH(h.em)}</b> · {h.arquivo}
-              <div className="hint">{h.por} · {h.lidas} lidas · {h.alteradas} saldos mudaram · {h.criadas} criados · {h.ignoradas} ignoradas{h.zeradas ? ` · ${h.zeradas} zerados` : ""}{h.desfeita_em ? ` · desfeita em ${fmtDH(h.desfeita_em)}` : ""}</div>
+              <div className="hint">{((ctx.equipe || []).find((x) => x.email === h.por) || {}).nome || String(h.por || "").split("@")[0].split(".")[0] || "—"} · {h.lidas} lidas · {h.alteradas} saldos mudaram · {h.criadas} criados · {h.ignoradas} ignoradas{h.zeradas ? ` · ${h.zeradas} zerados` : ""}{h.desfeita_em ? ` · desfeita em ${fmtDH(h.desfeita_em)}` : ""}</div>
             </div>
             {pode && ultimoAtivo && ultimoAtivo.id === h.id && <button className="btn ghost sm" onClick={() => desfazer(h)} disabled={!!busy}>Desfazer esta importação</button>}
           </div>

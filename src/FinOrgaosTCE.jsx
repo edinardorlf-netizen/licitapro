@@ -213,10 +213,10 @@ export default function PagamentosOrgaos({ ctx, pode, rec, bancos, recarregar })
                         {g.motivo && <div className="hint" style={{ maxWidth: 260 }}>{g.motivo}</div>}
                         {pode && g.situacao === "ligar" && (fecha(g)
                           ? <div><button type="button" className="btn sm" disabled={!!busy} onClick={() => ligar(g)}>🔗 Ligar</button></div>
-                          : <div className="hint" style={{ color: "var(--amber)" }}>Notas {brl(somaTit(g))} × crédito {brl(g.linha.valor)}: pagamento parcial, ligue na conciliação à mão.</div>)}
+                          : <div className="hint" style={{ color: "var(--amber)" }}>Notas {brl(somaTit(g))} × crédito {brl(g.linha.valor)}: pagamento parcial, ligue pela Conciliação.</div>)}
                         {pode && err && (err.seguro
                           ? <div><button type="button" className="btn ghost sm" disabled={!!busy} onClick={() => refazer(g)}>{busy === g.chave ? "…" : "↺ Desfazer e ligar certo"}</button></div>
-                          : <div className="hint">Envolve notas sem pagamento claro no TCE: corrija na conciliação à mão.</div>)}
+                          : <div className="hint">Envolve notas sem pagamento claro no TCE: corrija pela Conciliação.</div>)}
                       </td>
                     </tr>
                   );

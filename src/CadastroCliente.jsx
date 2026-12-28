@@ -41,7 +41,7 @@ async function receitaPorCnpj(cnpj) {
   if (d.length !== 14) throw new Error("CNPJ precisa ter 14 números.");
   const r = await fetch(`https://minhareceita.org/${d}`);
   if (r.status === 404) throw new Error("CNPJ não encontrado na Receita.");
-  if (!r.ok) throw new Error("A Receita não respondeu agora. Preencha à mão ou tente de novo.");
+  if (!r.ok) throw new Error("A Receita não respondeu agora. Preencha os dados ou tente de novo.");
   const j = await r.json();
   const tel = normalizarTelefone(j.ddd_telefone_1) || normalizarTelefone(j.ddd_telefone_2);
   return {
@@ -105,13 +105,13 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
   const jaBuscado = useRef(cliente || prospect ? soDig((cliente || {}).cnpj_cpf || (prospect || {}).cnpj) : "");
   const buscar = async (cnpj = f.cnpj_cpf) => {
     const d = soDig(cnpj);
-    if (d.length !== 14) { setInfoIE(""); setInfo(d.length === 11 ? "⚠ CPF não tem consulta na Receita: preencha os dados à mão." : d.length > 14 ? "⚠ O CNPJ tem 14 números: confira o que foi digitado." : `⚠ Digite os 14 números do CNPJ (faltam ${14 - d.length}).`); return; }
+    if (d.length !== 14) { setInfoIE(""); setInfo(d.length === 11 ? "⚠ CPF não tem consulta na Receita: preencha os dados." : d.length > 14 ? "⚠ O CNPJ tem 14 números: confira o que foi digitado." : `⚠ Digite os 14 números do CNPJ (faltam ${14 - d.length}).`); return; }
     jaBuscado.current = d;
     setBusy(true); setBuscando(true); setInfo("🔎 Buscando na Receita…"); setInfoIE("");
     try {
       const r = await receitaPorCnpj(d);
       setF((x) => ({ ...x, ...Object.fromEntries(Object.entries(r.dados).filter(([k, v]) => v && (["cnpj_cpf", "nome", "fantasia", "endereco", "bairro", "cidade", "uf", "cep"].includes(k) || !x[k]))) }));
-      setInfo((r.ativa ? "✓ " : "⚠ ") + r.info + (r.dados.endereco ? "" : " · A Receita não tem a rua/número deste CNPJ (só bairro, cidade e CEP): preencha o endereço à mão."));
+      setInfo((r.ativa ? "✓ " : "⚠ ") + r.info + (r.dados.endereco ? "" : " · A Receita não tem a rua/número deste CNPJ (só bairro, cidade e CEP): preencha o endereço."));
       await buscarIE(r.dados.cnpj_cpf, r.dados.uf || f.uf);
     } catch (e) { setInfo("⚠ " + errMsg(e)); }
     setBusy(false); setBuscando(false);
@@ -136,8 +136,8 @@ export default function CadastroCliente({ ctx, pode, cfg, cliente, prospect, cli
         const outras = r.inscricoes.filter((x) => x !== esc).map((x) => `${x.ie} (${x.situacao})`);
         setInfoIE(`${esc.situacao === "habilitado" ? "✓" : "⚠"} IE ${esc.ie} pela SEFAZ-${r.uf}: ${esc.situacao}${esc.regime ? ` · ${esc.regime}` : ""}${outras.length ? ` · outras: ${outras.join(", ")}` : ""}`);
       } else if (r.nao_contribuinte) { setNaoContrib(true); setInfoIE(`SEFAZ-${r.uf}: este CNPJ não é contribuinte do ICMS, então não tem inscrição estadual (comum em clínica, consultório e serviço). Toque em "Isento" ao lado da inscrição estadual para registrar.`); }
-      else setInfoIE(`IE: ${r.mensagem || "a SEFAZ não respondeu"}${r.motivo ? "" : " · preencha à mão"}`);
-    } catch (e) { setInfoIE(`⚠ IE pela SEFAZ: ${errMsg(e)} · preencha à mão`); }
+      else setInfoIE(`IE: ${r.mensagem || "a SEFAZ não respondeu"}${r.motivo ? "" : " · preencha o campo"}`);
+    } catch (e) { setInfoIE(`⚠ IE pela SEFAZ: ${errMsg(e)} · preencha o campo`); }
   };
 
   /** Grava o cliente (cria se for novo). Devolve o id. */

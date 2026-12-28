@@ -94,7 +94,7 @@ export default function Reequilibrio({ ctx }) {
         if (!r.faltam) break;
       } catch (e) { falhas++; feitos++; }
     }
-    if (falhas >= 5) notify("Alguns editais não puderam ser lidos agora; informe a validade deles à mão.");
+    if (falhas >= 5) notify("Alguns editais não puderam ser lidos agora; informe a validade deles na lista.");
     setLendo("");
     await carregar();
   };
@@ -150,7 +150,7 @@ export default function Reequilibrio({ ctx }) {
   const definirValidade = async (x, dias) => {
     const n = parseNum(dias);
     if (!n || n < 1 || n > 730) return notify("Informe os dias de validade (1 a 730)");
-    const { error } = await sb.from("processos").update({ validade_dias: Math.round(n), validade_fonte: "manual", validade_trecho: "Informado à mão", validade_checada_em: new Date().toISOString() }).eq("id", x.id);
+    const { error } = await sb.from("processos").update({ validade_dias: Math.round(n), validade_fonte: "manual", validade_trecho: "Informado pela equipe", validade_checada_em: new Date().toISOString() }).eq("id", x.id);
     if (error) return notify(errMsg(error));
     notify("Validade da proposta salva"); carregar();
   };
@@ -319,7 +319,7 @@ function Detalhe({ x, ctx, voltar, definirValidade }) {
           <div><small className="hint">Vigência até</small><div><b>{vigFim ? fmtData(vigFim + "T12:00:00") : "não informada"}</b></div></div>
           <div><small className="hint">Impacto no saldo a entregar</small><div><b>{brl(x.impacto)}</b></div></div>
         </div>
-        <div className="hint">Prazo de validade: {x.p.validade_fonte === "edital" ? <>lido no edital: “{x.p.validade_trecho}”</> : x.p.validade_fonte === "manual" ? "informado à mão" : "—"}</div>
+        <div className="hint">Prazo de validade: {x.p.validade_fonte === "edital" ? <>lido no edital: “{x.p.validade_trecho}”</> : x.p.validade_fonte === "manual" ? "informado pela equipe" : "—"}</div>
         {pode && (
           <div className="row-inline"><span className="hint">Corrigir validade:</span><input className="input num mini" style={{ width: 70 }} value={dias} onChange={(e) => setDias(e.target.value)} aria-label="Dias de validade" /><span className="hint">dias</span>
             <button className="btn ghost sm" disabled={!dias || Number(dias) === x.dias} onClick={() => definirValidade(x, dias)}>Salvar</button></div>

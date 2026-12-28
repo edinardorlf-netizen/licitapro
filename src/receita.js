@@ -13,7 +13,7 @@ export async function consultarCnpj(cnpj) {
   try { r = await fetch(`https://minhareceita.org/${d}`); } catch { throw new Error("Sem resposta da Receita. Confira a internet e tente de novo."); }
   if (r.status === 404) throw new Error("CNPJ não encontrado na Receita.");
   if (r.status === 429) throw new Error("A Receita pediu para esperar um pouco. Tente de novo em 1 minuto.");
-  if (!r.ok) throw new Error("A Receita não respondeu agora. Tente de novo ou preencha à mão.");
+  if (!r.ok) throw new Error("A Receita não respondeu agora. Tente de novo ou preencha os dados.");
   const j = await r.json();
   const tel = normalizarTelefone(j.ddd_telefone_1) || normalizarTelefone(j.ddd_telefone_2);
   const cidade = titulo(j.municipio);

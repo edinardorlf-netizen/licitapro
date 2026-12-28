@@ -265,7 +265,7 @@ export default function Conciliacao({ ctx, pode, bancos, rec, pag, procs = [], c
                   const v = Number(l.valor);
                   const s = sug.melhor.get(l.id);
                   const cands = sug.todas.get(l.id) || [];
-                  const esc = escolha[l.id] ? cands.find((c) => c.titulo.id === escolha[l.id]) || (porId.get(escolha[l.id]) && { tipo: porId.get(escolha[l.id]).tipo, titulo: porId.get(escolha[l.id]).t, nome: nomeT(porId.get(escolha[l.id])), motivo: "escolhido à mão" }) : s;
+                  const esc = escolha[l.id] ? cands.find((c) => c.titulo.id === escolha[l.id]) || (porId.get(escolha[l.id]) && { tipo: porId.get(escolha[l.id]).tipo, titulo: porId.get(escolha[l.id]).t, nome: nomeT(porId.get(escolha[l.id])), motivo: "escolha manual" }) : s;
                   const vinc = l.vinculo_id && porId.get(l.vinculo_id);
                   return (
                     <React.Fragment key={l.id}>

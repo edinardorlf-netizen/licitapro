@@ -142,7 +142,7 @@ export default function LeituraEdital({ p, pode, notify, salvar }) {
       {erro && <div className="alerta-lance ruim" role="alert">{erro}</div>}
       {!v ? <div className="empty">Edital ainda não lido.</div> : <>
         {revisando && <div className="banner info">Leitura de <b>{v.arquivo}</b>{v.paginas ? ` (${v.paginas} páginas)` : ""}{lido.parcial ? " · ⚠ o arquivo é grande e foi lido só em parte" : ""}. Confira e clique em <b>Gravar</b>.</div>}
-        {lido && lido.tamanho < 5000 && <div className="alerta-lance ruim">Pouco texto lido: o PDF pode ser escaneado (imagem). Confira o edital à mão.</div>}
+        {lido && lido.tamanho < 5000 && <div className="alerta-lance ruim">Pouco texto lido: o PDF pode ser escaneado (imagem). Confira direto no edital.</div>}
         {v.regional && <div className="banner info" style={{ display: "block" }}>
           🎯 <b>Prioridade regional ME/EPP no edital</b>{v.regional.pct ? <>: até <b>{v.regional.pct}%</b> acima do melhor preço</> : <> (percentual não achado perto: <b>confirmar</b>)</>}{v.regional.item ? ` · item ${v.regional.item}` : ""}{v.regional.pagina ? ` · pág. ${v.regional.pagina}` : ""}.
           {v.regional.regiao && <div className="hint">Região: “{v.regional.regiao}”</div>}
@@ -156,7 +156,7 @@ export default function LeituraEdital({ p, pode, notify, salvar }) {
           <button role="tab" aria-selected={parte === "docs"} className={parte === "docs" ? "on" : ""} onClick={() => setParte("docs")}>📂 Documentação ({docsHab.length})</button>
         </div>
         {parte === "atencao" && <div className="stack" style={{ gap: 14 }}>
-          {v.faltou.length > 0 && <div className="alerta-lance ruim">Não achei no edital, confira à mão: {v.faltou.join(" · ")}</div>}
+          {v.faltou.length > 0 && <div className="alerta-lance ruim">Não achei no edital, confira: {v.faltou.join(" · ")}</div>}
           {GRUPOS_PONTOS.filter((g) => g !== "Proposta").map((g) => {
             const l = v.pontos.filter((x) => x.grupo === g);
             return l.length ? <div key={g}><h3 style={{ margin: "0 0 6px" }}>{g}</h3><Pontos lista={l} /></div> : null;

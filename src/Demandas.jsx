@@ -23,6 +23,8 @@ import {
 } from "./compras.js";
 
 const n = (v) => (v == null || v === "" ? null : Number(v));
+// Totais sempre com 2 casas (preço unitário pode ter até 4)
+const brlT = (v) => (v == null || v === "" || isNaN(Number(v)) ? brl(v) : brl(Math.round(Number(v) * 100) / 100));
 const pct = (v) => (v == null ? "—" : `${(v * 100).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`);
 const dataBR = (d) => (d ? String(d).slice(0, 10).split("-").reverse().join("/") : "—");
 const hojeISO = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
@@ -231,7 +233,7 @@ function UltimaCompra({ u, atual, anteriores }) {
   if (!u) return <span className="hint">—</span>;
   const lista = (anteriores || []).slice(0, 8).map((c) => `${dataBR(c.data)} · ${brl(c.preco)} · ${c.fornecedor || "—"}${c.pc ? ` · PC ${String(c.pc).padStart(4, "0")}` : ""}`).join("\n");
   const titulo = [u.conta && `Última compra: ${u.conta}`, u.base && "Base do relatório de custos do sistema (sem data e fornecedor)", lista && `Compras no sistema:\n${lista}`].filter(Boolean).join("\n");
-  if (u.valor == null) return <span className="hint" style={{ color: TINTA.amarelo }} title={`${titulo}\nConfira à mão: o valor convertido não bate com a unidade pedida.`}>conferir</span>;
+  if (u.valor == null) return <span className="hint" style={{ color: TINTA.amarelo }} title={`${titulo}\nConfira: o valor convertido não bate com a unidade pedida.`}>conferir</span>;
   const dif = n(atual) > 0 ? n(atual) / u.valor - 1 : null;
   const cor = dif == null ? null : dif > 0.1 ? TINTA.vermelho : dif > 0.005 ? TINTA.amarelo : dif < -0.005 ? TINTA.verde : null;
   return (
@@ -476,11 +478,11 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
           </select>
         </div>
         <div className="row-inline" style={{ gap: 14, flexWrap: "wrap" }}>
-          <span className="hint"><b>{vis.length}</b> linha(s) · venda <b>{brl(totV)}</b>{totC > 0 && <> · custo <b>{brl(totC)}</b></>}{nVerm > 0 && <> · <span style={{ color: TINTA.vermelho }}>🔴 {nVerm} para pedir reequilíbrio</span></>}</span>
+          <span className="hint"><b>{vis.length}</b> linha(s) · venda <b>{brlT(totV)}</b>{totC > 0 && <> · custo <b>{brlT(totC)}</b></>}{nVerm > 0 && <> · <span style={{ color: TINTA.vermelho }}>🔴 {nVerm} para pedir reequilíbrio</span></>}</span>
           <span style={{ flex: 1 }} />
           <button type="button" className="btn ghost sm" disabled={!vis.length} onClick={baixarLista}>📥 Excel desta lista</button>
           {pode && <button type="button" className="btn ghost sm" onClick={() => setAddContrato((v) => !v)}>{addContrato ? "Fechar" : "➕ Adicionar de contrato"}</button>}
-          {pode && <button type="button" className="btn ghost sm" onClick={() => setAddManual((v) => !v)}>{addManual ? "Fechar" : "✏ Adicionar à mão"}</button>}
+          {pode && <button type="button" className="btn ghost sm" onClick={() => setAddManual((v) => !v)}>{addManual ? "Fechar" : "✏ Adicionar item"}</button>}
         </div>
         {addContrato && pode && <AdicionarContrato ctx={ctx} categorias={categorias} depois={recarregar} />}
         {addManual && pode && <AdicionarManual ctx={ctx} categorias={categorias} porCodigo={porCodigo} depois={recarregar} />}
@@ -498,7 +500,7 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
       </div>
 
       {!linhas.length ? (
-        <div className="card empty">{pdv ? "Nenhuma linha ainda. Envie o “Relatório de Itens Pendentes de Saldo” do sistema em 📤 Enviar relatório (um PDF por categoria) ou adicione itens de um contrato." : "Nenhuma linha ainda. Use ✏ Adicionar à mão, ➕ Adicionar de contrato ou envie a planilha do seu sistema em 📤 Enviar relatório."}</div>
+        <div className="card empty">{pdv ? "Nenhuma linha ainda. Envie o “Relatório de Itens Pendentes de Saldo” do sistema em 📤 Enviar relatório (um PDF por categoria) ou adicione itens de um contrato." : "Nenhuma linha ainda. Use ✏ Adicionar item, ➕ Adicionar de contrato ou envie a planilha do seu sistema em 📤 Enviar relatório."}</div>
       ) : (
         <div className="card" style={{ padding: 0, overflowX: "auto" }}>
           <datalist id="lp-fornecedores">{fornecedores.map((f) => <option key={f} value={f} />)}</datalist>
@@ -522,7 +524,7 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
                     <td style={{ minWidth: 95 }} title={l.municipio || ""}>{municipioCurto(l.municipio) || "—"}{l.processo && <div className="hint">{l.processo}</div>}</td>
                     <td style={{ minWidth: 200 }}>
                       <div className="clamp2">{l.codigo && <span className="hint">{l.codigo} · </span>}{l.descritivo}</div>
-                      <div className="hint">{[l.marca, l.origem === "contrato" && "de contrato", l.origem === "manual" && "digitado à mão", !p && l.codigo && "código não achado no estoque", l.saiu_do_relatorio && !l.status && "saiu do último relatório"].filter(Boolean).join(" · ")}</div>
+                      <div className="hint">{[l.marca, l.origem === "contrato" && "de contrato", l.origem === "manual" && "lançamento manual", !p && l.codigo && "código não achado no estoque", l.saiu_do_relatorio && !l.status && "saiu do último relatório"].filter(Boolean).join(" · ")}</div>
                     </td>
                     <td style={{ whiteSpace: "nowrap" }} title={l.unidades_item ? `Unidades do item: ${l.unidades_item}` : ""}>{l.und || "—"}{l.und_aviso && <span title={l.und_aviso} style={{ color: TINTA.amarelo }}> ⚠</span>}{fator && <div className="hint">c/ {num(fator)}</div>}</td>
                     <td className="n">{num(l.qtde)}</td>
@@ -535,7 +537,7 @@ function Pedidos({ ctx, linhas, salvar, salvarVarias, porId, porCodigo, novaCota
                     <td>{pode ? <Campo valor={l.fornecedor} largura={110} lista="lp-fornecedores" placeholder="fornecedor" onSalvar={(v) => salvar(l.id, { fornecedor: v ? v.toUpperCase() : null })} /> : l.fornecedor || "—"}</td>
                     <td style={{ whiteSpace: "nowrap" }}>{l.status === "PEDIDO" ? <span className="tag ok" title={l.pedido_em ? `em ${dataBR(l.pedido_em)}` : ""}>PEDIDO</span> : l.status === "CANCELADO" ? <span className="tag">cancelado</span> : <span className="tag warn">pendente</span>}
                       {l.compra_pedido_id && pcPorId.get(l.compra_pedido_id) && <div><button type="button" className="linklike hint" style={{ background: "none", border: 0, padding: 0, cursor: "pointer", textDecoration: "underline" }} onClick={() => abrirPc(l.compra_pedido_id)}>{numPC(pcPorId.get(l.compra_pedido_id))}{pcPorId.get(l.compra_pedido_id).status === "rascunho" ? " (rascunho)" : ""}</button></div>}</td>
-                    <td className="n">{brl(totalVenda(l))}</td>
+                    <td className="n">{brlT(totalVenda(l))}</td>
                   </tr>
                 );
               })}
@@ -581,7 +583,7 @@ function AdicionarManual({ ctx, categorias, porCodigo, depois }) {
   const campo = (r, k, w, extra = {}) => <label className="stack" style={{ gap: 2, flex: `1 1 ${w}px`, minWidth: 0 }}><span className="hint">{r}</span><input className="input mini" style={{ width: "100%" }} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...extra} /></label>;
   return (
     <div className="card stack" style={{ gap: 8, background: "var(--line-2)" }}>
-      <b>✏ Adicionar item à mão</b>
+      <b>✏ Adicionar item</b>
       <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
         {campo("Nº da OF", "numero_of", 100)}
         {campo("PED venda", "pedido", 90)}
@@ -710,7 +712,7 @@ function EnviarRelatorio({ ctx, linhas = [], ultDe = () => null, porCodigo, prod
     try {
       const buf = await f.arrayBuffer();
       let r;
-      if (/\.pdf$/i.test(f.name) && !pdv) throw new Error("Envie uma planilha Excel (.xlsx) ou CSV. Se preferir, digite os itens em Pedidos → ✏ Adicionar à mão.");
+      if (/\.pdf$/i.test(f.name) && !pdv) throw new Error("Envie uma planilha Excel (.xlsx) ou CSV. Se preferir, digite os itens em Pedidos → ✏ Adicionar item.");
       else if (/\.pdf$/i.test(f.name)) r = lerRelatorioPendentes(await paginasPdf(new Uint8Array(buf)));
       else if (/\.(xlsx|xlsm)$/i.test(f.name)) {
         let falha = null;
@@ -766,7 +768,7 @@ function EnviarRelatorio({ ctx, linhas = [], ultDe = () => null, porCodigo, prod
   return (
     <div className="stack">
       <Quadro titulo="📤 Enviar os pedidos a comprar">
-        <p className="hint" style={{ margin: 0 }}><b>Planilha de qualquer sistema (Excel ou CSV):</b> uma linha por pedido, com as colunas Descrição e Quantidade e, se tiver, nº da OF, pedido, cliente, código, unidade, valor de venda, marca, processo e empenho. Baixe o modelo para ver. {pdv ? <><b>PDF “Itens Pendentes de Saldo” do PDV:</b> como explicado abaixo.</> : "Enviar a mesma planilha de novo não duplica: só atualiza quantidade e valores; o que você digitou (custo, fornecedor, status) fica. Se preferir não enviar nada, digite os itens em Pedidos → ✏ Adicionar à mão."}</p>
+        <p className="hint" style={{ margin: 0 }}><b>Planilha de qualquer sistema (Excel ou CSV):</b> uma linha por pedido, com as colunas Descrição e Quantidade e, se tiver, nº da OF, pedido, cliente, código, unidade, valor de venda, marca, processo e empenho. Baixe o modelo para ver. {pdv ? <><b>PDF “Itens Pendentes de Saldo” do PDV:</b> como explicado abaixo.</> : "Enviar a mesma planilha de novo não duplica: só atualiza quantidade e valores; o que você digitou (custo, fornecedor, status) fica. Se preferir não enviar nada, digite os itens em Pedidos → ✏ Adicionar item."}</p>
         {pdv && <p className="hint" style={{ margin: 0 }}>No sistema, gere o relatório “Itens Pendentes de Saldo” de <b>uma categoria por vez</b> (Produtos para Saúde, Medicamentos, Saneantes…), salve em PDF e envie aqui. O app lê cada pedido (OF/NAF/OC/AF, pedido de venda, cliente, UN, qtde do pedido de compra e valor de venda) e liga ao produto pelo código. O relatório traz o preço de venda; o custo você digita ou traz da cotação. A coluna “Últ. compra” é a referência do sistema, convertida para a UN pedida pelas “Unidades do Item” (ex.: CX1 - 100 → × 100). Enviar o mesmo relatório de novo não duplica: só atualiza qtde e valores; o que você digitou (custo, fornecedor, status) fica. Os pendentes da categoria que não vierem no relatório novo ficam marcados “saiu do relatório”. Os dados bancários da observação não são guardados.</p>}
         {pode ? <div className="row-inline" style={{ gap: 8, flexWrap: "wrap" }}>
           <select className="input" style={{ width: "auto" }} value={cat} onChange={(e) => escolherCat(e.target.value)} aria-label="Categoria do relatório">
@@ -999,7 +1001,7 @@ function Resumo({ linhas }) {
         <select className="input" style={{ width: "auto" }} value={fMes} onChange={(e) => setFMes(e.target.value)} aria-label="Mês"><option value="">Todos os meses</option>{meses.map((m) => <option key={m} value={m}>{mesBR(m)}</option>)}</select>
         <span className="hint">Atualiza sozinho: quando uma linha vira PEDIDO, sai dos pendentes.</span>
       </div>
-      <Cartoes itens={[["Itens pendentes", num(r.pendentes.length)], ["Qtde a pedir", num(r.qtdePendente)], ["Linhas pedidas", `${num(r.status.pedidos)} (${p(r.status.pedidos, r.status.total)})`], ["Total venda", brl(r.tot.venda)], ["Total custo", brl(r.tot.custo)], ["Lucro (linhas com custo)", `${brl(r.tot.lucro)} · ${p(r.tot.lucro, r.tot.vendaComCusto)}`]]} />
+      <Cartoes itens={[["Itens pendentes", num(r.pendentes.length)], ["Qtde a pedir", num(r.qtdePendente)], ["Linhas pedidas", `${num(r.status.pedidos)} (${p(r.status.pedidos, r.status.total)})`], ["Total venda", brlT(r.tot.venda)], ["Total custo", brlT(r.tot.custo)], ["Lucro (linhas com custo)", `${brlT(r.tot.lucro)} · ${p(r.tot.lucro, r.tot.vendaComCusto)}`]]} />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(320px,1fr))", gap: 12 }}>
         <Quadro titulo="Status dos pedidos">
           <Tabela cab={[{ t: "Critério" }, { t: "Quantidade", n: 1 }, { t: "%", n: 1 }]} linhas={[
@@ -1009,30 +1011,30 @@ function Resumo({ linhas }) {
         </Quadro>
         <Quadro titulo="Análise de reequilíbrio" acao={reeqItens.length > 0 && <button type="button" className="btn ghost sm" onClick={baixarReeq}>📥 Itens REVER</button>}>
           <Tabela cab={[{ t: "Critério" }, { t: "Qtde", n: 1 }, { t: "%", n: 1 }, { t: "Venda total", n: 1 }]} linhas={[
-            { c: ["NÃO (markup 30% ou mais)", num(r.reeq.NÃO.q), p(r.reeq.NÃO.q, tr), brl(r.reeq.NÃO.v)] },
-            { c: ["REVER (markup abaixo de 30%)", num(r.reeq.REVER.q), p(r.reeq.REVER.q, tr), brl(r.reeq.REVER.v)] },
-            { c: ["🟢 30% ou mais", num(r.faixas.verde.q), "", brl(r.faixas.verde.v)], estilo: { background: COR.verde } },
-            { c: ["🟡 25% a 29,99%", num(r.faixas.amarelo.q), "", brl(r.faixas.amarelo.v)], estilo: { background: COR.amarelo } },
-            { c: ["🔴 abaixo de 25% (pedir reequilíbrio)", num(r.faixas.vermelho.q), "", brl(r.faixas.vermelho.v)], estilo: { background: COR.vermelho } },
-            { c: ["Sem custo", num(r.faixas.sem.q), "", brl(r.faixas.sem.v)] }]} />
+            { c: ["NÃO (markup 30% ou mais)", num(r.reeq.NÃO.q), p(r.reeq.NÃO.q, tr), brlT(r.reeq.NÃO.v)] },
+            { c: ["REVER (markup abaixo de 30%)", num(r.reeq.REVER.q), p(r.reeq.REVER.q, tr), brlT(r.reeq.REVER.v)] },
+            { c: ["🟢 30% ou mais", num(r.faixas.verde.q), "", brlT(r.faixas.verde.v)], estilo: { background: COR.verde } },
+            { c: ["🟡 25% a 29,99%", num(r.faixas.amarelo.q), "", brlT(r.faixas.amarelo.v)], estilo: { background: COR.amarelo } },
+            { c: ["🔴 abaixo de 25% (pedir reequilíbrio)", num(r.faixas.vermelho.q), "", brlT(r.faixas.vermelho.v)], estilo: { background: COR.vermelho } },
+            { c: ["Sem custo", num(r.faixas.sem.q), "", brlT(r.faixas.sem.v)] }]} />
         </Quadro>
         <Quadro titulo="Totais de valores">
           <Tabela cab={[{ t: "Tipo" }, { t: "Valor", n: 1 }, { t: "% da venda", n: 1 }]} linhas={[
-            { c: ["Total custo", brl(r.tot.custo), p(r.tot.custo, r.tot.vendaComCusto)] },
-            { c: ["Total venda (linhas com custo)", brl(r.tot.vendaComCusto), "100%"] },
-            { c: ["Lucro total", brl(r.tot.lucro), p(r.tot.lucro, r.tot.vendaComCusto)] },
-            { c: ["Total venda (todas as linhas)", brl(r.tot.venda), ""] }]} />
+            { c: ["Total custo", brlT(r.tot.custo), p(r.tot.custo, r.tot.vendaComCusto)] },
+            { c: ["Total venda (linhas com custo)", brlT(r.tot.vendaComCusto), "100%"] },
+            { c: ["Lucro total", brlT(r.tot.lucro), p(r.tot.lucro, r.tot.vendaComCusto)] },
+            { c: ["Total venda (todas as linhas)", brlT(r.tot.venda), ""] }]} />
         </Quadro>
         <Quadro titulo="Top 10 cidades por venda">
-          <Tabela cab={[{ t: "Cidade" }, { t: "Venda", n: 1 }, { t: "%", n: 1 }]} linhas={r.cidades.slice(0, 10).map((x) => ({ c: [x.cidade, brl(x.venda), p(x.venda, r.tot.venda)] }))} />
+          <Tabela cab={[{ t: "Cidade" }, { t: "Venda", n: 1 }, { t: "%", n: 1 }]} linhas={r.cidades.slice(0, 10).map((x) => ({ c: [x.cidade, brlT(x.venda), p(x.venda, r.tot.venda)] }))} />
         </Quadro>
       </div>
       <Quadro titulo="Todas as cidades · valores e andamento dos pedidos">
         <Tabela cab={[{ t: "Cidade" }, { t: "Venda", n: 1 }, { t: "Custo", n: 1 }, { t: "Lucro", n: 1 }, { t: "Linhas", n: 1 }, { t: "Pedidas", n: 1 }, { t: "Faltam", n: 1 }, { t: "% já pedido", n: 1 }, { t: "% falta pedir", n: 1 }]}
-          linhas={[...r.cidades].sort((a, b) => a.pctPedido - b.pctPedido || b.venda - a.venda).map((x) => ({ c: [x.cidade, brl(x.venda), x.custo ? brl(x.custo) : "—", x.custo ? brl(x.lucro) : "—", num(x.itens), num(x.pedidos), num(x.faltam), pct(x.pctPedido), pct(1 - x.pctPedido)] }))} />
+          linhas={[...r.cidades].sort((a, b) => a.pctPedido - b.pctPedido || b.venda - a.venda).map((x) => ({ c: [x.cidade, brlT(x.venda), x.custo ? brlT(x.custo) : "—", x.custo ? brlT(x.lucro) : "—", num(x.itens), num(x.pedidos), num(x.faltam), pct(x.pctPedido), pct(1 - x.pctPedido)] }))} />
       </Quadro>
       <Quadro titulo="Resumo por condição de pagamento">
-        <Tabela cab={[{ t: "Condição" }, { t: "Soma qtde", n: 1 }, { t: "Total venda", n: 1 }, { t: "Total custo", n: 1 }]} linhas={r.condicoes.map((x) => ({ c: [x.cond, num(x.qtde), brl(x.venda), x.custo ? brl(x.custo) : "—"] }))} />
+        <Tabela cab={[{ t: "Condição" }, { t: "Soma qtde", n: 1 }, { t: "Total venda", n: 1 }, { t: "Total custo", n: 1 }]} linhas={r.condicoes.map((x) => ({ c: [x.cond, num(x.qtde), brlT(x.venda), x.custo ? brlT(x.custo) : "—"] }))} />
       </Quadro>
     </div>
   );
@@ -1046,15 +1048,15 @@ function Gastos({ linhas }) {
   const [verVar, setVerVar] = useState(false);
   return (
     <div className="stack">
-      <Cartoes itens={[["Total gasto (linhas PEDIDO)", brl(g.total)], ["Fornecedores usados", num(g.fornecedores.length)], ["Produtos com custo diferente entre compras", num(g.variacao.length)]]} />
+      <Cartoes itens={[["Total gasto (linhas PEDIDO)", brlT(g.total)], ["Fornecedores usados", num(g.fornecedores.length)], ["Produtos com custo diferente entre compras", num(g.variacao.length)]]} />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(340px,1fr))", gap: 12 }}>
         <Quadro titulo="Por mês (data em que virou PEDIDO)">
           <Tabela cab={[{ t: "Mês" }, { t: "Gasto (custo)", n: 1 }, { t: "Venda", n: 1 }, { t: "Lucro", n: 1 }, { t: "Linhas", n: 1 }]}
-            linhas={g.meses.map((x) => ({ c: [mesBR(x.mes), brl(x.custo), brl(x.venda), brl(x.venda - x.custo), `${num(x.itens)}${x.semCusto ? ` (${x.semCusto} sem custo)` : ""}`] }))} vazio="Nenhuma linha marcada como PEDIDO ainda." />
+            linhas={g.meses.map((x) => ({ c: [mesBR(x.mes), brlT(x.custo), brlT(x.venda), brlT(x.venda - x.custo), `${num(x.itens)}${x.semCusto ? ` (${x.semCusto} sem custo)` : ""}`] }))} vazio="Nenhuma linha marcada como PEDIDO ainda." />
         </Quadro>
         <Quadro titulo="Por fornecedor">
           <Tabela cab={[{ t: "Fornecedor" }, { t: "Gasto", n: 1 }, { t: "% do total", n: 1 }, { t: "Linhas", n: 1 }]}
-            linhas={g.fornecedores.map((x) => ({ c: [x.fornecedor, brl(x.custo), pct(g.total ? x.custo / g.total : null), num(x.itens)] }))} vazio="Nenhuma compra ainda." />
+            linhas={g.fornecedores.map((x) => ({ c: [x.fornecedor, brlT(x.custo), pct(g.total ? x.custo / g.total : null), num(x.itens)] }))} vazio="Nenhuma compra ainda." />
         </Quadro>
       </div>
       <Quadro titulo="Custo do mesmo produto entre compras" acao={g.variacao.length > 15 && <button type="button" className="btn ghost sm" onClick={() => setVerVar((v) => !v)}>{verVar ? "Ver menos" : `Ver todos (${g.variacao.length})`}</button>}>
@@ -1143,7 +1145,7 @@ function PedidosCompra({ ctx, hist, ultDe, registrarUltimas, linhas, pedidos, se
       <div className="card" style={{ padding: 0 }}>
         <Tabela cab={[{ t: "Nº" }, { t: "Data" }, { t: "Fornecedor" }, { t: "Itens", n: 1 }, { t: "Total", n: 1 }, { t: "Status" }, { t: "" }]}
           vazio="Nenhum pedido de compra ainda."
-          linhas={vis.map((p) => ({ c: [<b>{numPC(p)}</b>, dataBR(String(p.criado_em).slice(0, 10)), p.fornecedor, num((p.itens || []).length), brl(p.total),
+          linhas={vis.map((p) => ({ c: [<b>{numPC(p)}</b>, dataBR(String(p.criado_em).slice(0, 10)), p.fornecedor, num((p.itens || []).length), brlT(p.total),
             <span className={`tag ${STATUS_PC[p.status]?.[0] || ""}`}>{STATUS_PC[p.status]?.[1] || p.status}</span>,
             <button type="button" className="btn ghost sm" onClick={() => setAberto(p.id)}>Abrir</button>] }))} />
       </div>
@@ -1203,7 +1205,7 @@ function NovoPedidoCompra({ ctx, hist = new Map(), ultDe = () => null, registrar
     if (!marcados.length) return notify("Marque pelo menos um item.");
     if (marcados.some((x) => !(parseNum(x.qtdT) > 0))) return notify("Há item marcado sem quantidade.");
     if (semPreco && !window.confirm(`${semPreco} item(ns) sem valor unitário. Salvar mesmo assim?`)) return;
-    if (aprovar && !window.confirm(`Aprovar o pedido de ${marcados.length} item(ns) para ${forn}, total ${brl(total)}? As linhas ficam marcadas como PEDIDO.`)) return;
+    if (aprovar && !window.confirm(`Aprovar o pedido de ${marcados.length} item(ns) para ${forn}, total ${brlT(total)}? As linhas ficam marcadas como PEDIDO.`)) return;
     setSalvando(true);
     const agora = new Date().toISOString();
     const snap = marcados.map((x) => ({ codigo: x.codigo, descritivo: x.descritivo, und: x.und, qtd: parseNum(x.qtdT), marca: x.marca || null, preco: parseNum(x.precoT), total: Math.round((parseNum(x.qtdT) || 0) * (parseNum(x.precoT) || 0) * 100) / 100, cidades: x.cidades, ofs: x.ofs, linhas: x.linhas }));
@@ -1235,7 +1237,7 @@ function NovoPedidoCompra({ ctx, hist = new Map(), ultDe = () => null, registrar
           <label className="stack" style={{ gap: 4 }}><span className="hint">Fornecedor (vencedor da cotação)</span>
             <select className="input" value={forn} onChange={(e) => escolher(e.target.value)} aria-label="Fornecedor">
               <option value="">Escolha…</option>
-              {forns.map((f) => <option key={f.nome} value={f.nome}>{f.nome} · {f.n} linha(s){f.total > 0 ? ` · ${brl(f.total)}` : ""}</option>)}
+              {forns.map((f) => <option key={f.nome} value={f.nome}>{f.nome} · {f.n} linha(s){f.total > 0 ? ` · ${brlT(f.total)}` : ""}</option>)}
             </select>
           </label>
         )}
@@ -1276,7 +1278,7 @@ function NovoPedidoCompra({ ctx, hist = new Map(), ultDe = () => null, registrar
             <label className="stack" style={{ gap: 4 }}><span className="hint">Observações</span>
               <textarea className="input" rows={2} value={dados.obs} onChange={(e) => setDados((d) => ({ ...d, obs: e.target.value }))} /></label>
             <div className="row-inline" style={{ gap: 10, flexWrap: "wrap" }}>
-              <span><b>{marcados.length}</b> item(ns) · total <b>{brl(total)}</b>{semPreco > 0 && <span style={{ color: TINTA.amarelo }}> · {semPreco} sem valor</span>}</span>
+              <span><b>{marcados.length}</b> item(ns) · total <b>{brlT(total)}</b>{semPreco > 0 && <span style={{ color: TINTA.amarelo }}> · {semPreco} sem valor</span>}</span>
               <span style={{ flex: 1 }} />
               <button type="button" className="btn ghost" disabled={salvando} onClick={() => salvar(false)}>💾 Salvar rascunho</button>
               <button type="button" className="btn" disabled={salvando} onClick={() => salvar(true)}>✅ Salvar e aprovar</button>
@@ -1303,7 +1305,7 @@ function VerPedidoCompra({ ctx, registrarUltimas = async () => {}, p, linhas, se
     return data;
   };
   const aprovar = async () => {
-    if (!window.confirm(`Aprovar ${numPC(p)} (${p.fornecedor}, ${brl(p.total)})? As linhas ficam marcadas como PEDIDO.`)) return;
+    if (!window.confirm(`Aprovar ${numPC(p)} (${p.fornecedor}, ${brlT(p.total)})? As linhas ficam marcadas como PEDIDO.`)) return;
     setOcupado(true);
     const ok = await gravar({ status: "aprovado", aprovado_em: new Date().toISOString(), aprovado_por: quem(ctx.email) });
     if (ok) {
@@ -1359,9 +1361,9 @@ function VerPedidoCompra({ ctx, registrarUltimas = async () => {}, p, linhas, se
           <tbody>
             {(p.itens || []).map((x, i) => (
               <tr key={i}><td style={td}>{i + 1}</td><td style={td}>{x.descritivo}</td><td style={td}>{x.und || ""}</td><td style={{ ...td, textAlign: "right" }}>{num(x.qtd)}</td><td style={td}>{x.marca || ""}</td>
-                <td style={{ ...td, textAlign: "right" }}>{n(x.preco) != null ? brl(x.preco) : "—"}</td><td style={{ ...td, textAlign: "right" }}>{brl(x.total)}</td></tr>
+                <td style={{ ...td, textAlign: "right" }}>{n(x.preco) != null ? brl(x.preco) : "—"}</td><td style={{ ...td, textAlign: "right" }}>{brlT(x.total)}</td></tr>
             ))}
-            <tr><td style={{ ...td, textAlign: "right", fontWeight: 700 }} colSpan={6}>TOTAL</td><td style={{ ...td, textAlign: "right", fontWeight: 700 }}>{brl(p.total)}</td></tr>
+            <tr><td style={{ ...td, textAlign: "right", fontWeight: 700 }} colSpan={6}>TOTAL</td><td style={{ ...td, textAlign: "right", fontWeight: 700 }}>{brlT(p.total)}</td></tr>
           </tbody>
         </table>
         <div style={{ marginTop: 12, lineHeight: 1.6 }}>

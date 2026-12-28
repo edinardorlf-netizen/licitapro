@@ -297,7 +297,7 @@ function Ligados({ pode, lista, cfg, ligar, salvarSp, conferir }) {
     const ids = vis.filter(({ s }) => !s.conferido_em).map(({ s }) => s.id);
     if (ids.length && confirm(`Marcar ${ids.length} produto(s) da lista como conferidos? Confira antes se o produto do PDV de cada linha é o mesmo do site.`)) conferir(ids);
   };
-  const COMO = { codigo: "pelo código", nome: "pelo nome", manual: "à mão" };
+  const COMO = { codigo: "pelo código", nome: "pelo nome", manual: "manual" };
   const salvarFixo = (s) => {
     const t = String(edit[s.id] ?? "").trim();
     const v = t === "" ? null : Number(t.replace(/\./g, "").replace(",", "."));
