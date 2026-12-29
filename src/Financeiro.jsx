@@ -35,17 +35,118 @@ const Situacao = ({ c, tipo }) => {
   return <span className="tag" style={{ background: "transparent", border: `1px solid ${s.cor}`, color: s.cor }}>{nome}</span>;
 };
 
-/** Seletor de conta do plano (só as ativas do tipo), agrupado por grupo */
+// Quem altera o Financeiro pode acrescentar subcategoria ao plano no próprio campo: o Financeiro põe aqui a
+// função que guarda a conta nova na lista (null = só escolher).
+export const PlanoNovo = React.createContext(null);
+
+/** Próximo código livre do grupo: o maior código numérico + 1 (ou o último trecho de "6.01" + 1) */
+export function proximoCodigo(contasDoGrupo, todas) {
+  const usados = new Set(todas.map((c) => String(c.codigo)));
+  const cods = contasDoGrupo.map((c) => String(c.codigo));
+  if (!cods.length) return "";
+  let prox = null;
+  if (cods.every((c) => /^\d+$/.test(c))) { let n = Math.max(...cods.map(Number)) + 1; while (usados.has(String(n))) n++; prox = String(n); }
+  else {
+    const m = cods.map((c) => /^(.*\D)(\d+)$/.exec(c)).filter(Boolean);
+    if (m.length === cods.length && m.every((x) => x[1] === m[0][1])) {
+      const larg = Math.max(...m.map((x) => x[2].length)); let n = Math.max(...m.map((x) => Number(x[2]))) + 1;
+      while (usados.has(m[0][1] + String(n).padStart(larg, "0"))) n++;
+      prox = m[0][1] + String(n).padStart(larg, "0");
+    }
+  }
+  return prox || "";
+}
+
+/** Conta do plano (só as ativas do tipo): clica na lista ou digita código/nome para procurar; "➕ Subcategoria" cria uma conta nova no grupo */
 export function CampoCategoria({ cats, tipo, value, onChange, mini, rotulo = "Conta do plano" }) {
+  const guardarNova = React.useContext(PlanoNovo);
+  const [aberto, setAberto] = useState(false);
+  const [q, setQ] = useState("");
+  const [pos, setPos] = useState(null);
+  const [marc, setMarc] = useState(0);
+  const [nova, setNova] = useState(null);
+  const [gravando, setGravando] = useState(false);
+  const inp = useRef(null);
   const lista = cats.filter((c) => (c.ativo || c.id === value) && (c.tipo === tipo || c.tipo === "ambos"));
   const grupos = [];
   for (const c of lista) { let g = grupos.find((x) => x.codigo === c.grupo_codigo); if (!g) grupos.push((g = { codigo: c.grupo_codigo, nome: c.grupo_nome, contas: [] })); g.contas.push(c); }
-  const sel = <select className={`input${mini ? " mini" : ""}`} value={value || ""} onChange={(e) => onChange(e.target.value || null)} aria-label={rotulo}>
+  useEffect(() => {
+    if (!aberto) return;
+    const fechar = (e) => { if (e.type === "scroll" && e.target && e.target.closest && e.target.closest(".plano-lista")) return; setAberto(false); };
+    window.addEventListener("scroll", fechar, true); window.addEventListener("resize", fechar);
+    return () => { window.removeEventListener("scroll", fechar, true); window.removeEventListener("resize", fechar); };
+  }, [aberto]);
+  if (mini) return <select className="input mini" value={value || ""} onChange={(e) => onChange(e.target.value || null)} aria-label={rotulo}>
     <option value="">— escolha a conta —</option>
     {grupos.map((g) => <optgroup key={g.codigo} label={`${g.codigo} · ${g.nome}`}>{g.contas.map((c) => <option key={c.id} value={c.id}>{c.codigo} · {c.nome}</option>)}</optgroup>)}
   </select>;
-  if (mini) return sel;
-  return <label className="stack" style={{ gap: 2, flex: "1 1 260px" }}><span className="hint">{rotulo}</span>{sel}</label>;
+
+  const atual = value ? cats.find((c) => c.id === value) : null;
+  const texto = (c) => `${c.codigo} · ${c.nome}`;
+  const palavras = normal(q).split(" ").filter(Boolean);
+  const bate = (c, g) => { const t = normal(`${c.codigo} ${c.nome} ${g.nome}`); return palavras.every((p) => t.includes(p)); };
+  const vis = grupos.map((g) => ({ ...g, contas: g.contas.filter((c) => bate(c, g)) })).filter((g) => g.contas.length);
+  const plana = vis.flatMap((g) => g.contas);
+  const abrir = () => { const r = inp.current.getBoundingClientRect(); const abaixo = window.innerHeight - r.bottom; setPos({ left: r.left, width: Math.max(r.width, 300), ...(abaixo < 240 && r.top > abaixo ? { bottom: window.innerHeight - r.top + 2, maxHeight: Math.min(320, r.top - 12) } : { top: r.bottom + 2, maxHeight: Math.min(320, abaixo - 12) }) }); setQ(""); setMarc(0); setAberto(true); };
+  const escolher = (c) => { onChange(c ? c.id : null); setAberto(false); setQ(""); if (inp.current) inp.current.blur(); };
+  const tecla = (e) => {
+    if (!aberto) { if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); abrir(); } return; }
+    if (e.key === "Escape") { setAberto(false); inp.current.blur(); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); setMarc((m) => Math.min(m + 1, plana.length - 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setMarc((m) => Math.max(m - 1, 0)); }
+    else if (e.key === "Enter") { e.preventDefault(); if (plana[marc]) escolher(plana[marc]); }
+  };
+  const abrirNova = () => {
+    const g = (atual && grupos.find((x) => x.codigo === atual.grupo_codigo)) || vis[0] || grupos[0];
+    if (!g) return;
+    setNova({ grupo: g.codigo, nome: q.trim().toUpperCase(), codigo: proximoCodigo(cats.filter((c) => c.grupo_codigo === g.codigo), cats) });
+    setAberto(false);
+  };
+  const trocarGrupo = (cod) => setNova((n) => ({ ...n, grupo: cod, codigo: proximoCodigo(cats.filter((c) => c.grupo_codigo === cod), cats) }));
+  const criar = async () => {
+    const doGrupo = cats.filter((c) => c.grupo_codigo === nova.grupo), ref = doGrupo.find((c) => c.tipo === tipo) || doGrupo[0];
+    const nome = nova.nome.trim().toUpperCase(), codigo = nova.codigo.trim();
+    if (!ref || !nome || !codigo) return alert("Informe o grupo, o código e o nome da subcategoria.");
+    if (cats.some((c) => String(c.codigo) === codigo)) return alert("Já existe uma conta com esse código.");
+    if (doGrupo.some((c) => normal(c.nome) === normal(nome))) return alert("Esse grupo já tem uma conta com esse nome.");
+    setGravando(true);
+    const { data, error } = await sb.from("fin_categorias").insert({ codigo, nome, grupo_codigo: ref.grupo_codigo, grupo_nome: ref.grupo_nome, dre: ref.dre, tipo: ref.tipo, ordem: Math.max(...doGrupo.map((c) => Number(c.ordem || 0))) }).select().single();
+    setGravando(false);
+    if (error) return alert(/duplicate|unique/i.test(error.message || "") ? "Já existe uma conta com esse código." : errMsg(error));
+    guardarNova(data); onChange(data.id); setNova(null);
+  };
+  let i = -1;
+  return (
+    <div className="stack" style={{ gap: 2, flex: "1 1 260px", minWidth: 0 }}>
+      <span className="hint">{rotulo}</span>
+      <div className="row-inline" style={{ gap: 6, flexWrap: "nowrap" }}>
+        <input ref={inp} className="input" style={{ flex: 1, minWidth: 0 }} role="combobox" aria-expanded={aberto} aria-label={rotulo} autoComplete="off"
+          placeholder="Digite o código ou o nome da conta" value={aberto ? q : atual ? texto(atual) : ""}
+          onFocus={abrir} onClick={() => !aberto && abrir()} onChange={(e) => { setQ(e.target.value); setMarc(0); if (!aberto) abrir(); }} onKeyDown={tecla} onBlur={() => setTimeout(() => setAberto(false), 150)} />
+        {guardarNova && <button type="button" className="btn ghost sm" style={{ whiteSpace: "nowrap" }} onClick={abrirNova} title="Acrescentar uma subcategoria ao plano de contas">➕ Subcategoria</button>}
+      </div>
+      {aberto && pos && <div className="plano-lista" style={{ position: "fixed", zIndex: 60, overflowY: "auto", background: "var(--surface)", border: "1px solid var(--line, #d7dde3)", borderRadius: 10, boxShadow: "0 8px 24px rgba(0,0,0,.18)", padding: 4, ...pos }}>
+        {atual && !palavras.length && <div className="plano-op" onMouseDown={(e) => { e.preventDefault(); escolher(null); }} style={{ padding: "6px 8px", cursor: "pointer", color: "var(--muted, #6b7280)" }}>— tirar a conta —</div>}
+        {vis.map((g) => <div key={g.codigo}>
+          <div className="hint" style={{ padding: "6px 8px 2px", fontWeight: 700 }}>{g.codigo} · {g.nome}</div>
+          {g.contas.map((c) => { i++; const k = i; return <div key={c.id} onMouseDown={(e) => { e.preventDefault(); escolher(c); }} onMouseEnter={() => setMarc(k)}
+            style={{ padding: "6px 8px 6px 16px", cursor: "pointer", borderRadius: 6, fontSize: 13.5, background: k === marc ? "rgba(13,94,107,.12)" : c.id === value ? "rgba(13,94,107,.05)" : "transparent", fontWeight: c.id === value ? 700 : 400 }}>{texto(c)}</div>; })}
+        </div>)}
+        {!plana.length && <div className="hint" style={{ padding: 8 }}>Nenhuma conta com “{q.trim()}”.{guardarNova ? " Use ➕ Subcategoria para criar." : ""}</div>}
+      </div>}
+      {nova && <div className="stack" style={{ gap: 6, padding: 10, border: "1px dashed var(--line, #d7dde3)", borderRadius: 10 }}>
+        <b style={{ fontSize: 13 }}>Nova subcategoria no plano de contas</b>
+        <div className="row-inline" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+          <label className="stack" style={{ gap: 2, flex: "1 1 200px" }}><span className="hint">Categoria (grupo)</span><select className="input mini" value={nova.grupo} onChange={(e) => trocarGrupo(e.target.value)}>{grupos.map((g) => <option key={g.codigo} value={g.codigo}>{g.codigo} · {g.nome}</option>)}</select></label>
+          <label className="stack" style={{ gap: 2 }}><span className="hint">Código</span><input className="input mini" style={{ width: 90 }} value={nova.codigo} onChange={(e) => setNova({ ...nova, codigo: e.target.value })} /></label>
+          <label className="stack" style={{ gap: 2, flex: "2 1 220px" }}><span className="hint">Nome da subcategoria</span><input className="input mini" autoFocus value={nova.nome} onChange={(e) => setNova({ ...nova, nome: e.target.value })} onKeyDown={(e) => e.key === "Enter" && criar()} /></label>
+          <button type="button" className="btn sm" disabled={gravando} onClick={criar}>{gravando ? "Criando…" : "Criar e usar"}</button>
+          <button type="button" className="btn ghost sm" onClick={() => setNova(null)}>Cancelar</button>
+        </div>
+        <span className="hint">Entra no DRE na mesma linha das outras contas do grupo; dá para mudar em ⚙ Plano de contas e bancos.</span>
+      </div>}
+    </div>
+  );
 }
 
 export default function Financeiro({ ctx }) {
@@ -104,8 +205,9 @@ export default function Financeiro({ ctx }) {
   const abrirPagar = (f) => { setFiltroP(f); setSub("pagar"); };
   const soma = (l) => l.reduce((s, c) => s + Number(c.valor || 0), 0);
   const SUBS = [["metricas", "📊 Métricas"], ...(conectorTem(ctx.conta, "anual") ? [["anos", "📅 Por ano"]] : []), ["fluxo", "💵 Fluxo de caixa"], ["dre", "📈 DRE"], ["impostos", "🧮 Impostos"], ["dividas", "💳 Dívidas"], ["receber", "📥 A receber", a.qtdVencidas], ["pagar", "📤 A pagar", pagVenc.length], ["conciliacao", "🏦 Conciliação"], ...(pode ? [["lancar", "➕ Lançar"]] : []), ["plano", "⚙ Plano de contas e bancos"]];
+  const guardarConta = (c) => setCats((cs) => [...cs, c].sort((a, b) => Number(a.ordem || 0) - Number(b.ordem || 0)));
   return (
-    <div className="stack">
+    <PlanoNovo.Provider value={pode ? guardarConta : null}><div className="stack">
       {cab}
       {erro && <div className="alerta-lance ruim">{erro}</div>}
       {(pagVenc.length > 0 || pagSemana.length > 0) && (
@@ -139,7 +241,7 @@ export default function Financeiro({ ctx }) {
       {sub === "lancar" && pode && <Lancar ctx={ctx} clientes={clientes} orcs={orcs} semConta={a.semConta} catsL={catsL} procs={procs} pcs={pcs} pag={pag} rec={rec} depois={carregar} />}
       {sub === "plano" && <PlanoBancos ctx={ctx} pode={pode} cats={catsL} setCats={setCats} bancos={bancos} recarregar={() => carregar(true)} />}
       {!pode && <p className="hint">Seu perfil (ou este aparelho) só consulta o financeiro. Lançar e dar baixa é no computador, por quem tem “Altera” em Financeiro.</p>}
-    </div>
+    </div></PlanoNovo.Provider>
   );
 }
 
