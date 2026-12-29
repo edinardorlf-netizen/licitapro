@@ -1566,7 +1566,7 @@ function Contratos({ ctx }) {
   const [emp, setEmp] = useState("todas");
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(null);
-  const [visao, setVisao] = useState(() => { try { const v = sessionStorage.getItem("lp-contratos"); return ["vencidos", "ofs"].includes(v) ? v : "itens"; } catch (e) { return "itens"; } });
+  const [visao, setVisao] = useState(() => { try { const v = sessionStorage.getItem("lp-contratos"); if (sessionStorage.getItem("lp-contratos-sit")) return "itens"; return ["vencidos", "ofs"].includes(v) ? v : "itens"; } catch (e) { return "itens"; } });
   const escolherVisao = (v) => { setVisao(v); try { sessionStorage.setItem("lp-contratos", v); } catch (e) { /* ignora */ } };
   const variasEmpresas = empresas.length > 1;
   const empDe = (id) => empresas.find((e) => e.id === id);
@@ -1653,18 +1653,20 @@ function Contratos({ ctx }) {
   const SITS = [
     { id: "todos", nome: "Em vigor", teste: (c) => { const d = diasPara(c.vigFim); return d == null || d >= 0; } },
     { id: "vencendo", nome: "⏰ Vencem em até 60 dias", teste: (c) => { const d = diasPara(c.vigFim); return d != null && d >= 0 && d <= 60; } },
-    { id: "vencidos", nome: "⌛ Contratos vencidos", teste: (c) => { const d = diasPara(c.vigFim); return d != null && d < 0; } },
     { id: "semata", nome: "📝 Sem ata/contrato", teste: (c) => SITS[0].teste(c) && !c.ata.length && !c.contrato.length },
     { id: "semvig", nome: "📝 Sem vigência", teste: (c) => !c.vigFim },
   ];
   const [sit, setSit] = useState(() => { try { const v = sessionStorage.getItem("lp-contratos-sit"); sessionStorage.removeItem("lp-contratos-sit"); return v || "todos"; } catch (e) { return "todos"; } });
-  const sitAtual = SITS.find((s) => s.id === sit) || SITS[0];
+  // Vencido sai sozinho de "Contratos" e passa para a sub-aba "Contratos vencidos" (e volta se for prorrogado)
+  const vencidos = visao === "vencidos";
+  const VENCIDOS = { teste: (c) => { const d = diasPara(c.vigFim); return d != null && d < 0; } };
+  const sitAtual = vencidos ? VENCIDOS : SITS.find((s) => s.id === sit) || SITS[0];
   const [ano, setAno] = useState("todos");
   const daSit = daEmpresa.filter(sitAtual.teste);
   const anos = ordenarAnos(daSit.map((c) => c.ano));
   const anoSel = anos.includes(ano) ? ano : "todos";
   const lista = daSit.filter((c) => (anoSel === "todos" || c.ano === anoSel) && (!q || `${c.p.orgao} ${c.p.municipio} ${c.p.numero} ${c.p.objeto} ${c.ata.join(" ")} ${c.contrato.join(" ")} ${c.numeros}`.toLowerCase().includes(q.toLowerCase())))
-    .sort((a, b) => sit === "vencendo" || sit === "vencidos" ? (a.vigFim < b.vigFim ? (sit === "vencendo" ? -1 : 1) : (sit === "vencendo" ? 1 : -1)) : ((b.p.data_sessao || "") < (a.p.data_sessao || "") ? -1 : 1));
+    .sort((a, b) => vencidos || sit === "vencendo" ? (vencidos ? (b.vigFim || "").localeCompare(a.vigFim || "") : (a.vigFim || "").localeCompare(b.vigFim || "")) : ((b.p.data_sessao || "") < (a.p.data_sessao || "") ? -1 : 1));
   // Os vencidos não entram nas somas (decisão do dono, 10/12/2026)
   const emVigor = daEmpresa.filter(SITS[0].teste);
   const totalGeral = emVigor.reduce((a, c) => a + c.total, 0);
@@ -1703,7 +1705,14 @@ function Contratos({ ctx }) {
         <button role="tab" aria-selected={visao === "vencidos"} className={visao === "vencidos" ? "on" : ""} onClick={() => escolherVisao("vencidos")}>⌛ Contratos vencidos</button>
         <button role="tab" aria-selected={visao === "ofs"} className={visao === "ofs" ? "on" : ""} onClick={() => escolherVisao("ofs")}>🚚 OFs por contrato</button>
       </div>
-      {visao === "vencidos" ? <ContratosLancados key={visao} ctx={ctx} vencidos onMudou={recarregar} /> : visao === "ofs" ? (gan === null ? <div className="card empty">Carregando…</div> : <OrdensContrato ctx={ctx} grupos={grupos.filter((c) => c.itens.length)} abrir={abrir} />) : <>
+      {visao === "ofs" ? (gan === null ? <div className="card empty">Carregando…</div> : <OrdensContrato ctx={ctx} grupos={grupos.filter((c) => c.itens.length)} abrir={abrir} />) : <>
+      {vencidos ? (
+      <div className="grid3">
+        <div className="card kpi"><small>Contratos vencidos</small><b className="num">{daSit.length}</b><small>Guardados para consulta</small></div>
+        <div className="card kpi"><small>Valor que já venceu</small><b className="num">{brl(daSit.reduce((a, c) => a + c.total, 0))}</b><small>Não entra na soma dos contratos</small></div>
+        <div className="card kpi"><small>Vencidos nos últimos 90 dias</small><b className="num">{daSit.filter((c) => diasPara(c.vigFim) >= -90).length}</b><small>Confira se houve prorrogação</small></div>
+      </div>
+      ) : <>
       <div className="grid3">
         <div className="card kpi"><small>Contratos em vigor</small><b className="num">{emVigor.length}</b><small>Sem contar os vencidos ({daEmpresa.length - emVigor.length})</small></div>
         <div className="card kpi"><small>Itens ganhos</small><b className="num">{itensGeral}</b><small>Nos contratos em vigor</small></div>
@@ -1714,11 +1723,12 @@ function Contratos({ ctx }) {
           <button key={s.id} role="tab" aria-selected={sit === s.id} className={sit === s.id ? "on" : ""} onClick={() => setSit(s.id)}>{s.nome}{n ? <span className="cnt">{n}</span> : null}</button>
         ); })}
       </div>
+      </>}
       <div className="row-inline" style={{ justifyContent: "space-between" }}>
-        <span className="hint">{sit === "semata" || sit === "semvig" ? "Abra o contrato e preencha nº da ata/contrato e vigência em “Itens ganhos” (vale para todos os itens de uma vez)." : sit === "vencendo" ? "Do que vence primeiro para o último. Vigência = a maior entre os itens, o contrato e os aditivos." : "Clique num contrato para ver os itens, as atas, os aditivos e os documentos."}</span>
+        <span className="hint">{vencidos ? "O contrato vem para cá sozinho quando a vigência acaba. Se foi prorrogado, abra a janela, lance o aditivo com a nova data e ele volta para Contratos." : sit === "semata" || sit === "semvig" ? "Abra o contrato e preencha nº da ata/contrato e vigência em “Itens ganhos” (vale para todos os itens de uma vez)." : sit === "vencendo" ? "Do que vence primeiro para o último. Vigência = a maior entre os itens, o contrato e os aditivos." : "Clique num contrato para ver os itens, as atas, os aditivos e os documentos."}</span>
         <input className="input" style={{ maxWidth: 280 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar órgão, número, ata ou objeto" aria-label="Buscar contratos" />
       </div>
-      <ContratosLancados ctx={ctx} avulsos onMudou={recarregar} />
+      <ContratosLancados key={visao} ctx={ctx} vencidos={vencidos} onMudou={recarregar} />
       {variasEmpresas && (
         <div className="chips">
           {[["todas", "Todas as empresas"], ...empresas.map((e) => [e.id, nomeCurto(e)]), ["sem", "Sem empresa"]].map(([k, l]) => (
@@ -1732,7 +1742,7 @@ function Contratos({ ctx }) {
         </div>
       )}
       {gan === null ? <div className="card empty">Carregando…</div> : !lista.length ? (
-        <div className="card empty"><b>Nenhum contrato ainda</b>Quando a empresa vencer itens de um processo, ele aparece aqui sozinho.</div>
+        <div className="card empty">{q ? <b>Nada encontrado nesta busca</b> : vencidos ? <b>Nenhum contrato vencido</b> : <><b>Nenhum contrato aqui</b>Quando a empresa vencer itens de um processo, ele aparece aqui sozinho.</>}</div>
       ) : (
         ordenarAnos(lista.map((c) => c.ano)).map((a) => { const doAno = lista.filter((c) => c.ano === a); return (
         <React.Fragment key={a}>
