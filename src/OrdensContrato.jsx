@@ -111,6 +111,7 @@ export default function OrdensContrato({ ctx, grupos, abrir, pode, onMudou }) {
       return {
         c, ofs: l, qtd: valem.length, canceladas: l.length - valem.length, pedido, saldo: c.total - pedido,
         ultima: valem.length ? valem[0].data : null,
+        dadas: valem.filter((o) => o.entrega === "dada").length,
         aguardando: valem.filter((o) => o.entrega === "nao" || o.entrega === "parte").length,
         semNota: valem.filter((o) => (o.entrega || "nao") === "nao" && o.data && o.data < limite).length,
         conferir: valem.reduce((a, o) => a + (soltoDe[o.id] || 0), 0),
@@ -127,6 +128,7 @@ export default function OrdensContrato({ ctx, grupos, abrir, pode, onMudou }) {
     ["conferir", "🔎 Itens a conferir", (l) => l.conferir > 0],
     ["aguardando", "🚚 Aguardando entrega", (l) => l.aguardando > 0],
     ["semnota", `🧾 Sem nota há mais de ${Number(dias) || 0} dias`, (l) => l.semNota > 0],
+    ["dada", "✓ Entregues sem nota", (l) => l.dadas > 0],
     ["vencidos", "⌛ Vencidos", (l) => l.vencido],
     ["todos", "Todos", () => true],
   ];
@@ -148,6 +150,14 @@ export default function OrdensContrato({ ctx, grupos, abrir, pode, onMudou }) {
     setBusy(false);
     if (error) return ctx.notify(errMsg(error));
     ctx.notify(`${data} ordem(ns) marcada(s) como entregue(s).`); setAte(""); await carregar();
+  };
+
+  const voltarPendente = async (o) => {
+    setBusy(true);
+    const { error } = await sb.rpc("marcar_ordens_entregues", { p_ordem: o.id, p_ate: null, p_sim: false });
+    setBusy(false);
+    if (error) return ctx.notify(errMsg(error));
+    ctx.notify(`A ordem ${o.numero} voltou a aguardar a entrega.`); await carregar();
   };
 
   if (ofs === null) return <div className="card empty">Carregando…</div>;
@@ -212,7 +222,27 @@ export default function OrdensContrato({ ctx, grupos, abrir, pode, onMudou }) {
         <span className="hint">Clique num contrato para ver as ordens e o saldo de cada item{pode ? ", e para lançar uma ordem nova" : ""}.</span>
         <input className="input" style={{ maxWidth: 280 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar órgão, ata ou nº da OF" aria-label="Buscar contratos e OFs" />
       </div>
-      {!lista.length ? <div className="card empty"><b>Nenhum contrato aqui</b>Troque o filtro ou a busca.</div> : (
+      {filtro === "dada" ? (() => {
+        const de = Object.fromEntries(linhas.map((l) => [l.c.id, l.c]));
+        const pal = semAcento(q).split(/\s+/).filter(Boolean);
+        const ords = (ofs || []).filter((o) => o.entrega === "dada" && !o.cancelada && de[o.processo_id])
+          .filter((o) => { const c = de[o.processo_id]; const alvo = semAcento(`${o.numero} ${o.empenho || ""} ${c.p.orgao} ${c.p.municipio} ${c.p.numero}`); return pal.every((p) => alvo.includes(p)); });
+        return !ords.length ? <div className="card empty"><b>Nenhuma ordem entregue sem nota</b>Troque a busca.</div> : (
+          <div className="card stack">
+            <span className="hint">Ordens consideradas entregues sem nota fiscal lançada. O saldo do contrato continua baixado por elas. Achou uma que ainda não foi entregue? “↺ Voltar a pendente” devolve a ordem para “Aguardando entrega”.</span>
+            <div style={{ overflowX: "auto" }}><table className="itab">
+              <thead><tr><th>Nº da OF</th><th>Data</th><th>Contrato</th><th className="n">Valor</th><th></th></tr></thead>
+              <tbody>{ords.slice(0, 300).map((o) => { const c = de[o.processo_id]; return (
+                <tr key={o.id}><td style={{ whiteSpace: "nowrap" }}><button type="button" className="linkbtn" onClick={() => setSel(c.id)}><b>{o.numero}</b></button></td><td>{dataBR(o.data)}</td>
+                  <td><b>{c.p.orgao}</b><div className="hint">{[c.p.municipio, c.p.numero && `Nº ${c.p.numero}`].filter(Boolean).join(" · ")}</div></td>
+                  <td className="n">{brl(o.valor_total)}</td>
+                  <td>{pode && <button className="btn ghost sm" disabled={busy} onClick={() => voltarPendente(o)}>↺ Voltar a pendente</button>}</td></tr>
+              ); })}</tbody>
+            </table></div>
+            {ords.length > 300 && <span className="hint">Mostrando 300 de {ords.length}. Use a busca (nº da OF, órgão ou cidade) para achar as outras.</span>}
+          </div>
+        );
+      })() : !lista.length ? <div className="card empty"><b>Nenhum contrato aqui</b>Troque o filtro ou a busca.</div> : (
         <div className="card" style={{ overflowX: "auto", padding: 0 }}>
           <table className="itab">
             <thead><tr><th>Contrato</th><th className="n">OFs</th><th className="n">Valor pedido</th><th className="n">Valor do contrato</th><th className="n">Pedido</th><th className="n">Saldo a pedir</th><th>Última OF</th><th>Avisos</th></tr></thead>
@@ -416,6 +446,8 @@ function Detalhe({ l, voltar, abrir, ctx, pode, mudou, lancar }) {
       if (i && i.ganho_id && !canceladas.has(i.ordem_id)) entGanho[i.ganho_id] = (entGanho[i.ganho_id] || 0) + n(x.quantidade);
     } else if (x.ganho_id) entGanho[x.ganho_id] = (entGanho[x.ganho_id] || 0) + n(x.quantidade);
   });
+  const dadas = new Set(l.ofs.filter((o) => o.entrega === "dada" && !o.cancelada).map((o) => o.id));
+  (itens || []).forEach((i) => { if (i.ganho_id && dadas.has(i.ordem_id)) entGanho[i.ganho_id] = (entGanho[i.ganho_id] || 0) + n(i.quantidade) - n(i.quantidade_cancelada); });
   const notasDe = {}; notas.forEach((x) => { (notasDe[x.ordem_id || ""] = notasDe[x.ordem_id || ""] || []).push(x); });
   const semOrdem = notasDe[""] || [];
   const itensNota = (nt) => nItens.filter((x) => x.nota_id === nt.id);
@@ -574,7 +606,7 @@ function Detalhe({ l, voltar, abrir, ctx, pode, mudou, lancar }) {
 
       <div className="card stack">
         <b>Saldo por item</b>
-        <span className="hint">Pedido = ordens que valem, mais as notas sem ordem. Entregue = o que já tem nota fiscal.</span>
+        <span className="hint">Pedido = ordens que valem, mais as notas sem ordem. Entregue = o que já tem nota fiscal ou foi dado como entregue sem nota.</span>
         <div style={{ overflowX: "auto" }}><table className="itab">
           <thead><tr><th>Item</th><th>Descrição</th><th className="n">Contratado</th><th className="n">Pedido</th><th className="n">Entregue</th><th className="n">Saldo</th></tr></thead>
           <tbody>{pedidos.map((g) => { const s = n(g.quantidade) - n(g.quantidade_entregue); return (
