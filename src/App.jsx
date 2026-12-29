@@ -30,7 +30,7 @@ import PropostaWord from "./PropostaWord.jsx";
 import Catalogo, { MarkupMinimo } from "./Catalogo.jsx";
 import Reequilibrio from "./Reequilibrio.jsx";
 import ContratosLancados, { ordenarAnos } from "./ContratosLancados.jsx";
-import OrdensContrato from "./OrdensContrato.jsx";
+import OrdensContrato, { ItemRepassado } from "./OrdensContrato.jsx";
 import Demandas from "./Demandas.jsx";
 import LeituraEdital from "./LeituraEdital.jsx";
 import CustoEstoque from "./CustoEstoque.jsx";
@@ -1566,6 +1566,7 @@ function Contratos({ ctx }) {
   const [emp, setEmp] = useState("todas");
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(null);
+  const [repasse, setRepasse] = useState(false); // janela do contrato: incluir item repassado sem aditivo
   const [visao, setVisao] = useState(() => { try { const v = sessionStorage.getItem("lp-contratos"); if (sessionStorage.getItem("lp-contratos-sit")) return "itens"; return ["vencidos", "ofs"].includes(v) ? v : "itens"; } catch (e) { return "itens"; } });
   const escolherVisao = (v) => { setVisao(v); try { sessionStorage.setItem("lp-contratos", v); } catch (e) { /* ignora */ } };
   const variasEmpresas = empresas.length > 1;
@@ -1690,6 +1691,9 @@ function Contratos({ ctx }) {
         </div>
         <DadosProcesso id={c.id} ctx={ctx} contrato={c} />
         <ContratosLancados ctx={ctx} processoId={c.id} processo={(procs || []).find((p) => p.id === c.id) || { id: c.id, ...c.p }} onMudou={recarregar} />
+        {pode && (repasse
+          ? <ItemRepassado ctx={ctx} processoId={c.id} titulo={[c.p.orgao, c.p.municipio, c.p.numero && `Nº ${c.p.numero}`].filter(Boolean).join(" · ")} jaTem={c.itens.map((g) => Number(g.numero))} fechar={() => setRepasse(false)} gravou={() => { setRepasse(false); carregarGanhos(); }} />
+          : <button className="btn ghost" style={{ alignSelf: "flex-start" }} onClick={() => setRepasse(true)} title="Item que passou para a empresa pela desistência de outra, sem aditivo">➕ Item repassado (desistência de outra empresa)</button>)}
         {c.itens.length ? <ItensGanhos ctx={ctx} lista={c.itens} pode={pode} notify={notify} onMudou={carregarGanhos} unico abrir={abrir} />
           : <div className="card empty"><b>Nenhum item vencido lançado</b>Abra o processo e marque os itens que a empresa venceu: eles passam a aparecer aqui.</div>}
         {c.itens.length > 0 && ctx.perm && ctx.perm("custos") && !ctx.celular && <CustoEstoque ctx={ctx} onLigou={carregarGanhos} processoId={c.id} />}
@@ -1703,9 +1707,9 @@ function Contratos({ ctx }) {
       <div className="seg" role="tablist" style={{ alignSelf: "flex-start" }}>
         <button role="tab" aria-selected={visao === "itens"} className={visao === "itens" ? "on" : ""} onClick={() => escolherVisao("itens")}>📄 Contratos</button>
         <button role="tab" aria-selected={visao === "vencidos"} className={visao === "vencidos" ? "on" : ""} onClick={() => escolherVisao("vencidos")}>⌛ Contratos vencidos</button>
-        <button role="tab" aria-selected={visao === "ofs"} className={visao === "ofs" ? "on" : ""} onClick={() => escolherVisao("ofs")}>🚚 OFs por contrato</button>
+        <button role="tab" aria-selected={visao === "ofs"} className={visao === "ofs" ? "on" : ""} onClick={() => escolherVisao("ofs")}>🚚 Ordens e notas</button>
       </div>
-      {visao === "ofs" ? (gan === null ? <div className="card empty">Carregando…</div> : <OrdensContrato ctx={ctx} grupos={grupos.filter((c) => c.itens.length)} abrir={abrir} />) : <>
+      {visao === "ofs" ? (gan === null ? <div className="card empty">Carregando…</div> : <OrdensContrato ctx={ctx} grupos={grupos.filter((c) => c.itens.length)} abrir={abrir} pode={pode} onMudou={carregarGanhos} />) : <>
       {vencidos ? (
       <div className="grid3">
         <div className="card kpi"><small>Contratos vencidos</small><b className="num">{daSit.length}</b><small>Guardados para consulta</small></div>
@@ -2461,7 +2465,7 @@ function ItensGanhos({ lista, pode, notify, onMudou, unico, abrir, ctx }) {
               {filtrada.map((g) => (
                 <tr key={g.id}>
                   {!unico && <td style={{ minWidth: 170 }}>{g.processos ? <button type="button" className="linkbtn" style={{ fontSize: 12.5, textAlign: "left" }} onClick={() => abrir && abrir(g.processo_id)}>{g.processos.orgao}{g.processos.numero ? ` · ${g.processos.numero}` : ""}</button> : "—"}</td>}
-                  <td>{g.numero}{g.origem === "manual" ? <div className="hint">manual</div> : g.origem === "relatorio" ? <div className="hint">relatório PCP</div> : null}</td>
+                  <td>{g.numero}{g.origem === "manual" ? <div className="hint">manual</div> : g.origem === "relatorio" ? <div className="hint">relatório PCP</div> : g.origem === "repassado" ? <div className="hint" title={g.obs || ""}>repassado</div> : null}</td>
                   <td style={{ minWidth: 220 }}><div className="clamp3">{g.descricao}</div></td>
                   <td className="n">{pode ? <input className="input num mini" defaultValue={fmtIn(g.quantidade)} onBlur={(e) => salvarCampo(g, "quantidade", e.target.value)} aria-label={`Quantidade do item ${g.numero}`} /> : num(g.quantidade)} <span className="hint">{g.unidade || ""}</span></td>
                   <td className="n">{pode ? <input className="input num mini" defaultValue={fmtIn(g.valor_unitario)} onBlur={(e) => salvarCampo(g, "valor_unitario", e.target.value)} aria-label={`Valor unitário do item ${g.numero}`} /> : brl(g.valor_unitario)}</td>
