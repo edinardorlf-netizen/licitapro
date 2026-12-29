@@ -837,7 +837,15 @@ function Inicio({ ctx }) {
   const [movs, setMovs] = useState(null);
   const [radarN, setRadarN] = useState(null);
   const [vencendo, setVencendo] = useState([]);
+  const [semNota, setSemNota] = useState([]);
   const eu = equipe.find((p) => p.email === email);
+  // Ordens de fornecimento sem nenhuma nota fiscal há mais de 30 dias (Contratos → Ordens e notas)
+  useEffect(() => {
+    if (!ctx.perm || !ctx.perm("contratos")) return;
+    const lim = new Date(Date.now() - 30 * 864e5).toLocaleDateString("sv-SE");
+    sb.from("ordens_fornecimento").select("id,numero,data,processos(orgao,numero)").eq("entrega", "nao").is("cancelada", null).lt("data", lim).order("data").limit(500)
+      .then(({ data }) => setSemNota(data || []));
+  }, []);
   // Contratos que vencem em até 60 dias (maior vigência dos itens vencidos de cada processo)
   useEffect(() => {
     if (!ctx.perm || !ctx.perm("contratos")) return;
@@ -883,6 +891,15 @@ function Inicio({ ctx }) {
             <b>⏰ {vencendo.length} {vencendo.length === 1 ? "contrato vence" : "contratos vencem"} em até 60 dias</b>
             {vencendo.slice(0, 5).map((x) => { const d = Math.ceil((new Date(x.fim + "T23:59:59").getTime() - Date.now()) / 864e5); return <div key={x.id}>{x.p.orgao || "Órgão"}{x.p.numero ? ` · ${x.p.numero}` : ""}: {fmtData(x.fim + "T12:00:00")} ({d} dia(s))</div>; })}
             {vencendo.length > 5 && <div>e mais {vencendo.length - 5}… (clique para ver em Contratos)</div>}
+          </div>
+        </div>
+      )}
+      {semNota.length > 0 && (
+        <div className="banner warn" style={{ cursor: "pointer" }} role="button" tabIndex={0} onClick={() => { try { sessionStorage.removeItem("lp-contratos-sit"); sessionStorage.setItem("lp-contratos", "ofs"); sessionStorage.setItem("lp-ofs-filtro", "semnota"); } catch (e) { /* ignora */ } ir("contratos"); }}>
+          <div>
+            <b>🧾 {semNota.length === 500 ? "500 ou mais" : semNota.length} {semNota.length === 1 ? "ordem de fornecimento está" : "ordens de fornecimento estão"} sem nota fiscal há mais de 30 dias</b>
+            {semNota.slice(0, 5).map((o) => { const d = Math.floor((Date.now() - new Date(o.data + "T12:00:00").getTime()) / 864e5); const p = o.processos || {}; return <div key={o.id}>OF {o.numero} · {p.orgao || "Órgão"}{p.numero ? ` · ${p.numero}` : ""}: {fmtData(o.data + "T12:00:00")} ({d} dias)</div>; })}
+            {semNota.length > 5 && <div>e mais {semNota.length - 5}… (clique para ver em Contratos → Ordens e notas)</div>}
           </div>
         </div>
       )}

@@ -74,7 +74,8 @@ function Procura({ opcoes, texto, linha, onEscolher, placeholder, rotulo, foco, 
 export default function OrdensContrato({ ctx, grupos, abrir, pode, onMudou }) {
   const [ofs, setOfs] = useState(null);
   const [soltos, setSoltos] = useState([]); // itens de OF sem item do contrato ligado
-  const [filtro, setFiltro] = useState("vigor");
+  // o lembrete do Início abre já no filtro pedido (lp-ofs-filtro), uma vez só
+  const [filtro, setFiltro] = useState(() => { try { const v = sessionStorage.getItem("lp-ofs-filtro"); if (v) { sessionStorage.removeItem("lp-ofs-filtro"); return v; } } catch (e) { /* ignora */ } return "vigor"; });
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(null);
   const [nova, setNova] = useState(false);      // tela "Lançar ordem: escolha o contrato"
