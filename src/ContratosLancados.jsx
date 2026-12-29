@@ -39,6 +39,7 @@ export default function ContratosLancados({ ctx, processoId, processo, vencidos,
   const { pode, notify, procs, empresas, email } = ctx;
   const [lista, setLista] = useState(null);
   const [form, setForm] = useState(null); // null | { ...campos, id? }
+  const [arqs, setArqs] = useState([]); // documentos escolhidos no formulário, enviados ao salvar
   const [busy, setBusy] = useState(false);
   const [aberto, setAberto] = useState(null);
 
@@ -110,13 +111,15 @@ export default function ContratosLancados({ ctx, processoId, processo, vencidos,
   const linhas = principais.filter((x) => processoId || (!x.c.processo_id && (x.sit.k === "vencido") === !!vencidos))
     .sort((a, b) => (a.sit.k === "vencendo" ? -1 : 0) - (b.sit.k === "vencendo" ? -1 : 0) || (b.c.data_assinatura || "").localeCompare(a.c.data_assinatura || ""));
 
+  // cada formulário aberto (ou fechado) começa sem documentos escolhidos
+  const abrirForm = (f) => { setArqs([]); setForm(f); };
   const procDe = (id) => (procs || []).find((p) => p.id === id);
   const novo = (extra = {}) => {
     const p = processo || (processoId && procDe(processoId));
-    setForm({ ...VAZIO, ...(p ? { processo_id: p.id, orgao: p.orgao || "", municipio: p.municipio || "", pregao: p.numero || "", objeto: p.objeto || "" } : {}), ...extra });
+    abrirForm({ ...VAZIO, ...(p ? { processo_id: p.id, orgao: p.orgao || "", municipio: p.municipio || "", pregao: p.numero || "", objeto: p.objeto || "" } : {}), ...extra });
   };
-  const editar = (c) => setForm({ ...VAZIO, ...Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v == null ? "" : v])), valor: fmtIn(c.valor), aplicar: false });
-  const aditivoDe = (x) => setForm({ ...VAZIO, tipo: "aditivo", pai_id: x.c.id, orgao: x.c.orgao, municipio: x.c.municipio || "", pregao: x.c.pregao || "", processo_id: x.c.processo_id || "", objeto: "", aplicar: false });
+  const editar = (c) => abrirForm({ ...VAZIO, ...Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v == null ? "" : v])), valor: fmtIn(c.valor), aplicar: false });
+  const aditivoDe = (x) => abrirForm({ ...VAZIO, tipo: "aditivo", pai_id: x.c.id, orgao: x.c.orgao, municipio: x.c.municipio || "", pregao: x.c.pregao || "", processo_id: x.c.processo_id || "", objeto: "", aplicar: false });
 
   const escolherProcesso = (id) => {
     const p = procDe(id);
@@ -140,8 +143,10 @@ export default function ContratosLancados({ ctx, processoId, processo, vencidos,
       valor, link: f.link.trim() || null, obs: f.obs.trim() || null,
     };
     if (reg.link && !/^https?:\/\//i.test(reg.link)) return notify("O link do documento precisa começar com http:// ou https://");
+    const ruim = arqs.map(problemaDoArquivo).find(Boolean);
+    if (ruim) return notify(ruim);
     setBusy(true);
-    const r = f.id ? await sb.from("contratos").update(reg).eq("id", f.id) : await sb.from("contratos").insert({ ...reg, fonte: "manual", criado_por: email });
+    const r = f.id ? await sb.from("contratos").update(reg).eq("id", f.id) : await sb.from("contratos").insert({ ...reg, fonte: "manual", criado_por: email }).select("id").single();
     if (r.error) { setBusy(false); return notify(errMsg(r.error)); }
     // Leva número e vigência para os itens ganhos do processo (base de Contratos e do Reequilíbrio)
     if (f.aplicar && reg.processo_id && ["ata", "contrato"].includes(reg.tipo)) {
@@ -155,9 +160,12 @@ export default function ContratosLancados({ ctx, processoId, processo, vencidos,
     if (reg.tipo === "aditivo" && reg.vigencia_fim && reg.processo_id && ["prazo", "outro", "reequilibrio"].includes(reg.aditivo_tipo)) {
       await sb.from("itens_ganhos").update({ vigencia_fim: reg.vigencia_fim }).eq("processo_id", reg.processo_id).lt("vigencia_fim", reg.vigencia_fim);
     }
+    // O lançamento já está salvo: se um documento falhar, ele pode ser anexado depois na linha do contrato
+    const enviados = arqs.length ? await enviarDocs(arqs, { id: f.id || r.data.id, processo_id: reg.processo_id }, ctx) : 0;
     setBusy(false);
-    notify(f.id ? "Lançamento atualizado" : `${TIPOS_CONTRATO[reg.tipo]} lançado(a)`);
-    setForm(null); carregar(); mudou();
+    if (enviados === arqs.length) notify(`${f.id ? "Lançamento atualizado" : `${TIPOS_CONTRATO[reg.tipo]} lançado(a)`}${enviados ? ` com ${enviados} documento(s)` : ""}`);
+    else notify(`Lançamento salvo, mas ${arqs.length - enviados} documento(s) não foram enviados. Use “📎 Anexar” na linha dele para tentar de novo.`);
+    abrirForm(null); carregar(); if (enviados) carregarDocs(); mudou();
   };
   const apagar = async (c) => {
     // os PDFs não se perdem: voltam para a lista de documentos soltos
@@ -180,8 +188,8 @@ export default function ContratosLancados({ ctx, processoId, processo, vencidos,
       )}
 
       {form && pode && (
-        <form className="card form" onSubmit={salvar} noValidate>
-          <div className="card-h" style={{ marginBottom: 0 }}><h2>{form.id ? "Editar lançamento" : form.tipo === "aditivo" ? "Lançar aditivo" : "Lançar contrato / ata"}</h2><button type="button" className="btn ghost sm" onClick={() => setForm(null)}>Cancelar</button></div>
+        <form key={form.id || form.pai_id || "novo"} className="card form" onSubmit={salvar} noValidate>
+          <div className="card-h" style={{ marginBottom: 0 }}><h2>{form.id ? "Editar lançamento" : form.tipo === "aditivo" ? "Lançar aditivo" : "Lançar contrato / ata"}</h2><button type="button" className="btn ghost sm" disabled={busy} onClick={() => abrirForm(null)}>Cancelar</button></div>
           <div className="fgrid">
             <div className="field"><label htmlFor="ct-tipo">Tipo</label>
               <select id="ct-tipo" className="input" value={form.tipo} onChange={(e) => setForm({ ...form, tipo: e.target.value })}>
@@ -215,7 +223,10 @@ export default function ContratosLancados({ ctx, processoId, processo, vencidos,
             <div className="field"><label htmlFor="ct-vf">{form.tipo === "aditivo" ? "Nova vigência: fim" : "Vigência: fim"}</label><input id="ct-vf" type="date" className="input" value={form.vigencia_fim} onChange={(e) => setForm({ ...form, vigencia_fim: e.target.value })} /></div>
             <div className="field"><label htmlFor="ct-val">{form.tipo === "aditivo" ? "Valor acrescido (negativo se supressão)" : "Valor total"}</label><input id="ct-val" className="input num" inputMode="decimal" value={form.valor} onChange={(e) => setForm({ ...form, valor: e.target.value })} placeholder="0,00" /></div>
             <div className="field" style={{ gridColumn: "1 / -1" }}><label htmlFor="ct-obj">Objeto / resumo</label><input id="ct-obj" className="input" value={form.objeto} onChange={(e) => setForm({ ...form, objeto: e.target.value })} /></div>
-            <div className="field" style={{ gridColumn: "span 2" }}><label htmlFor="ct-link">Link do documento (Drive, e-mail, portal)</label><input id="ct-link" className="input" value={form.link} onChange={(e) => setForm({ ...form, link: e.target.value })} placeholder="https://…" /></div>
+            <div className="field" style={{ gridColumn: "1 / -1" }}><label htmlFor="ct-arq">📎 Documento (PDF, foto ou Word)</label>
+              <input id="ct-arq" type="file" multiple className="input" style={{ paddingTop: 7, paddingBottom: 7 }} accept={ACEITOS} disabled={busy} onChange={(e) => setArqs([...e.target.files])} />
+              <small className="hint">{arqs.length ? `${arqs.length} arquivo(s) escolhido(s): vão junto ao salvar.` : form.id ? "Os documentos já guardados continuam; escolha aqui só os novos." : "Pode escolher mais de um. Fica guardado no LicitaPro, junto deste contrato."}</small></div>
+            <div className="field" style={{ gridColumn: "span 2" }}><label htmlFor="ct-link">Link do documento (opcional)</label><input id="ct-link" className="input" value={form.link} onChange={(e) => setForm({ ...form, link: e.target.value })} placeholder="https://…" /></div>
             <div className="field" style={{ gridColumn: "span 2" }}><label htmlFor="ct-obs">Observação</label><input id="ct-obs" className="input" value={form.obs} onChange={(e) => setForm({ ...form, obs: e.target.value })} /></div>
           </div>
           {form.processo_id && ["ata", "contrato"].includes(form.tipo) && (
@@ -341,40 +352,51 @@ function LinhaDoc({ d, ctx, recarregar }) {
   );
 }
 
+const ACEITOS = ".pdf,.jpg,.jpeg,.png,.doc,.docx";
+/** Por que este arquivo não pode ser guardado (null = pode). */
+function problemaDoArquivo(f) {
+  if (!/\.(pdf|jpe?g|png|docx?)$/i.test(f.name)) return `${f.name}: envie PDF, foto ou Word.`;
+  if (f.size > 50 * 1024 * 1024) return `${f.name}: maior que 50 MB.`;
+  return null;
+}
+/** Guarda os arquivos no contrato/ata/aditivo `c` ({ id, processo_id }). Devolve quantos foram guardados. */
+async function enviarDocs(arquivos, c, { notify, email, conta }) {
+  let ok = 0;
+  try {
+    const { data: contaId, error: e0 } = conta && conta.id ? { data: conta.id } : await sb.rpc("minha_conta");
+    if (e0 || !contaId) { notify(errMsg(e0) || "Não consegui identificar a empresa."); return 0; }
+    for (const f of arquivos) {
+      const ruim = problemaDoArquivo(f);
+      if (ruim) { notify(ruim); continue; }
+      const limpo = f.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9._-]/g, "_").slice(-90);
+      const caminho = `${contaId}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${limpo}`;
+      const up = await sb.storage.from(BUCKET).upload(caminho, f, { contentType: f.type || undefined, upsert: false });
+      if (up.error) { notify(`${f.name}: ${errMsg(up.error)}`); continue; }
+      const { error } = await sb.from("contrato_documentos").insert({ contrato_id: c.id, processo_id: c.processo_id || null, caminho, nome_arquivo: f.name, bytes: f.size, enviado_por: email });
+      if (error) { await sb.storage.from(BUCKET).remove([caminho]); notify(errMsg(error)); continue; }
+      ok++;
+    }
+  } catch (e) { notify(errMsg(e)); }
+  return ok;
+}
+
 /** Documentos de um contrato/ata/aditivo: "📄 2 PDFs" abre a lista; 📎 anexa PDF, foto ou Word. */
 function DocsContrato({ c, docs, ctx, recarregar, inicioAberto }) {
   const [abre, setAbre] = useState(!!inicioAberto);
   const [busy, setBusy] = useState(false);
-  const { pode, notify, email, conta } = ctx;
+  const { pode, notify } = ctx;
   const anexar = async (arquivos) => {
-    const lista = [...arquivos];
-    if (!lista.length) return;
+    if (!arquivos.length) return;
     setBusy(true);
-    let ok = 0;
-    try {
-      const { data: contaId, error: e0 } = conta && conta.id ? { data: conta.id } : await sb.rpc("minha_conta");
-      if (e0 || !contaId) { notify(errMsg(e0) || "Não consegui identificar a empresa."); return; }
-      for (const f of lista) {
-        if (!/\.(pdf|jpe?g|png|docx?)$/i.test(f.name)) { notify(`${f.name}: envie PDF, foto ou Word.`); continue; }
-        if (f.size > 50 * 1024 * 1024) { notify(`${f.name}: maior que 50 MB.`); continue; }
-        const limpo = f.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9._-]/g, "_").slice(-90);
-        const caminho = `${contaId}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${limpo}`;
-        const up = await sb.storage.from(BUCKET).upload(caminho, f, { contentType: f.type || undefined, upsert: false });
-        if (up.error) { notify(`${f.name}: ${errMsg(up.error)}`); continue; }
-        const { error } = await sb.from("contrato_documentos").insert({ contrato_id: c.id, processo_id: c.processo_id || null, caminho, nome_arquivo: f.name, bytes: f.size, enviado_por: email });
-        if (error) { await sb.storage.from(BUCKET).remove([caminho]); notify(errMsg(error)); continue; }
-        ok++;
-      }
-    } finally {
-      setBusy(false);
-      if (ok) { notify(`${ok} documento(s) guardado(s)`); recarregar(); }
-    }
+    const ok = await enviarDocs(arquivos, c, ctx);
+    setBusy(false);
+    if (ok) { notify(`${ok} documento(s) guardado(s)`); recarregar(); }
   };
   return (
     <div style={{ marginBottom: 4 }}>
       {docs.length === 1 && !abre ? <button type="button" className="linkbtn" style={{ fontSize: 12, marginRight: 8 }} title={docs[0].nome_arquivo} onClick={() => verDoc(docs[0], notify)}>📄 Ver PDF</button> : null}
       {docs.length > 1 || (docs.length === 1 && pode) ? <button type="button" className="linkbtn" style={{ fontSize: 12, marginRight: 8 }} aria-expanded={abre} onClick={() => setAbre(!abre)}>{abre ? "▾" : "▸"} {docs.length === 1 ? "" : `${docs.length} documentos`}</button> : null}
-      {pode && <label className="linkbtn" style={{ fontSize: 12, cursor: "pointer" }}>{busy ? "Enviando…" : "📎 Anexar"}<input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.doc,.docx" disabled={busy} style={{ display: "none" }} onChange={(e) => { const fs = [...e.target.files]; e.target.value = ""; anexar(fs); }} /></label>}
+      {pode && <label className="linkbtn" style={{ fontSize: 12, cursor: "pointer" }}>{busy ? "Enviando…" : "📎 Anexar"}<input type="file" multiple accept={ACEITOS} disabled={busy} style={{ display: "none" }} onChange={(e) => { const fs = [...e.target.files]; e.target.value = ""; anexar(fs); }} /></label>}
       {abre && docs.length > 0 && <div className="stack" style={{ gap: 4, maxWidth: 320, margin: "4px 0" }}>{docs.map((d) => <LinhaDoc key={d.id} d={d} ctx={ctx} recarregar={recarregar} />)}</div>}
     </div>
   );
