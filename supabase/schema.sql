@@ -3685,3 +3685,4 @@ end $$;
 -- 23/12/2026: migração modelos_da_empresa: tabela empresa_modelos (conta_id pk, dados jsonb; equipe lê, administrador altera). Arquivo em supabase/migracoes/.
 
 -- 27/12/2026: migração boletins_editais: editais.boletim (dia de entrada, horário de Brasília; nulo = anteriores), lido_em, lido_por; funções boletins_resumo(), boletim_concluir(dia), boletim_reabrir(dia). Arquivo em supabase/migracoes/.
+-- 29/12/2026: migração limpeza_registro_dos_agendadores: limpar_antigos() também apaga o registro de rodadas dos agendadores (cron.job_run_details) com mais de 7 dias. Arquivo em supabase/migracoes/.
