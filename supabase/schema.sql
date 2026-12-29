@@ -3503,8 +3503,8 @@ alter default privileges for role postgres in schema public revoke execute on fu
 alter default privileges for role postgres revoke execute on functions from public;
 -- (todas as funções do public: revoke execute from public, anon; grant authenticated/service_role onde já tinham)
 -- Tabelas internas/rascunho sem acesso pelo app
-revoke all on public._bkp_site_produtos_0712, public._bkp_site_produtos_0912, public._cand_site, public._lab, public._map_site, public._par_site,
-  public.licitar_varredura, public.prospeccao_cache, public.sequencias from authenticated;
+-- (as 6 tabelas de rascunho do Site, _bkp_site_produtos_0712/0912, _cand_site, _lab, _map_site e _par_site, foram apagadas em 29/12/2026: migração apagar_rascunhos_do_site)
+revoke all on public.licitar_varredura, public.prospeccao_cache, public.sequencias from authenticated;
 alter function public.itens_ganhos_tocar() set search_path = public;
 alter function public.contratos_tocar() set search_path = public;
 alter function public.robo_guarda_lance() set search_path = public;
