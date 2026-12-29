@@ -80,7 +80,8 @@ export const PERMISSOES = [
   { id: "demandas", nome: "Compras (relatório de pendentes, cotação e pedidos)", pai: "contratos" },
   { id: "reequilibrio", nome: "Reequilíbrio de preços" },
   { id: "agenda", nome: "Agenda", pai: "processos", soVer: true },
-  { id: "catalogo", nome: "Produtos (preço médio de venda)" },
+  // A aba Produtos saiu do menu em 29/12/2026 (decisão do dono): a permissão continua valendo para quem já tem, mas não é mais oferecida.
+  { id: "catalogo", nome: "Produtos (preço médio de venda)", oculta: true },
   { id: "custos", nome: "Ver e lançar custos e markup" },
   { id: "orcamentos", nome: "Orçamentos de venda e estoque" },
   { id: "financeiro", nome: "Financeiro (contas a receber do privado)" },

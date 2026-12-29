@@ -53,7 +53,7 @@ export default function CotacaoPainel({ p, itens, pode, notify, onMudou, onPropo
       const blob = await gerarPlanilha(p, lista, p.documentos_edital || [], modelos);
       baixar(blob, nomeArquivo(p));
       notify(`Planilha gerada com ${paraGerar.length} ${paraGerar.length === 1 ? "item" : "itens"}${usados ? ` · ${usados} com custo do banco` : ""}`);
-      setAvisoCusto(velhos ? `${velhos} item(ns) saíram com custo desatualizado (mais de ${DIAS_CUSTO_VELHO} dias). Confira e atualize na aba Produtos.` : "");
+      setAvisoCusto(velhos ? `${velhos} item(ns) saíram com custo desatualizado (mais de ${DIAS_CUSTO_VELHO} dias). Confira os custos antes de usar.` : "");
     } catch (e) { setErro(errMsg(e)); }
     setBusy("");
   };

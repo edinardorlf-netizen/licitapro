@@ -377,7 +377,6 @@ const TABS = [
   { id: "demandas", nome: "Compras", icon: "truck" },
   { id: "reequilibrio", nome: "Reequilíbrio", icon: "scale", pc: true },
   { id: "agenda", nome: "Agenda", icon: "cal" },
-  { id: "catalogo", nome: "Produtos", icon: "box", pc: true },
   { id: "orcamentos", nome: "Orçamentos", icon: "cart" },
   { id: "site", nome: "Site", icon: "globe", pc: true },
   { id: "financeiro", nome: "Financeiro", icon: "money" },
@@ -2879,7 +2878,7 @@ function SomAlerta() {
 // Equipe (14/12/2026, pedido do dono): cadastro de pessoas, senhas provisórias, bloqueio e permissões só pela Auraxis.
 // Aqui a empresa só vê quem tem acesso. Cada pessoa troca a própria senha em "Sua conta".
 function Equipe({ equipe, email, conta }) {
-  const resumo = (m) => (m.papel === "admin" ? "Administrador: vê e altera tudo" : PERMISSOES.filter((p) => contaTem(conta && conta.modulos, p.id) && temPerm(m.permissoes, p.id)).map((p) => p.nome.split(" (")[0] + (podeAlterar(m.permissoes, p.id) ? " (altera)" : "")).join(" · ") || "Nenhuma área liberada");
+  const resumo = (m) => (m.papel === "admin" ? "Administrador: vê e altera tudo" : PERMISSOES.filter((p) => !p.oculta && contaTem(conta && conta.modulos, p.id) && temPerm(m.permissoes, p.id)).map((p) => p.nome.split(" (")[0] + (podeAlterar(m.permissoes, p.id) ? " (altera)" : "")).join(" · ") || "Nenhuma área liberada");
   return (
     <div className="card form">
       <div className="card-h" style={{ marginBottom: 0 }}><h2>Equipe</h2><small>{equipe.filter((m) => m.ativo).length} com acesso</small></div>

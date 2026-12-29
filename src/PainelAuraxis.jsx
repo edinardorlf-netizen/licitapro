@@ -32,7 +32,7 @@ async function reduzirLogo(arq) {
 const ka = (id) => `${id}_alterar`;
 const marcadas = (p) => Object.fromEntries(PERMISSOES.flatMap((x) => [[x.id, temPerm(p.permissoes, x.id)], ...(x.soVer ? [] : [[ka(x.id), podeAlterar(p.permissoes, x.id)]])]));
 function TabelaPermissoes({ lista, modulos, notify, onSalvo }) {
-  const areas = PERMISSOES.filter((x) => contaTem(modulos, x.id)); // só as áreas dos módulos que a conta tem
+  const areas = PERMISSOES.filter((x) => !x.oculta && contaTem(modulos, x.id)); // só as áreas dos módulos que a conta tem
   const pessoas = lista.filter((p) => p.papel !== "admin");
   const inicial = () => Object.fromEntries(pessoas.map((p) => [p.email, marcadas(p)]));
   const [perm, setPerm] = useState(inicial);

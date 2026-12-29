@@ -182,7 +182,6 @@ export default function Reequilibrio({ ctx }) {
             return (
               <div className="banner warn" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
                 <span><b>{sem} de {ls.length}</b> itens com saldo a entregar estão sem custo atual (nem cotação, nem última compra, nem custo do produto/estoque) e ficam fora do cálculo do reequilíbrio. Ligue os produtos ao estoque em Contratos → 💲 Custo pelo estoque, ou cote o item em Compras.</span>
-                {perm("catalogo") && <button type="button" className="btn sm" onClick={() => ctx.ir("catalogo")}>Abrir Produtos</button>}
               </div>
             );
           })()}
