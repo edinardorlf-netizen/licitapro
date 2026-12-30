@@ -245,7 +245,7 @@ function ConectoresConta({ conta, notify }) {
 /* O que a empresa vê no celular (a Auraxis escolhe; a ordem marcada é a ordem da barra; vazio = tudo o que funciona no celular) */
 const NO_CELULAR = [
   { id: "inicio", nome: "Início" }, { id: "radar", nome: "Busca de Editais" }, { id: "processos", nome: "Acompanhamento" }, { id: "robo", nome: "Lances" },
-  { id: "contratos", nome: "Contratos" }, { id: "demandas", nome: "Compras" }, { id: "agenda", nome: "Agenda" }, { id: "orcamentos", nome: "Orçamentos" }, { id: "financeiro", nome: "Financeiro" },
+  { id: "contratos", nome: "Contratos" }, { id: "documentos", nome: "Documentos" }, { id: "demandas", nome: "Compras" }, { id: "agenda", nome: "Agenda" }, { id: "orcamentos", nome: "Orçamentos" }, { id: "financeiro", nome: "Financeiro" },
 ];
 function CelularConta({ conta, notify }) {
   const [salvo, setSalvo] = useState(undefined);

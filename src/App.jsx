@@ -31,6 +31,8 @@ import Catalogo, { MarkupMinimo } from "./Catalogo.jsx";
 import Reequilibrio from "./Reequilibrio.jsx";
 import ContratosLancados, { ordenarAnos } from "./ContratosLancados.jsx";
 import OrdensContrato, { ItemRepassado } from "./OrdensContrato.jsx";
+import DocumentosEmpresa from "./DocumentosEmpresa.jsx";
+import { situacao as situacaoDoc } from "./documentosEmpresa.js";
 import Demandas from "./Demandas.jsx";
 import LeituraEdital from "./LeituraEdital.jsx";
 import CustoEstoque from "./CustoEstoque.jsx";
@@ -333,6 +335,7 @@ const Icon = ({ name, size = 20 }) => {
     cal: <><rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 10h17M8 3v4M16 3v4" /></>,
     file: <><path d="M6 3h8l4 4v14H6Z" /><path d="M14 3v4h4M9 12h6M9 16h6" /></>,
     cog: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z" /></>,
+    docs: <><path d="M8 3h8l4 4v11H8Z" /><path d="M16 3v4h4" /><path d="M8 7H4v14h12v-3" /></>,
     left: <path d="m15 18-6-6 6-6" />,
     plus: <path d="M12 5v14M5 12h14" />,
     x: <path d="M6 6l12 12M18 6 6 18" />,
@@ -374,6 +377,7 @@ const TABS = [
   { id: "processos", nome: "Acompanhamento", curto: "Processos", icon: "folder" },
   { id: "robo", nome: "Lances", icon: "bot" },
   { id: "contratos", nome: "Contratos", icon: "file" },
+  { id: "documentos", nome: "Documentos", curto: "Docs", icon: "docs" },
   { id: "demandas", nome: "Compras", icon: "truck" },
   { id: "reequilibrio", nome: "Reequilíbrio", icon: "scale", pc: true },
   { id: "agenda", nome: "Agenda", icon: "cal" },
@@ -393,7 +397,7 @@ const TABS_APP = ARREMATE ? TABS_ARREMATE : TABS;
 // Celular: a barra de baixo mostra só estas (as outras ficam em "Mais")
 const BNAV_FIXAS = ["inicio", "processos", "radar", "orcamentos"];
 // Permissão que libera cada aba (Ajustes sempre aparece: conta e alertas)
-const PERM_ABA = { inicio: "processos", radar: "radar", processos: "processos", proposta: "proposta", contratos: "contratos", demandas: "demandas", catalogo: "catalogo", reequilibrio: "reequilibrio", agenda: "agenda", robo: "robo", orcamentos: "orcamentos", site: "orcamentos", financeiro: "financeiro", simulador: "robo", computadores: "robo", meus: "robo", disputa: "robo", metricas: "robo" };
+const PERM_ABA = { inicio: "processos", radar: "radar", processos: "processos", proposta: "proposta", contratos: "contratos", documentos: "processos", demandas: "demandas", catalogo: "catalogo", reequilibrio: "reequilibrio", agenda: "agenda", robo: "robo", orcamentos: "orcamentos", site: "orcamentos", financeiro: "financeiro", simulador: "robo", computadores: "robo", meus: "robo", disputa: "robo", metricas: "robo" };
 
 /* ============================================================
    Sessão
@@ -767,6 +771,7 @@ function Painel({ session, papel, acesso, abrirAuraxis, notify }) {
   else if (tab === "robo") tela = <LinkArremate />;
   else if (tab === "orcamentos") tela = <Orcamentos ctx={ctxDe("orcamentos")} />;
   else if (tab === "site") tela = <SitePagina ctx={ctxDe("orcamentos")} />;
+  else if (tab === "documentos") tela = <DocumentosEmpresa ctx={ctxDe("processos")} />;
   else if (tab === "financeiro") tela = <Financeiro ctx={ctxDe("financeiro")} />;
   else tela = <Ajustes ctx={ctx} />;
 
@@ -838,6 +843,14 @@ function Inicio({ ctx }) {
   const [radarN, setRadarN] = useState(null);
   const [vencendo, setVencendo] = useState([]);
   const [semNota, setSemNota] = useState([]);
+  const [docsVenc, setDocsVenc] = useState([]);
+  // Documentos da empresa vencidos ou dentro do prazo de aviso de cada um (seção Documentos)
+  useEffect(() => {
+    if (!ctx.perm || !ctx.perm("processos")) return;
+    const hoje = hojeChave(), lim = new Date(Date.now() + 366 * 864e5).toLocaleDateString("sv-SE");
+    sb.from("empresa_documentos").select("id,nome,validade,avisar_dias").eq("atual", true).not("validade", "is", null).lte("validade", lim).order("validade").limit(500)
+      .then(({ data }) => setDocsVenc((data || []).map((d) => ({ ...d, sit: situacaoDoc(d, hoje) })).filter((d) => d.sit.k === "vencido" || d.sit.k === "vencendo")));
+  }, []);
   const eu = equipe.find((p) => p.email === email);
   // Ordens de fornecimento sem nenhuma nota fiscal há mais de 30 dias (Contratos → Ordens e notas)
   useEffect(() => {
@@ -894,6 +907,15 @@ function Inicio({ ctx }) {
           </div>
         </div>
       )}
+      {docsVenc.length > 0 && (() => { const nv = docsVenc.filter((d) => d.sit.k === "vencido").length, nb = docsVenc.length - nv; return (
+        <div className={"banner " + (nv ? "bad" : "warn")} style={{ cursor: "pointer" }} role="button" tabIndex={0} onClick={() => ir("documentos")}>
+          <div>
+            <b>📄 Documentos da empresa: {[nv && `${nv} ${nv === 1 ? "vencido" : "vencidos"}`, nb && `${nb} ${nb === 1 ? "vence" : "vencem"} em breve`].filter(Boolean).join(" e ")}</b>
+            {docsVenc.slice(0, 5).map((d) => <div key={d.id}>{d.nome}: {fmtData(d.validade + "T12:00:00")} ({d.sit.texto.toLowerCase()})</div>)}
+            {docsVenc.length > 5 && <div>e mais {docsVenc.length - 5}… (clique para ver em Documentos)</div>}
+          </div>
+        </div>
+      ); })()}
       {semNota.length > 0 && (
         <div className="banner warn" style={{ cursor: "pointer" }} role="button" tabIndex={0} onClick={() => { try { sessionStorage.removeItem("lp-contratos-sit"); sessionStorage.setItem("lp-contratos", "ofs"); sessionStorage.setItem("lp-ofs-filtro", "semnota"); } catch (e) { /* ignora */ } ir("contratos"); }}>
           <div>
